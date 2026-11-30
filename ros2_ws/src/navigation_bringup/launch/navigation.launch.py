@@ -1,4 +1,7 @@
-"""Local navigation stack; never opens chassis ports or automatically arms motion."""
+"""Local navigation stack; never opens chassis ports or automatically arms motion.
+
+lidar:=mid360 (default) uses MID360 + Point-LIO odometry, a MID360 LaserScan and, for
+localization, small_gicp against a saved map cloud. lidar:=n10p keeps the N10P/AMCL chain."""
 from pathlib import Path
 import math
 import yaml
@@ -8,11 +11,26 @@ from launch.actions import DeclareLaunchArgument, OpaqueFunction, IncludeLaunchD
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from navigation_bringup import mid360_launch
+
+LIO_ODOM='/navigation/lio_odom'
 
 
 def start(context):
     get=lambda k:LaunchConfiguration(k).perform(context)
     root=Path(get_package_share_directory('navigation_bringup'))
+    lidar=get('lidar');mid360=lidar=='mid360'
+    odom_tf=get('publish_odom_tf');scan_arg=get('guard_scan_required')
+    if mid360:
+        if get('with_radar')=='true':raise ValueError('with_radar starts N10P /scan; not allowed with lidar:=mid360')
+        if odom_tf=='true':raise ValueError('lidar:=mid360 owns odom->base_footprint; publish_odom_tf must be auto/false')
+        cfg=mid360_launch.load(get('mid360_config'))
+        if cfg['mount'].get('confirmed') is not True:
+            raise ValueError('MID360 mount unconfirmed: measure base_footprint->mid360, set mount.confirmed in a private '
+                             'copy of mid360.yaml and pass mid360_config:=...; use mid360_sensor.launch.py for bring-up')
+    odom_tf=(odom_tf=='true') if odom_tf!='auto' else not mid360
+    # n10p+auto leaves radar_required to safety_config exactly as before.
+    scan_required=None if (scan_arg=='auto' and not mid360) else (mid360 if scan_arg=='auto' else scan_arg=='true')
     safety=yaml.safe_load(Path(get('safety_config')).read_text())['/**']['ros__parameters']
     from motion_guard.safety import SafetyConfig
     SafetyConfig(**{k:safety[k] for k in SafetyConfig.__dataclass_fields__})
@@ -37,6 +55,10 @@ def start(context):
              acc_lim_x=float(safety['deceleration_mps2']),decel_lim_x=-float(safety['deceleration_mps2']))
     nav['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']=str(root/'behavior_trees/follow.xml')
     nav['bt_navigator']['ros__parameters']['default_nav_through_poses_bt_xml']=str(root/'behavior_trees/through_poses.xml')
+    if mid360:
+        # Wheel /odom no longer matches the TF tree; Nav2 reads the LIO odometry instead.
+        nav['bt_navigator']['ros__parameters']['odom_topic']=LIO_ODOM
+        nav['controller_server']['ros__parameters']['odom_topic']=LIO_ODOM
     # ROS parameter files preserve nested costmap namespaces.
     from launch_ros.parameter_descriptions import ParameterFile
     import tempfile
@@ -50,9 +72,37 @@ def start(context):
         nodes.append(Node(package=package,executable=executable,name=executable,parameters=[params],
                           remappings=[('cmd_vel','/navigation/cmd_vel_raw')],output='screen'))
     mode=get('mode')
-    if mode=='mapping':
+    if mode=='mapping' and mid360:
+        # map == odom during MID360 mapping: SLAM Toolbox only rasterizes /scan at LIO poses, so the
+        # grid and the recorded map cloud share one frame.
+        nodes.extend([
+            Node(package='slam_toolbox',executable='async_slam_toolbox_node',name='slam_toolbox',
+                 parameters=[str(root/'config/slam.yaml'),{'use_scan_matching':False,'do_loop_closing':False,
+                             'transform_publish_period':0.,'max_laser_range':float(cfg['scan']['range_max'])}],
+                 output='screen'),
+            Node(package='tf2_ros',executable='static_transform_publisher',name='mapping_map_odom',
+                 arguments=['--frame-id','map','--child-frame-id','odom'],output='screen'),
+            Node(package='navigation_bringup',executable='cloud_map_recorder',
+                 parameters=[{'leaf_m':float(cfg['cloud_map']['leaf_m'])}],output='screen')])
+    elif mode=='mapping':
         nodes.append(Node(package='slam_toolbox',executable='async_slam_toolbox_node',name='slam_toolbox',
                           parameters=[str(root/'config/slam.yaml')],output='screen'))
+    elif mode=='localization' and mid360:
+        mapfile=Path(get('map')).expanduser();cloud=Path(get('cloud_map')).expanduser()
+        if not mapfile.is_file():raise ValueError('localization requires map:=/absolute/map.yaml')
+        if not cloud.is_file() or cloud.suffix!='.pcd':raise ValueError('MID360 localization requires cloud_map:=/absolute/map.pcd')
+        nodes.extend([Node(package='nav2_map_server',executable='map_server',name='map_server',
+                           parameters=[params,{'yaml_filename':str(mapfile.resolve())}],output='screen'),
+                      # Saved clouds are already in map: base_frame==lidar_frame keeps them untransformed.
+                      Node(package='small_gicp_relocalization',executable='small_gicp_relocalization_node',
+                           name='small_gicp_relocalization',output='screen',parameters=[{
+                               'num_threads':2,'num_neighbors':20,'global_leaf_size':float(cfg['cloud_map']['leaf_m']),
+                               'registered_leaf_size':float(cfg['cloud_map']['leaf_m']),'max_dist_sq':1.0,
+                               'map_frame':'map','odom_frame':'odom','base_frame':'base_footprint',
+                               'lidar_frame':'base_footprint','robot_base_frame':'base_footprint',
+                               'prior_pcd_file':str(cloud.resolve()),'input_cloud_topic':'/navigation/lio_cloud',
+                               'init_pose':[0.]*6}])])
+        managed=['map_server']+managed
     elif mode=='localization':
         mapfile=Path(get('map')).expanduser()
         if not mapfile.is_file():raise ValueError('localization requires map:=/absolute/map.yaml')
@@ -62,21 +112,30 @@ def start(context):
         managed=['map_server','amcl']+managed
     nodes.append(Node(package='nav2_lifecycle_manager',executable='lifecycle_manager',name='navigation_lifecycle',
                       parameters=[{'autostart':True,'node_names':managed,'bond_timeout':4.}],output='screen'))
-    if get('publish_odom_tf')=='true':
+    if odom_tf:
         nodes.append(Node(package='navigation_bringup',executable='odom_tf',output='screen'))
+    if mid360:
+        if get('start_lidar_driver')=='true':
+            nodes.append(mid360_launch.driver_node(cfg))
+        nodes.append(mid360_launch.point_lio_node(get('point_lio_config')))
+        nodes.extend(mid360_launch.processing_nodes(cfg))
     sensors=yaml.safe_load(Path(get('sensors_config')).read_text())
     for name,s in sensors.items():
-        if not s['confirmed']:continue
+        if not s['confirmed'] or (mid360 and name=='laser'):continue
         values=s['xyz']+s['quaternion_xyzw']
         if len(values)!=7 or not all(math.isfinite(v) for v in values):raise ValueError('Invalid sensor transform')
         if abs(sum(v*v for v in values[3:])-1)>.01:raise ValueError('Non-unit sensor quaternion')
         nodes.append(Node(package='tf2_ros',executable='static_transform_publisher',name='mount_'+name,
                           arguments=[str(v) for v in values]+[s['parent'],s['child']],output='screen'))
-    nodes.extend([Node(package='navigation_bringup',executable='follow_goal',parameters=[get('follow_config')],output='screen'),
+    follow_overrides={'odom_topic':LIO_ODOM,'tf_wait_timeout_s':max(.25,float(follow.get('tf_wait_timeout_s',.15)))} if mid360 else {}
+    guard_extra={} if scan_required is None else {'radar_required':scan_required}
+    if mid360:guard_extra['scan_frame']='mid360_scan'
+    nodes.extend([Node(package='navigation_bringup',executable='follow_goal',parameters=[get('follow_config'),follow_overrides],output='screen'),
                   Node(package='navigation_bringup',executable='velocity_adapter',output='screen'),
                   Node(package='motion_guard',executable='guard',parameters=[get('safety_config'),{
                       'base_frame':'base_footprint','expected_source':follow['expected_source'],
-                      'target_frame':follow['target_frame'],'motion_enabled':get('motion_enabled')=='true'}],output='screen')])
+                      'target_frame':follow['target_frame'],'motion_enabled':get('motion_enabled')=='true',
+                      **guard_extra}],output='screen')])
     if get('with_radar')=='true':
         nodes.append(IncludeLaunchDescription(PythonLaunchDescriptionSource(str(Path(
             get_package_share_directory('perception_bringup'))/'launch/radar.launch.py'))))
@@ -89,8 +148,15 @@ def generate_launch_description():
           DeclareLaunchArgument('map',default_value=''),
           DeclareLaunchArgument('motion_enabled',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('with_radar',default_value='false',choices=['true','false']),
-          DeclareLaunchArgument('publish_odom_tf',default_value='true',choices=['true','false']),
+          DeclareLaunchArgument('lidar',default_value='mid360',choices=['mid360','n10p']),
+          DeclareLaunchArgument('cloud_map',default_value=''),
+          DeclareLaunchArgument('start_lidar_driver',default_value='true',choices=['true','false']),
+          # auto: wheel-odom TF only for n10p; MID360 LIO bridge owns odom->base_footprint.
+          DeclareLaunchArgument('publish_odom_tf',default_value='auto',choices=['auto','true','false']),
+          # auto: motion_guard checks the swept envelope on /scan for mid360 (legacy n10p: off).
+          DeclareLaunchArgument('guard_scan_required',default_value='auto',choices=['auto','true','false']),
           DeclareLaunchArgument('safety_config',default_value=str(Path(get_package_share_directory('motion_guard'))/'config/safety.yaml'))]
-    for key,file in [('follow_config','follow.yaml'),('sensors_config','sensors.yaml')]:
+    for key,file in [('follow_config','follow.yaml'),('sensors_config','sensors.yaml'),
+                     ('mid360_config','mid360.yaml'),('point_lio_config','point_lio_mid360.yaml')]:
         args.append(DeclareLaunchArgument(key,default_value=str(root/'config'/file)))
     return LaunchDescription(args+[OpaqueFunction(function=start)])

@@ -28,7 +28,7 @@ class FollowGoal(Node):
         super().__init__('navigation_follow_goal',**kwargs)
         defaults=dict(camera_calibrated=False,odometry_confirmed=False,allow_unstamped_astra=False,
                       expected_source='astra',target_frame='astra_depth_optical_frame',
-                      base_frame='base_footprint',map_frame='map',odom_frame='odom',
+                      base_frame='base_footprint',map_frame='map',odom_frame='odom',odom_topic='/odom',
                       follow_distance_m=1.,target_timeout_s=.5,odom_timeout_s=.5,
                       goal_update_s=1.,goal_shift_m=.3,tf_wait_timeout_s=.15)
         for k,v in defaults.items():self.declare_parameter(k,v,ParameterDescriptor(read_only=True))
@@ -49,7 +49,7 @@ class FollowGoal(Node):
         self.goal_handle=None;self.pending=None;self.result_future=None;self.canceling=False
         self.last_goal=None;self.sent_at=-math.inf;self.distance_remaining=None
         self.create_subscription(TargetState,'/perception/target_state',self.on_target,1)
-        self.create_subscription(Odometry,'/odom',self.on_odom,1)
+        self.create_subscription(Odometry,self.cfg['odom_topic'],self.on_odom,1)
         self.create_subscription(String,'/control/state',self.on_guard,1)
         self.create_service(Trigger,'/navigation/start_follow',self.start)
         self.create_service(Trigger,'/navigation/stop_follow',self.stop)
@@ -73,7 +73,7 @@ class FollowGoal(Node):
     def ready_goal(self):
         c=self.cfg;now=self.get_clock().now().nanoseconds*1e-9
         if not c['camera_calibrated'] or not c['odometry_confirmed']:raise ValueError('calibration_unconfirmed')
-        if self.count_publishers('/perception/target_state')!=1 or self.count_publishers('/odom')!=1:
+        if self.count_publishers('/perception/target_state')!=1 or self.count_publishers(c['odom_topic'])!=1:
             raise ValueError('missing_or_multiple_inputs')
         m=self.target;o=self.odom
         if (m is None or time.monotonic()-self.target_at>c['target_timeout_s']

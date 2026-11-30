@@ -8,4 +8,7 @@ setup(name='navigation_bringup',version='0.1.0',packages=['navigation_bringup'],
       maintainer_email='maintainer@example.invalid',description='Guarded Nav2 navigation',
       entry_points={'console_scripts':['odom_tf = navigation_bringup.odom_tf:main',
               'follow_goal = navigation_bringup.follow_goal:main',
-              'velocity_adapter = navigation_bringup.velocity_adapter:main']})
+              'velocity_adapter = navigation_bringup.velocity_adapter:main',
+              'lio_odom_bridge = navigation_bringup.lio_odom_bridge:main',
+              'mid360_scan = navigation_bringup.mid360_scan:main',
+              'cloud_map_recorder = navigation_bringup.cloud_map_recorder:main']})

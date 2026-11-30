@@ -1,3 +1,30 @@
+## 2026-11-30：导航雷达换成 MID360
+
+- 用户装好 MID360 并接到 Orin 网口，要求把导航换成 MID360，资料来自 NAS `mid360导航`（pb2025_sentry_nav）。只迁入驱动、Point-LIO、small_gicp_relocalization 和 small_gicp 源码到 `mid360_vendor`（COLCON_IGNORE + SOURCE_MANIFEST）。两处本地补丁：去掉 Humble 不支持的 `USE_SCOPED_HEADER_INSTALL_DIR`；把自带 SDK 动态库安装进 overlay。全向控制器、云台坐标、地形分析没有引入，规划控制仍是 NavFn + DWB + follow_goal + motion_guard。新增 `scripts/build_mid360.sh`，构建独立 overlay，不需要 sudo，不联网。
+- `navigation_bringup` 默认 `lidar:=mid360`，N10P 链保留为 `lidar:=n10p`（原容器测试已显式加上该参数）。新增四个节点/模块：
+  - `lio_odom_bridge`：唯一的平面 `odom→base_footprint`、`/navigation/lio_odom` 和 odom 系点云；高度、倾角、跳变超限即锁存停发。
+  - `mid360_scan`：只用静态外参；裁掉车体回波，按高度带出 1° LaserScan，空格为 +inf。
+  - `cloud_map_recorder`：体素点云地图，保存时拒绝覆盖已有文件。
+  - `mid360_core`：纯 numpy 的坐标、时钟、扫描、PCD 和 CDR 计算。
+
+  建图时 map→odom 为单位变换，SLAM Toolbox 只做栅格化；定位时用 small_gicp 对齐 `.pcd`。MID360 模式下 guard 默认检查 `/scan`，`allow_infinite_clear` 仍为 false。安装外参未确认时导航入口拒绝启动。`follow_goal` 新增 `odom_topic` 参数（默认 `/odom`，行为不变）。保存脚本会同时保存 `.pcd`。
+- 实机网络：用 Livox SDK2 广播发现雷达，SN 47MCN7Q0034902，IP 192.168.1.102。用户在板上执行 nmcli，加了 192.168.1.50/32 和到雷达的主机路由，原 192.168.100.2 保留；ping 2–3 ms。
+- 真实雷达测试，在隔离目录 `~/ROSCAR-mid360`、ROS 域 183，运动关闭，不接底盘：
+  - 驱动：点云 10 Hz、约 2 万点/帧；IMU 200 Hz，静止加速度 (0.004, −0.012, 0.998) g。
+  - 地面拟合：雷达光心离地约 0.086 m，横滚 −0.15°，俯仰 −0.44°（单次估计）。
+  - 静止 60 s：LIO 与 bridge 9.9 Hz，时间戳延迟约 57 ms，漂移 3 mm / 0.08°；`/scan` 10 Hz，360 格中 316 格有回波。
+  - 首轮问题与修正：Point-LIO 不降采样时里程计约 1 kHz，导致误报跳变，改为每帧发布，跳变检测改用至少 50 ms 前的参考样本。两个 Python 节点各占约 35–45% CPU，改为原始 CDR 订阅点云，并用点云的逐点绝对设备时间代替 200 Hz IMU 校时，降到约 10–12%。CDR 编解码已与板上 rclpy 序列化交叉验证。
+  - 完整建图模式：TF 链、`/map`、代价地图正常，`save_navigation_map.sh` 写出栅格和约 2.5 万点的 `.pcd`。
+  - 定位模式：small_gicp 载入地图，静止时 map→base 约 1 cm，没有出现不收敛告警。
+  - guard 读回参数：`radar_required` true、`scan_frame` mid360_scan、`allow_infinite_clear` false。
+  - ComputePathToPose 失败：最近回波 0.23 m，小于由 safety 配置推出的约 0.77 m 机器人半径，原因是测试外参 x/y/偏航为占位值，车体回波没被裁掉。
+  - 以上测试使用的外参只写在 `/tmp` 的诊断配置里，仓库中仍为 `confirmed: false`。
+- 环境问题：板上 Nav2 lifecycle_manager 缺 `libdiagnostic_updater.so`（diagnostic_updater 4.0.2 与 Nav2 1.1.20 不匹配），所有 Nav2 入口都受影响。本轮测试先手动切换生命周期绕过。之后用户在板上执行了 `sudo apt-get install --only-upgrade ros-humble-diagnostic-updater`（4.0.2→4.0.7）；复测建图模式时 lifecycle_manager 自动报告 Managed nodes are active，lio_odom 9.0 Hz、`/scan` 10.0 Hz，启动阶段局部代价地图等待 odom TF 约 4 秒；测试期间 demo 服务保持 active，结束后无残留进程。
+- 事故：19:55 板上用两个并行任务编译 Point-LIO 时内存耗尽，OOM 杀掉了 demo 服务 `roscar-robot.service` 的离线 ASR，服务进入 failed。没有自动重启（该服务会开运动跟随）；20:35 按用户明确要求 reset-failed 后重启：服务 active，底盘、guard、跟随器、runtime_manager、录音、ASR、路由、TTS 进程均已起来，日志无报错。之后的板上编译改为单任务。
+- 虚拟外参与 Foxglove：用户要求先用虚拟值联调。板上私有配置 `~/.config/roscar/mid360.yaml`：z/横滚/俯仰来自地面拟合，x/y/偏航为 0，并标注“非实测”；仓库默认配置仍为 `confirmed: false`。新增 `foxglove/mid360-navigation-layout.json` 和 `scripts/run_mid360_view.sh`：在独立域 183 中运行建图（运动强制关闭）和 bridge，脚本拒绝使用域 182，e-stop 锁存文件单独一份，端口被占用时拒绝启动。datasource、`connect_foxglove_roscar.sh` 默认地址和文档中的地址改为 Wi-Fi 192.168.2.172。板上隔离目录的 `tools` 链接到 demo 部署的 foxglove-root。已在板上后台启动（pid 文件 `~/ROSCAR-mid360/mid360_view.pid`）：Mac 经 Wi-Fi 用 `foxglove.sdk.v1` 连接，`/livox/lidar/pointcloud`、`/scan`、`/map`、`/tf`、`/navigation/lio_*`、`/control/state`、`/navigation/state`、`/local_costmap/costmap` 均已发布，实测点云 10 Hz（约 5 MB/s）、scan 9.8 Hz、tf 9.8 Hz、map 1.2 Hz。期间 demo 服务一直 active。协议层确认数据在传输；随后用户确认在 Foxglove 中看到了点云和地图（虚拟外参，车体对齐未核对）。Mac 的 `~/.ssh/config` 中 `roscar-wifi` 仍指向旧 IP，没有修改。
+- 本机：纯 Python CI 脚本全部通过（navigation_bringup 26 项，其中新增 23 项），diff 空白检查通过。没有部署到 `ROSCAR-current`，没有改动板上服务。
+- 未完成：安装外参 x/y/偏航实测与确认；`allow_infinite_clear` 的现场评估（近处低矮盲区）；实车建图、定位精度、避障与停车距离验收；Foxglove 布局还没加入 MID360 话题。
+
 ## 2026-10-13：板端联调主链 PR 提交（PR #23）
 
 - 已按用户要求发布 codex/onboard-integration-20261013 到远端并创建 [PR #23](https://github.com/Shimmersss/ROS-CAR/pull/23)，范围包括连续输入修复/负载优化、2/5 秒主人恢复、固定机位跌倒播报、正式开机主链、显式 0.5 m/s 和语音急停开关。提交前 fetch 确认 main 无新增待合入提交，diff 空白审查通过；使用既有原生/合成回归及最终2094项纯单测证据，未重启硬件补跑无关测试。工作区新 Agent 控制接口速查草稿及其 README 修改不属于本轮提交，保留原状。PR 不把离线/合成数据、瞬时身份绑定或参数读回描述为现场返回/跌倒/满速制动验收。

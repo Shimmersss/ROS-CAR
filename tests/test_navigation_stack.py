@@ -69,7 +69,7 @@ try:
             wx=-6+(x+.5)*.05;wy=-6+(y+.5)*.05
             data.append(100 if x in (0,239) or y in (0,239) or (1.3<wx<1.7 and abs(wy)<.6) else 0)
     m.data=data;map_pub.publish(m)
-    p=launch(['ros2','launch','navigation_bringup','navigation.launch.py','mode:=external','publish_odom_tf:=false'],'nav2-test')
+    p=launch(['ros2','launch','navigation_bringup','navigation.launch.py','lidar:=n10p','mode:=external','publish_odom_tf:=false'],'nav2-test')
     planner=ActionClient(n,ComputePathToPose,'compute_path_to_pose')
     wait(lambda:planner.server_is_ready(),50)
     # Server discovery precedes lifecycle activation; wait for costmaps to settle.
@@ -102,7 +102,7 @@ try:
         m=PoseWithCovarianceStamped();m.header.frame_id='map';m.header.stamp=n.get_clock().now().to_msg();m.pose.pose.orientation.w=1.
         m.pose.covariance[0]=.25;m.pose.covariance[7]=.25;m.pose.covariance[35]=.1;initial.publish(m)
     timer=n.create_timer(1.,initialize)
-    p=launch(['ros2','launch','navigation_bringup','navigation.launch.py','mode:=localization','map:=/tmp/navigation-map.yaml','publish_odom_tf:=false'],'amcl-test')
+    p=launch(['ros2','launch','navigation_bringup','navigation.launch.py','lidar:=n10p','mode:=localization','map:=/tmp/navigation-map.yaml','publish_odom_tf:=false'],'amcl-test')
     wait(lambda:len(poses)>0,40)
     assert all(math.isfinite(v) for v in (poses[-1].pose.pose.position.x,poses[-1].pose.pose.position.y))
     print('PASS actual map_server + AMCL activation and initial-pose localization output',flush=True)
