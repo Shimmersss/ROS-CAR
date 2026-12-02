@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Robot "navigation" mode: chassis + MID360 goal navigation (+ voice stop, + Foxglove).
-# No camera, perception or follower runs here. It takes the same lock as start_project.sh,
+# Gemini depth obstacles are optional. No person perception or follower runs here.
+# It takes the same lock as start_project.sh,
 # so visual following and navigation can never run at the same time.
 # Motion: MOTION_ENABLED=true plus explicit /control/set_mode EXTERNAL and /control/authorize;
 # nothing is armed automatically.
@@ -9,33 +10,54 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-182}" ROS_LOCALHOST_ONLY=0 ROSCAR_WS="$ROOT/ros2_ws"
 export SERIAL_PORT="${SERIAL_PORT:-/dev/wheeltec_controller}" CAR_MODE="${CAR_MODE:-mini_akm}"
 MOTION_ENABLED="${MOTION_ENABLED:-false}"
+WITH_CHASSIS="${WITH_CHASSIS:-true}"
 WITH_VOICE="${WITH_VOICE:-true}"
+NAV_GEMINI_OBSTACLES="${NAV_GEMINI_OBSTACLES:-false}"
+NAV_RECTANGULAR_FOOTPRINT="${NAV_RECTANGULAR_FOOTPRINT:-false}"
 WITH_FOXGLOVE="${WITH_FOXGLOVE:-true}"
 VOICE_ESTOP_ENABLED="${VOICE_ESTOP_ENABLED:-false}"
 MID360_CONFIG="${MID360_CONFIG:-$HOME/.config/roscar/mid360.yaml}"
 NAV_SAFETY_CONFIG="${NAV_SAFETY_CONFIG:-$ROOT/install/motion_guard/share/motion_guard/config/safety.yaml}"
 NAV_MAP="${NAV_MAP:-}" NAV_CLOUD_MAP="${NAV_CLOUD_MAP:-}"
 NAV_MODE="${NAV_MODE:-$([[ -n "$NAV_MAP" ]] && echo localization || echo mapping)}"
-for value in "$MOTION_ENABLED" "$WITH_VOICE" "$WITH_FOXGLOVE" "$VOICE_ESTOP_ENABLED"; do
+for value in "$MOTION_ENABLED" "$WITH_CHASSIS" "$WITH_VOICE" "$WITH_FOXGLOVE" \
+             "$VOICE_ESTOP_ENABLED" "$NAV_GEMINI_OBSTACLES" "$NAV_RECTANGULAR_FOOTPRINT"; do
   [[ "$value" == true || "$value" == false ]] || { echo "Boolean switches must be true/false: $value" >&2; exit 2; }
 done
+[[ "$WITH_CHASSIS" == true || "$MOTION_ENABLED" == false ]] || {
+  echo 'WITH_CHASSIS=false requires MOTION_ENABLED=false' >&2; exit 2;
+}
 [[ "$NAV_MODE" == mapping || "$NAV_MODE" == localization ]] || { echo 'NAV_MODE must be mapping or localization' >&2; exit 2; }
 [[ -f "$MID360_CONFIG" ]] || { echo "Missing $MID360_CONFIG (see docs/MID360导航接入.md)" >&2; exit 2; }
 [[ -f "$NAV_SAFETY_CONFIG" ]] || { echo "Missing $NAV_SAFETY_CONFIG" >&2; exit 2; }
 [[ -f "$ROOT/ros2_ws/mid360_install/setup.bash" ]] || { echo 'Build the MID360 overlay first: scripts/build_mid360.sh' >&2; exit 2; }
 nav_args=(task:=goal lidar:=mid360 "mode:=$NAV_MODE" "mid360_config:=$MID360_CONFIG"
           "safety_config:=$NAV_SAFETY_CONFIG" "motion_enabled:=$MOTION_ENABLED"
+          "min_turn_radius_m:=${NAV_MIN_TURN_RADIUS_M:-0.4}"
+          "rectangular_footprint:=$NAV_RECTANGULAR_FOOTPRINT" "gemini_obstacles:=$NAV_GEMINI_OBSTACLES"
           "emergency_kws_required:=$([[ "$WITH_VOICE" == true ]] && echo "$VOICE_ESTOP_ENABLED" || echo false)")
+if [[ -n "${NAV_SENSORS_CONFIG:-}" ]]; then
+  nav_args+=("sensors_config:=$NAV_SENSORS_CONFIG")
+fi
+if [[ "$NAV_GEMINI_OBSTACLES" == true ]]; then
+  : "${NAV_SENSORS_CONFIG:?Gemini obstacles need a measured optical mount}"
+  : "${GEMINI_SERIAL:?Set the actual Gemini serial}"
+  : "${GEMINI_CALIBRATION:?Set the Gemini calibration file}"
+fi
 if [[ "$NAV_MODE" == localization ]]; then
   [[ -f "$NAV_MAP" && -f "$NAV_CLOUD_MAP" ]] || { echo 'localization needs NAV_MAP=.yaml and NAV_CLOUD_MAP=.pcd' >&2; exit 2; }
   nav_args+=("map:=$NAV_MAP" "cloud_map:=$NAV_CLOUD_MAP")
 fi
-devices=("$SERIAL_PORT"); [[ "$WITH_VOICE" == true ]] && devices+=(/dev/wheeltec_mic)
+devices=()
+[[ "$WITH_CHASSIS" == true ]] && devices+=("$SERIAL_PORT")
+[[ "$WITH_VOICE" == true ]] && devices+=(/dev/wheeltec_mic)
 for device in "${devices[@]}"; do
   for _ in {1..30}; do [[ -e "$device" ]] && break; sleep 1; done
   [[ -e "$device" ]] || { echo "Required device unavailable: $device" >&2; exit 1; }
 done
 mkdir -p "$ROOT/artifacts/project"
+exec 7>"$ROOT/artifacts/project/robot-entry.lock"
+flock -n 7 || { echo '另一整机入口已运行。' >&2; exit 1; }
 exec 8>"$ROOT/artifacts/project/start.lock"
 flock -n 8 || { echo '项目总入口已运行（视觉跟随与导航只能二选一）。' >&2; exit 1; }
 PIDS=()
@@ -58,17 +80,23 @@ start_module() {
   PIDS+=("$!")
   printf '启动 %-10s 日志：%s/artifacts/project/%s.log\n' "$name" "$ROOT" "$name"
 }
-start_module chassis bash "$ROOT/scripts/run_chassis_io.sh"
+if [[ "$WITH_CHASSIS" == true ]]; then
+  start_module chassis bash "$ROOT/scripts/run_chassis_io.sh"
+fi
+if [[ "$NAV_GEMINI_OBSTACLES" == true ]]; then
+  start_module depth env GEMINI_INPROCESS_REGISTRATION=false bash "$ROOT/scripts/run_gemini_camera.sh"
+fi
 start_module navigation bash "$ROOT/scripts/run_navigation.sh" "${nav_args[@]}"
 if [[ "$WITH_VOICE" == true ]]; then
   start_module voice bash "$ROOT/scripts/run_voice_assistant.sh" \
-    voice_estop_enabled:="$VOICE_ESTOP_ENABLED" enable_speech_action:=true
+    voice_estop_enabled:="$VOICE_ESTOP_ENABLED" voice_control_enabled:=false \
+    with_motion_adapter:=false enable_speech_action:=true
 fi
 if [[ "$WITH_FOXGLOVE" == true ]]; then
   start_module foxglove bash "$ROOT/scripts/run_foxglove.sh"
 fi
-printf '导航模式（无相机）：%s，运动=%s，语音=%s；Foxglove 布局 foxglove/mid360-navigation-layout.json\n' \
-  "$NAV_MODE" "$MOTION_ENABLED" "$WITH_VOICE"
+printf '导航模式：%s，运动=%s，语音=%s，Gemini 障碍=%s；Foxglove 布局 foxglove/mid360-navigation-layout.json\n' \
+  "$NAV_MODE" "$MOTION_ENABLED" "$WITH_VOICE" "$NAV_GEMINI_OBSTACLES"
 set +e
 wait -n "${PIDS[@]}"
 result=$?

@@ -14,6 +14,9 @@
 
 #include "small_gicp_relocalization/small_gicp_relocalization.hpp"
 
+#include <cmath>
+#include <stdexcept>
+
 #include "pcl/common/transforms.h"
 #include "pcl_conversions/pcl_conversions.h"
 #include "small_gicp/pcl/pcl_registration.hpp"
@@ -33,6 +36,17 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->declare_parameter("global_leaf_size", 0.25);
   this->declare_parameter("registered_leaf_size", 0.25);
   this->declare_parameter("max_dist_sq", 1.0);
+  min_inliers_ = this->declare_parameter("min_inliers", 50);
+  min_inlier_ratio_ = this->declare_parameter("min_inlier_ratio", 0.35);
+  max_mean_error_ = this->declare_parameter("max_mean_error", 0.25);
+  max_result_age_s_ = this->declare_parameter("max_result_age_s", 1.25);
+  if (min_inliers_ <= 0 || !std::isfinite(min_inlier_ratio_) ||
+    min_inlier_ratio_ <= 0.0 || min_inlier_ratio_ > 1.0 ||
+    !std::isfinite(max_mean_error_) || max_mean_error_ <= 0.0 ||
+    !std::isfinite(max_result_age_s_) || max_result_age_s_ <= 0.0)
+  {
+    throw std::invalid_argument("Invalid localization quality limits");
+  }
   this->declare_parameter("map_frame", "map");
   this->declare_parameter("odom_frame", "odom");
   this->declare_parameter("base_frame", "");
@@ -76,6 +90,7 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(this);
 
   loadGlobalMap(prior_pcd_file_);
+  health_pub_ = this->create_publisher<std_msgs::msg::Header>("/navigation/localization_health", 1);
 
   // Downsample points and convert them into pcl::PointCloud<pcl::PointCovariance>
   target_ = small_gicp::voxelgrid_sampling_omp<
@@ -109,10 +124,16 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
 void SmallGicpRelocalizationNode::loadGlobalMap(const std::string & file_name)
 {
   if (pcl::io::loadPCDFile<pcl::PointXYZ>(file_name, *global_map_) == -1) {
-    RCLCPP_ERROR(this->get_logger(), "Couldn't read PCD file: %s", file_name.c_str());
-    return;
+    throw std::runtime_error("Could not load PCD map: " + file_name);
   }
   RCLCPP_INFO(this->get_logger(), "Loaded global map with %zu points", global_map_->points.size());
+
+  if (global_map_->size() < static_cast<size_t>(min_inliers_)) {
+    throw std::runtime_error("PCD map has too few points");
+  }
+  if (base_frame_ == lidar_frame_) {
+    return;  // ROSCAR map points are already expressed in map.
+  }
 
   // NOTE: Transform global pcd_map (based on `lidar_odom` frame) to the `odom` frame
   Eigen::Affine3d odom_to_lidar_odom;
@@ -137,7 +158,22 @@ void SmallGicpRelocalizationNode::loadGlobalMap(const std::string & file_name)
 void SmallGicpRelocalizationNode::registeredPcdCallback(
   const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
-  last_scan_time_ = msg->header.stamp;
+  const rclcpp::Time stamp(msg->header.stamp);
+  const double age = (this->now() - stamp).seconds();
+  if (msg->header.frame_id != odom_frame_ || stamp.nanoseconds() <= 0 ||
+    stamp <= last_scan_time_ || age < 0.0 || age > max_result_age_s_ || msg->width == 0)
+  {
+    return;
+  }
+  const auto received = std::chrono::steady_clock::now();
+  if (std::chrono::duration<double>(received - last_scan_received_).count() > max_result_age_s_ ||
+    (stamp - last_scan_time_).seconds() > max_result_age_s_)
+  {
+    accumulated_cloud_->clear();
+    invalidateResult();
+  }
+  last_scan_time_ = stamp;
+  last_scan_received_ = received;
   current_scan_frame_id_ = msg->header.frame_id;
 
   pcl::PointCloud<pcl::PointXYZ>::Ptr scan(new pcl::PointCloud<pcl::PointXYZ>());
@@ -156,6 +192,14 @@ void SmallGicpRelocalizationNode::performRegistration()
     pcl::PointCloud<pcl::PointXYZ>, pcl::PointCloud<pcl::PointCovariance>>(
     *accumulated_cloud_, registered_leaf_size_);
 
+  accumulated_cloud_->clear();
+  if (source_->size() < static_cast<size_t>(min_inliers_) ||
+    target_->size() < static_cast<size_t>(min_inliers_))
+  {
+    invalidateResult();
+    return;
+  }
+
   small_gicp::estimate_covariances_omp(*source_, num_neighbors_, num_threads_);
 
   source_tree_ = std::make_shared<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>>(
@@ -171,23 +215,53 @@ void SmallGicpRelocalizationNode::performRegistration()
 
   auto result = register_->align(*target_, *source_, *target_tree_, previous_result_t_);
 
-  if (result.converged) {
-    result_t_ = previous_result_t_ = result.T_target_source;
-  } else {
-    RCLCPP_WARN(this->get_logger(), "GICP did not converge.");
+  const double inlier_ratio = static_cast<double>(result.num_inliers) / source_->size();
+  const double mean_error = result.num_inliers ? result.error / result.num_inliers : INFINITY;
+  if (!result.converged || !result.T_target_source.matrix().allFinite() ||
+    result.num_inliers < static_cast<size_t>(min_inliers_) || inlier_ratio < min_inlier_ratio_ ||
+    !std::isfinite(mean_error) || mean_error < 0.0 || mean_error > max_mean_error_)
+  {
+    invalidateResult();
+    RCLCPP_WARN(
+      this->get_logger(), "GICP rejected: converged=%d, inliers=%zu, ratio=%.3f, mean error=%.3f",
+      result.converged, result.num_inliers, inlier_ratio, mean_error);
+    return;
   }
 
-  accumulated_cloud_->clear();
+  result_t_ = previous_result_t_ = result.T_target_source;
+  accepted_scan_time_ = last_scan_time_;
+  accepted_scan_received_ = last_scan_received_;
+}
+
+void SmallGicpRelocalizationNode::invalidateResult()
+{
+  accepted_scan_time_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
+  std_msgs::msg::Header status;
+  status.frame_id = map_frame_;
+  health_pub_->publish(status);
 }
 
 void SmallGicpRelocalizationNode::publishTransform()
 {
-  if (result_t_.matrix().isZero()) {
+  if (accepted_scan_time_.nanoseconds() == 0) {
+    return;
+  }
+  const double age = (this->now() - accepted_scan_time_).seconds();
+  const double steady_age =
+    std::chrono::duration<double>(std::chrono::steady_clock::now() - accepted_scan_received_).count();
+  if (age < 0.0 || age > max_result_age_s_ || steady_age > max_result_age_s_) {
+    invalidateResult();
     return;
   }
 
+  std_msgs::msg::Header status;
+  status.frame_id = map_frame_;
+  status.stamp = accepted_scan_time_;
+  health_pub_->publish(status);
+
   geometry_msgs::msg::TransformStamped transform_stamped;
-  // `+ 0.1` means transform into future. according to https://robotics.stackexchange.com/a/96615
+  // TF serves current odometry while the accepted registration is valid.
+  // Health carries the evidence timestamp separately and never refreshes it.
   transform_stamped.header.stamp = last_scan_time_ + rclcpp::Duration::from_seconds(0.1);
   transform_stamped.header.frame_id = map_frame_;
   transform_stamped.child_frame_id = odom_frame_;
@@ -213,13 +287,20 @@ void SmallGicpRelocalizationNode::initialPoseCallback(
     this->get_logger(), "Received initial pose: [x: %f, y: %f, z: %f]", msg->pose.pose.position.x,
     msg->pose.pose.position.y, msg->pose.pose.position.z);
 
+  const auto & p = msg->pose.pose.position;
+  const auto & q = msg->pose.pose.orientation;
+  const Eigen::Quaterniond orientation(q.w, q.x, q.y, q.z);
+  if (msg->header.frame_id != map_frame_ || !std::isfinite(p.x) || !std::isfinite(p.y) ||
+    !std::isfinite(p.z) || !orientation.coeffs().allFinite() ||
+    std::abs(orientation.squaredNorm() - 1.0) > 0.01)
+  {
+    RCLCPP_WARN(this->get_logger(), "Ignoring invalid initial pose");
+    return;
+  }
+
   Eigen::Isometry3d map_to_robot_base = Eigen::Isometry3d::Identity();
-  map_to_robot_base.translation() << msg->pose.pose.position.x, msg->pose.pose.position.y,
-    msg->pose.pose.position.z;
-  map_to_robot_base.linear() = Eigen::Quaterniond(
-                                 msg->pose.pose.orientation.w, msg->pose.pose.orientation.x,
-                                 msg->pose.pose.orientation.y, msg->pose.pose.orientation.z)
-                                 .toRotationMatrix();
+  map_to_robot_base.translation() << p.x, p.y, p.z;
+  map_to_robot_base.linear() = orientation.normalized().toRotationMatrix();
 
   try {
     auto transform =
@@ -227,7 +308,9 @@ void SmallGicpRelocalizationNode::initialPoseCallback(
     Eigen::Isometry3d robot_base_to_odom = tf2::transformToEigen(transform.transform);
     Eigen::Isometry3d map_to_odom = map_to_robot_base * robot_base_to_odom;
 
-    previous_result_t_ = result_t_ = map_to_odom;
+    previous_result_t_ = map_to_odom;
+    accumulated_cloud_->clear();
+    invalidateResult();
   } catch (tf2::TransformException & ex) {
     RCLCPP_WARN(
       this->get_logger(), "Could not transform initial pose from %s to %s: %s",

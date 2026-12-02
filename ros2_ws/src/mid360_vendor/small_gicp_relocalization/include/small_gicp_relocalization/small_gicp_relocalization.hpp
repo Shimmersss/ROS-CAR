@@ -15,6 +15,7 @@
 #ifndef SMALL_GICP_RELOCALIZATION__SMALL_GICP_RELOCALIZATION_HPP_
 #define SMALL_GICP_RELOCALIZATION__SMALL_GICP_RELOCALIZATION_HPP_
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,6 +24,7 @@
 #include "pcl/io/pcd_io.h"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
+#include "std_msgs/msg/header.hpp"
 #include "small_gicp/ann/kdtree_omp.hpp"
 #include "small_gicp/factors/gicp_factor.hpp"
 #include "small_gicp/pcl/pcl_point.hpp"
@@ -45,6 +47,7 @@ private:
   void loadGlobalMap(const std::string & file_name);
   void performRegistration();
   void publishTransform();
+  void invalidateResult();
   void initialPoseCallback(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg);
 
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr pcd_sub_;
@@ -55,6 +58,10 @@ private:
   float global_leaf_size_;
   float registered_leaf_size_;
   float max_dist_sq_;
+  int min_inliers_;
+  double min_inlier_ratio_;
+  double max_mean_error_;
+  double max_result_age_s_;
   std::vector<double> init_pose_;
 
   std::string map_frame_;
@@ -65,7 +72,11 @@ private:
   std::string lidar_frame_;
   std::string current_scan_frame_id_;
   std::string input_cloud_topic_;
-  rclcpp::Time last_scan_time_;
+  rclcpp::Time last_scan_time_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time accepted_scan_time_{0, 0, RCL_ROS_TIME};
+  std::chrono::steady_clock::time_point last_scan_received_;
+  std::chrono::steady_clock::time_point accepted_scan_received_;
+  rclcpp::Publisher<std_msgs::msg::Header>::SharedPtr health_pub_;
   Eigen::Isometry3d result_t_;
   Eigen::Isometry3d previous_result_t_;
 

@@ -1,4 +1,5 @@
 """Actual Humble SLAM + Nav2 processes with synthetic room/odometry, no hardware."""
+import json
 import math
 import os
 from pathlib import Path
@@ -8,6 +9,8 @@ import time
 import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.parameter import Parameter
 from rclpy.qos import QoSProfile,DurabilityPolicy,ReliabilityPolicy
 from geometry_msgs.msg import TransformStamped,Twist,PoseStamped,PoseWithCovarianceStamped
 from nav_msgs.msg import OccupancyGrid,Odometry
@@ -15,10 +18,15 @@ from sensor_msgs.msg import LaserScan
 from nav2_msgs.action import ComputePathToPose,NavigateToPose
 from std_srvs.srv import Trigger
 from std_msgs.msg import String
+from roscar_interfaces.msg import VoiceCommand
 from roscar_interfaces.srv import AuthorizeMotion,SetControlMode
 from tf2_ros import TransformBroadcaster,StaticTransformBroadcaster
+from tf2_msgs.msg import TFMessage
+from voice_command_router.router_node import VoiceCommandRouter
 
 rclpy.init();n=Node('navigation_stack_fixture')
+executor=SingleThreadedExecutor();executor.add_node(n)
+voice=None
 q=QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL,reliability=ReliabilityPolicy.RELIABLE)
 odom=n.create_publisher(Odometry,'/odom',10);scan=n.create_publisher(LaserScan,'/scan',10)
 map_pub=n.create_publisher(OccupancyGrid,'/map',q)
@@ -39,14 +47,12 @@ def feed():
     t=TransformStamped();t.header=o.header;t.child_frame_id='base_footprint';t.transform.rotation.w=1.;t.transform.translation.x=o.pose.pose.position.x;tf.sendTransform(t)
     s=LaserScan();s.header.stamp=stamp;s.header.frame_id='laser';s.angle_min=-math.pi;s.angle_increment=2*math.pi/360;s.angle_max=s.angle_min+359*s.angle_increment;s.range_min=.05;s.range_max=10.;s.scan_time=.1
     s.ranges=[float(5/max(abs(math.cos(s.angle_min+i*s.angle_increment)),abs(math.sin(s.angle_min+i*s.angle_increment)))) for i in range(360)];scan.publish(s)
-    if mode=='external':
-        t=TransformStamped();t.header.stamp=stamp;t.header.frame_id='map';t.child_frame_id='odom';t.transform.rotation.w=1.;tf.sendTransform(t)
 
 n.create_timer(.05,feed)
 def wait(predicate,seconds=30):
     end=time.monotonic()+seconds
     while time.monotonic()<end:
-        rclpy.spin_once(n,timeout_sec=.03)
+        executor.spin_once(timeout_sec=.03)
         if predicate():return
     raise AssertionError('Timed out: '+str(predicate)+' map samples='+str([(len(m.data),min(m.data,default=-2),max(m.data,default=-2)) for m in seen_maps[-3:]]))
 def launch(args,name):
@@ -64,6 +70,11 @@ try:
     wait(lambda:any(len(m.data)>0 and 100 in m.data for m in seen_maps),40)
     print('PASS actual SLAM Toolbox generated occupied/free room map',flush=True)
     stop(p);mode='external'
+    # External mode's fixture map is fixed in odom. Publishing this as a static
+    # transform avoids independent TF cache updates racing RPP's exact-time lookup.
+    map_tf=n.create_publisher(TFMessage,'/tf_static',q)
+    fixed=TransformStamped();fixed.header.frame_id='map';fixed.child_frame_id='odom';fixed.transform.rotation.w=1.
+    map_tf.publish(TFMessage(transforms=[fixed]))
     m=OccupancyGrid();m.header.frame_id='map';m.header.stamp=n.get_clock().now().to_msg();m.info.resolution=.05;m.info.width=240;m.info.height=240;m.info.origin.position.x=-6.;m.info.origin.position.y=-6.;m.info.origin.orientation.w=1.
     data=[]
     for y in range(240):
@@ -114,12 +125,16 @@ try:
     n.create_subscription(String,'/navigation/state',lambda m:states.append(m.data),10)
     n.create_subscription(String,'/control/state',lambda m:guard.append(m.data),10)
     goal_pub=n.create_publisher(PoseStamped,'/navigation/goal_pose',10)
+    voice_pub=n.create_publisher(VoiceCommand,'/voice/command',10)
+    voice=VoiceCommandRouter(parameter_overrides=[Parameter('enabled',value=False),
+                                                   Parameter('voice_estop_enabled',value=False)])
+    executor.add_node(voice)
     p=launch(['ros2','launch','navigation_bringup','navigation.launch.py','lidar:=n10p','mode:=external',
               'publish_odom_tf:=false','task:=goal','motion_enabled:=true','emergency_kws_required:=false',
               'safety_config:=/tmp/goal-safety.yaml'],'goal-test')
     nav=ActionClient(n,NavigateToPose,'navigate_to_pose');wait(nav.server_is_ready,50)
     until=time.monotonic()+6;wait(lambda:time.monotonic()>until,10)
-    target=PoseStamped();target.header.frame_id='map';target.pose.position.x=3.5;target.pose.orientation.w=1.
+    target=PoseStamped();target.header.frame_id='map';target.pose.position.x=1.;target.pose.orientation.w=1.
     target.header.stamp=n.get_clock().now().to_msg();goal_pub.publish(target)
     wait(lambda:any('authorize_motion_guard_external_first' in s for s in states),10)
     mode_client=n.create_client(SetControlMode,'/control/set_mode');wait(mode_client.service_is_ready)
@@ -129,9 +144,19 @@ try:
     auth=n.create_client(AuthorizeMotion,'/control/authorize');wait(auth.service_is_ready)
     f=auth.call_async(AuthorizeMotion.Request(authority_epoch=epoch,mode='EXTERNAL'));wait(f.done)
     assert f.result().success,f.result().message+' / '+(guard[-1] if guard else '')
-    final.clear()
-    target.header.stamp=n.get_clock().now().to_msg();goal_pub.publish(target)
-    wait(lambda:any(abs(v.linear.x)>.01 for v in final),30)
+    wait(lambda:guard and json.loads(guard[-1]).get('authority_state')=='ARMED_MANUAL',5)
+    wait(lambda:states and json.loads(states[-1]).get('ready')
+         and json.loads(states[-1]).get('armed_epoch')==epoch,5)
+
+    def new_goal():
+        final.clear();raw.clear()
+        target.header.stamp=n.get_clock().now().to_msg();goal_pub.publish(target)
+        try:
+            wait(lambda:any(abs(v.linear.x)>.01 for v in final),20)
+        except AssertionError as exc:
+            raise AssertionError(f'Goal output missing: guard={guard[-1:]}, navigation={states[-1:]}, '
+                                 f'raw_peak={max((abs(v.linear.x) for v in raw), default=0.)}') from exc
+    new_goal()
     until=time.monotonic()+3;wait(lambda:time.monotonic()>until,5)
     for v in final:
         assert v.linear.x>=-1e-6,'Reversing on goal navigation'
@@ -143,7 +168,16 @@ try:
     until=time.monotonic()+1;wait(lambda:time.monotonic()>until,5)
     assert final and all(abs(v.linear.x)+abs(v.angular.z)<1e-9 for v in final),'Motion after cancel'
     print('PASS goal task: rejected before EXTERNAL authorization, guarded car-like /cmd_vel while navigating, zero after cancel',flush=True)
-    stop(p);mode='localization';n.destroy_publisher(map_pub)
+    new_goal()
+    voice_pub.publish(VoiceCommand(action='STOP', request_id='navigation-stop'))
+    wait(lambda:guard and json.loads(guard[-1]).get('command_mode')=='IDLE'
+         and states and not json.loads(states[-1]).get('active'),5)
+    final.clear()
+    until=time.monotonic()+.5;wait(lambda:time.monotonic()>until,2)
+    assert final and all(abs(v.linear.x)+abs(v.angular.z)<1e-9 for v in final),'Motion after voice STOP'
+    print('PASS stop-only voice router disarms goal navigation and clears commanded motion',flush=True)
+    executor.remove_node(voice);voice.destroy_node();voice=None
+    stop(p);mode='localization';n.destroy_publisher(map_pub);n.destroy_publisher(map_tf)
     Path('/tmp/navigation-map.pgm').write_bytes(b'P5\n240 240\n255\n'+bytes(0 if v==100 else 254 for v in data))
     Path('/tmp/navigation-map.yaml').write_text(yaml.safe_dump(dict(image='navigation-map.pgm',resolution=.05,origin=[-6.,-6.,0.],negate=0,occupied_thresh=.65,free_thresh=.25)))
     poses=[]
@@ -163,4 +197,5 @@ finally:
     for p,log in reversed(procs):
         if p.poll() is None:stop(p)
         log.close()
-    n.destroy_node();rclpy.shutdown()
+    if voice is not None:voice.destroy_node()
+    executor.shutdown();n.destroy_node();rclpy.shutdown()

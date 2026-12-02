@@ -1184,6 +1184,18 @@
     {
       "path": "livox_ros_driver2/CMakeLists.txt",
       "change": "Install the bundled Livox-SDK2 shared library into the overlay lib/ so the node loads without a system-wide SDK install."
+    },
+    {
+      "path": "small_gicp_relocalization/src/small_gicp_relocalization.cpp",
+      "change": "Validate map and odom-frame sensor input; gate accepted GICP results by convergence, inlier count and ratio, residual, and age. Invalidate on failure, dropout, or reseed; publish independent evidence time for navigation."
+    },
+    {
+      "path": "small_gicp_relocalization/include/small_gicp_relocalization/small_gicp_relocalization.hpp",
+      "change": "Store quality limits, accepted observation times and localization health publisher."
+    },
+    {
+      "path": "small_gicp_relocalization/package.xml",
+      "change": "Declare the std_msgs dependency for localization health."
     }
   ]
 }

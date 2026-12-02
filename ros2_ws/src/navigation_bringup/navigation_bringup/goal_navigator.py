@@ -25,6 +25,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 from .geometry import goal_xy_yaw
+from .localization_health import LocalizationHealth
 
 
 def seconds(stamp):
@@ -35,12 +36,15 @@ class GoalNavigator(Node):
     def __init__(self, **kwargs):
         super().__init__('navigation_goal_navigator', **kwargs)
         defaults = dict(goal_topic='/navigation/goal_pose', odom_topic='/odom', map_frame='map',
-                        odom_frame='odom', base_frame='base_footprint', odom_timeout_s=.5)
+                        odom_frame='odom', base_frame='base_footprint', odom_timeout_s=.5,
+                        localization_health_timeout_s=0.)
         for key, value in defaults.items():
             self.declare_parameter(key, value, ParameterDescriptor(read_only=True))
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
         if not math.isfinite(self.cfg['odom_timeout_s']) or self.cfg['odom_timeout_s'] <= 0:
             raise ValueError('odom_timeout_s must be positive and finite')
+        self.localization = LocalizationHealth(self, self.cfg['map_frame'],
+                                               self.cfg['localization_health_timeout_s'])
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, self)
         self.client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
@@ -49,6 +53,7 @@ class GoalNavigator(Node):
         self.odom = self.guard = None
         self.odom_at = self.guard_at = -math.inf
         self.requested = self.current = None
+        self.goal_epoch = None
         self.goal_handle = self.pending = None
         self.canceling = False
         self.active = self.fault = False
@@ -71,16 +76,26 @@ class GoalNavigator(Node):
         self.guard = data if isinstance(data, dict) else None
         self.guard_at = time.monotonic()
 
-    def guard_armed(self):
+        self.check_goal_authority()
+
+    def armed_epoch(self):
         g = self.guard
-        return (g is not None and time.monotonic()-self.guard_at <= .3
+        if (g is not None and time.monotonic()-self.guard_at <= .3
                 and g.get('authority_state') == 'ARMED_MANUAL' and g.get('command_mode') == 'EXTERNAL'
-                and self.count_publishers('/control/state') == 1)
+                and type(g.get('authority_epoch')) is int and g['authority_epoch'] >= 0
+                and self.count_publishers('/control/state') == 1):
+            return g['authority_epoch']
+        return None
+
+    def check_goal_authority(self):
+        if self.active and self.armed_epoch() != self.goal_epoch:
+            self.fail('motion_guard_authority_lost')
 
     def check_inputs(self):
         """Raise ValueError naming the first missing input; TF errors become ValueError too."""
         c = self.cfg
         now = self.get_clock().now().nanoseconds*1e-9
+        self.localization.check()
         o = self.odom
         if self.count_publishers(c['odom_topic']) != 1:
             raise ValueError('missing_or_multiple_odometry')
@@ -104,7 +119,8 @@ class GoalNavigator(Node):
             goal_xy_yaw(msg.header.frame_id, (p.x, p.y, p.z), (q.x, q.y, q.z, q.w), self.cfg['map_frame'])
             if self.fault:
                 raise ValueError('navigator_fault_call_cancel_goal_first')
-            if not self.guard_armed():
+            epoch = self.armed_epoch()
+            if epoch is None:
                 raise ValueError('authorize_motion_guard_external_first')
             self.check_inputs()
         except ValueError as exc:
@@ -116,6 +132,7 @@ class GoalNavigator(Node):
         goal.header.stamp = self.get_clock().now().to_msg()
         goal.pose.position.x, goal.pose.position.y = p.x, p.y
         goal.pose.orientation = q
+        self.goal_epoch = epoch
         self.requested, self.active, self.reason = goal, True, 'goal_received'
         self.cancel()  # A running goal finishes (canceled) before the new one is sent.
 
@@ -126,11 +143,13 @@ class GoalNavigator(Node):
 
     def fail(self, reason):
         self.active, self.fault, self.reason, self.requested = False, True, reason, None
+        self.goal_epoch = None
         self.cancel()
 
     def cancel_service(self, request, response):
         del request
         self.active, self.fault, self.requested, self.reason = False, False, None, 'operator_cancel'
+        self.goal_epoch = None
         self.cancel()
         response.success, response.message = True, 'Goal canceled; new goals need an armed EXTERNAL guard'
         return response
@@ -147,6 +166,7 @@ class GoalNavigator(Node):
             self.fail('goal_rejected_by_nav2')
             return
         self.goal_handle.get_result_async().add_done_callback(self.finished)
+        self.check_goal_authority()
         if not self.active or self.requested is not None:
             self.cancel()
 
@@ -163,6 +183,7 @@ class GoalNavigator(Node):
         self.current = None
         if self.active and not canceled:
             self.active = False
+            self.goal_epoch = None
             # A planning/controller failure is not a safety fault: stop and wait for a new goal.
             self.reason = 'goal_reached' if status == GoalStatus.STATUS_SUCCEEDED else 'goal_failed:'+str(status)
 
@@ -178,8 +199,7 @@ class GoalNavigator(Node):
         except ValueError as exc:
             if self.active:
                 self.fail(str(exc))
-        if self.active and not self.guard_armed():
-            self.fail('motion_guard_not_armed_external')
+        self.check_goal_authority()
         if (self.active and ready and self.requested is not None and self.goal_handle is None
                 and self.pending is None and not self.canceling):
             request = NavigateToPose.Goal()
@@ -190,10 +210,10 @@ class GoalNavigator(Node):
         if self.current is not None and self.active:
             self.goal_pub.publish(self.current)
         allow = (self.active and ready and self.goal_handle is not None and not self.canceling
-                 and self.requested is None and self.guard_armed())
+                 and self.requested is None)
         self.pub.publish(String(data=json.dumps(dict(
             stamp_ns=self.get_clock().now().nanoseconds, task='goal', active=self.active, fault=self.fault,
-            ready=ready, allow_motion=allow, reason=self.reason, distance_remaining=self.distance_remaining))))
+            ready=ready, armed_epoch=self.armed_epoch(), allow_motion=allow, reason=self.reason, distance_remaining=self.distance_remaining))))
 
     def destroy_node(self):
         self.active = False

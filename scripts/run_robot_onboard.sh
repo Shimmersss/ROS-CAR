@@ -9,6 +9,9 @@ case "${ROBOT_MODE:-follow}" in
   navigation) exec bash "$ROOT/scripts/run_navigation_robot.sh" ;;
   *) echo 'ROBOT_MODE must be follow or navigation' >&2; exit 2 ;;
 esac
+mkdir -p "$ROOT/artifacts/project"
+exec 7>"$ROOT/artifacts/project/robot-entry.lock"
+flock -n 7 || { echo '另一整机入口已运行。' >&2; exit 1; }
 : "${GEMINI_SERIAL:?Set the actual Gemini serial in the service environment}"
 : "${MODEL_PATH:?Set the target-built Pose engine}"
 : "${YOLO_PYTHON:?Set the existing Jetson Pose Python}"

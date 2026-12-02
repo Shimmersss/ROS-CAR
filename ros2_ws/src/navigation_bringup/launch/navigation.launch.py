@@ -41,6 +41,14 @@ def start(context):
     follow=yaml.safe_load(Path(get('follow_config')).read_text())['navigation_follow_goal']['ros__parameters']
     if follow.get('base_frame','base_footprint')!='base_footprint':
         raise ValueError('Navigation base_frame must match chassis base_footprint')
+    sensors=yaml.safe_load(Path(get('sensors_config')).read_text())
+    use_depth=get('gemini_obstacles')=='true'
+    if use_depth and (not mid360 or sensors['camera'].get('confirmed') is not True
+                      or sensors['camera'].get('parent')!='base_footprint'):
+        raise ValueError('Gemini obstacles require MID360 and a confirmed navigation camera optical mount')
+    use_rectangle=get('rectangular_footprint')=='true'
+    if use_rectangle and safety['geometry_confirmed'] is not True:
+        raise ValueError('Rectangular footprint requires measured and confirmed chassis geometry')
     nav=yaml.safe_load((root/'config/nav2.yaml').read_text())
     # Match the guard's conservative stopping disk, including scan sampling margin.
     radius=(math.hypot(safety['length_m'],safety['width_m'])/2+safety['margin_m']+
@@ -53,6 +61,17 @@ def start(context):
     for key in ('local_costmap','global_costmap'):
         c=nav[key][key]['ros__parameters'];c['robot_radius']=radius
         c['inflation_layer']['inflation_radius']=radius+.15
+        if use_rectangle:
+            padding=radius-math.hypot(safety['length_m'],safety['width_m'])/2
+            x,y=safety['length_m']/2+padding,safety['width_m']/2+padding
+            c['footprint']=str([[x,y],[x,-y],[-x,-y],[-x,y]])
+        if use_depth:
+            layer=c['obstacle_layer']
+            layer['observation_sources']='scan gemini'
+            layer['gemini']={'topic':'/navigation/depth_obstacles','data_type':'PointCloud2',
+                             'marking':True,'clearing':False,'expected_update_rate':.35,
+                             'min_obstacle_height':.035,'max_obstacle_height':.8,
+                             'obstacle_min_range':.10,'obstacle_max_range':2.5}
     f=nav['controller_server']['ros__parameters']['FollowPath']
     f.update(desired_linear_vel=float(safety['max_linear_mps']),
              regulated_linear_scaling_min_speed=min(.05,float(safety['max_linear_mps'])),
@@ -107,7 +126,7 @@ def start(context):
                                'map_frame':'map','odom_frame':'odom','base_frame':'base_footprint',
                                'lidar_frame':'base_footprint','robot_base_frame':'base_footprint',
                                'prior_pcd_file':str(cloud.resolve()),'input_cloud_topic':'/navigation/lio_cloud',
-                               'init_pose':[0.]*6}])])
+                               'init_pose':[0.]*6, 'max_result_age_s':1.25}])])
         managed=['map_server']+managed
     elif mode=='localization':
         mapfile=Path(get('map')).expanduser()
@@ -125,7 +144,9 @@ def start(context):
             nodes.append(mid360_launch.driver_node(cfg))
         nodes.append(mid360_launch.point_lio_node(get('point_lio_config')))
         nodes.extend(mid360_launch.processing_nodes(cfg))
-    sensors=yaml.safe_load(Path(get('sensors_config')).read_text())
+    if use_depth:
+        nodes.append(Node(package='navigation_bringup',executable='depth_obstacles',
+                          parameters=[{'optical_frame':sensors['camera']['child']}],output='screen'))
     for name,s in sensors.items():
         if not s['confirmed'] or (mid360 and name=='laser'):continue
         values=s['xyz']+s['quaternion_xyzw']
@@ -138,6 +159,7 @@ def start(context):
     if mid360:guard_extra['scan_frame']='mid360_scan'
     guard_extra['emergency_kws_required']=get('emergency_kws_required')=='true'
     adapter={'min_turn_radius_m':turn_radius,'max_angular_rps':float(safety['max_angular_rps'])}
+    localization={'localization_health_timeout_s':1.25} if mid360 and mode=='localization' else {}
     if task=='goal':
         # Goal navigation needs no camera: motion_guard EXTERNAL mode (explicit set_mode +
         # authorize), requests on /chassis/cmd_vel in base_link. The chassis driver publishes
@@ -148,13 +170,13 @@ def start(context):
             Node(package='tf2_ros',executable='static_transform_publisher',name='base_link_on_footprint',
                  arguments=['--frame-id','base_footprint','--child-frame-id','base_link'],output='screen'),
             Node(package='navigation_bringup',executable='goal_navigator',
-                 parameters=[{'odom_topic':odom_topic,'odom_timeout_s':float(follow.get('odom_timeout_s',.5))}],
+                 parameters=[{'odom_topic':odom_topic,'odom_timeout_s':float(follow.get('odom_timeout_s',.5)), **localization}],
                  output='screen')])
     else:
         guard_base='base_footprint'
         follow_overrides={'odom_topic':LIO_ODOM,'tf_wait_timeout_s':max(.25,float(follow.get('tf_wait_timeout_s',.15)))} if mid360 else {}
         nodes.append(Node(package='navigation_bringup',executable='follow_goal',
-                          parameters=[get('follow_config'),follow_overrides],output='screen'))
+                          parameters=[get('follow_config'),follow_overrides,localization],output='screen'))
     nodes.extend([Node(package='navigation_bringup',executable='velocity_adapter',parameters=[adapter],output='screen'),
                   Node(package='motion_guard',executable='guard',parameters=[get('safety_config'),{
                       'base_frame':guard_base,'expected_source':follow['expected_source'],
@@ -178,6 +200,8 @@ def generate_launch_description():
           # Car-like chassis (mini_akm); same 0.4 m the direct follower uses.
           DeclareLaunchArgument('min_turn_radius_m',default_value='0.4'),
           DeclareLaunchArgument('emergency_kws_required',default_value='true',choices=['true','false']),
+          DeclareLaunchArgument('gemini_obstacles',default_value='false',choices=['true','false']),
+          DeclareLaunchArgument('rectangular_footprint',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('cloud_map',default_value=''),
           DeclareLaunchArgument('start_lidar_driver',default_value='true',choices=['true','false']),
           # auto: wheel-odom TF only for n10p; MID360 LIO bridge owns odom->base_footprint.

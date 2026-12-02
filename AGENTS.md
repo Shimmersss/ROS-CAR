@@ -25,6 +25,8 @@
 - 底盘串口已在 Jetson 收发里程计；N10P、motion_guard、导航和云台桥接有软件与本机测试，实车运动、避障和云台硬件均未验收。
 - 导航默认雷达为 MID360（`lidar:=mid360`，IP 192.168.1.102，板端网口另加 192.168.1.50/32），厂商包在 `mid360_vendor`（COLCON_IGNORE，`scripts/build_mid360.sh` 独立 overlay）；N10P 链保留为 `lidar:=n10p`。MID360 安装外参未确认前导航入口拒绝启动；+inf 扫描需显式 `allow_infinite_clear` 且有近处低矮盲区。见 `docs/MID360导航接入.md`。
 
+- 板端 `ROBOT_MODE=navigation` 选择 MID360 目标点导航，整机入口互斥，默认仍为 follow。导航目标绑定当前授权 epoch；MID360 定位需新鲜、通过质量门限的配准，失效后停车。Gemini 深度障碍和矩形规划轮廓默认关闭，guard 扫描停车包络不变。
+
 ## 当前语音开发约定（2026-10-12，运动关闭试运行）
 
 - 实机试运行入口为 `scripts/run_voice_tongue_trial.sh`，由手动用户服务 `roscar-voice-tongue-trial.service` 监督，固定运动关闭且不自动授权；不能叠加旧整车服务。合并后试运行默认使用 Gemini 独立驱动，必须指定 GEMINI_SERIAL / GEMINI_CALIBRATION；旧 UVC 仅显式 TRIAL_CAMERA_BACKEND=astra 兼容。口头唤醒词“小微小微”与内部“小车唤醒”事件须区分。部署路径、实际验证范围和待验收项见 `docs/2026-10-12语音舌苔实机试运行.md`。

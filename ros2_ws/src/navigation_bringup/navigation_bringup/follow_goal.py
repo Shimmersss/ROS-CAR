@@ -20,6 +20,7 @@ from tf2_ros import Buffer,TransformListener,TransformException
 from tf2_geometry_msgs import do_transform_point
 from person_interfaces.msg import TargetState
 from astra_body_adapter.follow_control import observation_is_fresh
+from .localization_health import LocalizationHealth
 from .geometry import standoff
 
 
@@ -30,7 +31,7 @@ class FollowGoal(Node):
                       expected_source='astra',target_frame='astra_depth_optical_frame',
                       base_frame='base_footprint',map_frame='map',odom_frame='odom',odom_topic='/odom',
                       follow_distance_m=1.,target_timeout_s=.5,odom_timeout_s=.5,
-                      goal_update_s=1.,goal_shift_m=.3,tf_wait_timeout_s=.15)
+                      goal_update_s=1.,goal_shift_m=.3,tf_wait_timeout_s=.15,localization_health_timeout_s=0.)
         for k,v in defaults.items():self.declare_parameter(k,v,ParameterDescriptor(read_only=True))
         self.cfg={k:self.get_parameter(k).value for k in defaults}
         for k in ('follow_distance_m','target_timeout_s','odom_timeout_s','goal_update_s','goal_shift_m','tf_wait_timeout_s'):
@@ -38,6 +39,7 @@ class FollowGoal(Node):
         if self.cfg['tf_wait_timeout_s']>self.cfg['target_timeout_s']:
             raise ValueError('TF wait must not exceed target freshness timeout')
         if self.cfg['expected_source'] not in ('astra','yolo','red_object'):raise ValueError('Invalid target source')
+        self.localization=LocalizationHealth(self,self.cfg['map_frame'],self.cfg['localization_health_timeout_s'])
         self.buffer=Buffer();self.listener=TransformListener(self.buffer,self)
         self.client=ActionClient(self,NavigateToPose,'navigate_to_pose')
         self.pub=self.create_publisher(String,'/navigation/state',10)
@@ -90,6 +92,7 @@ class FollowGoal(Node):
                 or sec(o.header.stamp)<=0 or not 0<=now-sec(o.header.stamp)<=c['odom_timeout_s']
                 or o.header.frame_id!=c['odom_frame'] or o.child_frame_id!=c['base_frame']):
             raise ValueError('odometry_stale_or_frame_mismatch')
+        self.localization.check()
         if not self.client.server_is_ready():raise ValueError('nav2_action_unavailable')
         stamp=Time.from_msg(observed)
         person_transform=self.buffer.lookup_transform(c['map_frame'],m.header.frame_id,stamp)
