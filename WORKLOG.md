@@ -6,7 +6,7 @@
 - **二选一入口**：`run_robot_onboard.sh` 新增 `ROBOT_MODE=follow|navigation`，默认 follow，行为不变。`scripts/run_navigation_robot.sh` 启动底盘、MID360 目标点导航、可选语音和 Foxglove，不启动相机、感知和跟随器；与 `start_project.sh` 共用同一把锁。Foxglove 布局的 Publish pose 指向 `/navigation/goal_pose`。
 - **验证**：
   - 本机纯 Python CI 通过（新增阿克曼约束和目标点校验测试）。
-  - 容器测试 `test_navigation_stack.py` 增加了 Smac 路径约束、RPP 只前进且不原地转、goal 任务 EXTERNAL 授权与取消归零的断言；提交时本机仍在运行，结果待补记。
+  - 容器测试 `test_navigation_stack.py` 增加了 Smac 路径约束、RPP 只前进且不原地转、goal 任务 EXTERNAL 授权与取消归零的断言。本机 Docker 实跑结果：首轮因本地 `launch/__pycache__` 被 `setup.py` 的 glob 收进 data_files 而编译失败，已改为只收普通文件；第二轮单元测试 33 项通过，SLAM 通过，**Smac Hybrid-A* 路径绕墙、无尖点且满足 R=0.4 m 的断言通过（59 个位姿）**。随后 NavigateToPose 失败：控制器缓存里 `odom→base_footprint` 与 `map→odom` 都停在发目标前约 4.6 s，RPP 报 TF 外推后误判到达，20 s 内没有原始速度输出。原 DWB 版本的同一夹具是通过的，疑似夹具 TF 中断或时序问题，没有定论，交给后续排查；goal 任务的端到端断言因此还没跑到。
   - 板上隔离域 183（真实 MID360、虚拟外参、运动关闭、无底盘）：RPP 控制器创建成功，guard base_frame=base_link，适配器半径 0.4、输出 `/chassis/cmd_vel`，base_link TF 存在，goal_navigator 在未授权时拒绝目标。
   - **Smac 在板上加载失败**：缺 `libompl.so.18`（ros-humble-ompl 1.6.0 与 smac 1.1.20 不匹配），planner_server 未激活，待用户 sudo 升级 ompl。
   - 测试结束无残留进程，demo 服务保持 active。
