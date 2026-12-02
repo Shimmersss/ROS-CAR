@@ -1,3 +1,15 @@
+## 2026-12-02｜车载手柄 ROS_CONTROL 试运行与正式接入
+
+- 用户要求检查车上手柄并接入 ROS。板端（Wi-Fi 192.168.2.172）识别 Xbox 360 兼容手柄 413d:2104（xpad 8 轴/11 键，`/dev/input/js0`），`ros-humble-joy` 已装；只读读取 js0 静止值，未启动任何节点或运动。试运行前核对开机服务运行本 demo 运行时，guard IDLE/DISARMED，`/chassis/cmd_vel` 唯一发布者为调度器。
+- 厂商 `wheeltec_joy` 直接发布 `cmd_vel` 会绕过 guard，未采用。新增 `gamepad_teleop`：LB+START（摇杆回中）调用 `/robot/set_mode ROS_CONTROL`，接管后发布 `/robot/cmd_vel`，按住 LB 才输出非零速度，右摇杆按 0.4 m 半径曲率转向（零速不转），B 调 `/robot/stop`，BACK 调 `/control/estop`；`/joy` 中断 0.5 秒或调度器离开 ROS_CONTROL 即发零/释放，发布者仅在接管期间存在。不改 guard、调度器或限速。
+- `run_demo_runtime.sh` 新增 `DEMO_GAMEPAD`（默认 false），作为可选模块启动，退出不重启核心；接口文档补 3.1 节，项目自检登记新包。曾在旧分支 `codex/onboard-integration-20261013` 试做 guard TELEOP 来源，发现板端运行 demo 后已全部撤回，旧工作区无残留。
+- 软件验证：手柄纯逻辑单测和结构检查通过。Humble 容器内 guard、调度器和手柄节点的合成回归（`tests/test_demo_gamepad_runtime.py`）连续 3 次通过。此前 5 次中有 1 次在 B 停车后第二次进入 `ROS_CONTROL` 时，调度器返回成功，guard 随后处于 `FAULT` 并停车。原始日志 `artifacts/demo-validation/gamepad.log` 未记录故障原因。补充故障诊断输出后的 3 次回归未复现。正式接入前复跑原用例捕获到 `request_timestamp`。原故障在第二次授权成功后约 6 ms 与 Colima 校时重合（日志记录偏差约 128 ms），新捕获的同类故障期间也有校时（约 107 ms）。用例改用同进程共享的单调 ROS 时钟，并另行回拨 130 ms，复现 guard 拒绝未来戳、输出归零、恢复时钟及普通 STOP 均不会清除锁存。回归已接入 `scripts/test_demo_container.sh`。没有改变板端时钟、guard 的时效检查或授权逻辑。
+- 正式接入提交前审查：Humble 构建 11 个相关包并检查已安装的 launch 参数，全量纯 Python CI、结构检查及 Git 差异检查通过。单调时钟首次试跑仍出现一次 `request_timestamp`，缺少当帧龄期诊断，未确定同因。此后加诊断连续 8 轮、还原原版 guard 后连续 5 轮手柄回归均通过，每轮含预期的回拨停车。保留失败及复验日志于 `artifacts/demo-validation/gamepad-*-20261202.log`。
+- 现场试运行：在板端 `/home/wheeltec/gamepad-trial/` 手动启动 `joy_node` 和手柄节点，接入已运行的 demo 调度器。用户确认 LB+START 接管、按住 LB 行驶、松开 LB 归零、B 停车退出。最终 `/cmd_vel` 指令前进 0.15 m/s 时，`/odom` 为 0.14～0.15 m/s，后退指令 −0.10 m/s 时里程计约为 −0.10 m/s。右摇杆横向为 `/joy` 轴 3，满舵角速度指令绝对值约 0.34～0.375 rad/s，受 0.4 m 软件最小转弯半径约束。里程计角速度在无转向指令时也有波动，前进转向方向和倒车时的转向符号仍需现场目测，机械转弯半径仍待 T1.6 标定。
+- 正式接入：手柄实现与测试提交 `432a09c` 已推送 demo 分支。先通过 `/robot/stop` 确认 guard 回 IDLE/DISARMED，再停止 `/home/wheeltec/gamepad-trial/` 的临时手柄进程组。仅将该提交的手柄包及启动脚本同步到 `/home/wheeltec/ROSCAR-current`，在 Jetson Humble 构建并装入现有 `install/`，校对部署脚本和节点源码的 SHA-256。板端私有 `robot.env` 已启用 `DEMO_GAMEPAD=true`，原配置与安装入口备份在板端私有目录。
+- 重启验收：`roscar-robot` 已启用且运行，进程从 1639 切到 26980。ROS 图中只有一组 `joy_node` / `gamepad_teleop`，收到真实手柄 `/joy`（8 轴、11 键），空闲时 `/robot/cmd_vel` 零发布者、`/cmd_vel` 只有一个发布者，采集的 65 条最终速度均为零，guard 为 IDLE/DISARMED，调度器为 IDLE。证据见 `artifacts/demo-validation/gamepad-board-20261202.log`。这是服务重启验证，前进转向方向与倒车转向符号由用户现场确认。
+- 补充审查：已有 guard 调度回归在 Colima 系统时钟下也遇到 `request_timestamp`，改用稳定时钟复验通过。已有调度器回归第一次在释放模拟节点时遇到 rclpy InvalidHandle，重跑通过。相关日志保留。清理了本次诊断容器与板端临时构建目录，保留正式安装、源码、试运行日志及部署备份。
+
 ## 2026-12-02：Demo 开机入口接入 MID360 导航
 
 - 合入 PR #33 导航后端；Demo 入口默认仍启动按需模式，显式 `ROBOT_MODE=navigation` 改走共享导航入口，独立使用 `NAV_MOTION_ENABLED`（默认 false）。两者与固定跟随整机共用进程锁，切换由整机服务重启完成。

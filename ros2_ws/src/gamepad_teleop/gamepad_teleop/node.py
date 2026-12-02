@@ -1,0 +1,244 @@
+"""Gamepad manual control through the demo runtime's ROS_CONTROL mode.
+
+/joy (joy_node) -> TeleopLogic -> /robot/cmd_vel (TwistStamped, 20 Hz). The runtime manager
+owns /chassis/cmd_vel, the guard's EXTERNAL epoch and its authorization; this node never
+touches /cmd_vel or /chassis/cmd_vel. Operator combos:
+  deadman+START : /robot/set_mode ROS_CONTROL (the runtime selects EXTERNAL and authorizes)
+  B             : /robot/stop (also stops FOLLOW or any other demo mode)
+  BACK          : /control/estop (latched; reset is deliberately not on the gamepad)
+  deadman+follow_button (optional) : /robot/set_mode FOLLOW
+The /robot/cmd_vel publisher exists only while the gamepad owns ROS_CONTROL, so it never
+counts as a duplicate producer for another /robot/cmd_vel client. Lost or malformed /joy
+while owning -> zero and /robot/stop.
+"""
+import json
+import math
+import signal
+import time
+from dataclasses import fields
+
+import rclpy
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.clock import Clock, ClockType
+from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
+from rcl_interfaces.msg import ParameterDescriptor
+from geometry_msgs.msg import TwistStamped
+from sensor_msgs.msg import Joy
+from std_msgs.msg import String
+from std_srvs.srv import Trigger
+from demo_interfaces.srv import SetRuntimeMode
+
+from .logic import GamepadConfig, TeleopLogic
+
+STATE_TIMEOUT_S = 1.0     # /robot/state is published at 20 Hz
+STATE_SETTLE_S = 0.5      # after set_mode returns, /robot/state may still show STARTING
+MODE_CALL_TIMEOUT_S = 60.  # FOLLOW may start camera and models
+
+
+class GamepadTeleop(Node):
+    def __init__(self, **kwargs):
+        super().__init__('gamepad_teleop', **kwargs)
+        read_only = ParameterDescriptor(read_only=True)
+        for field in fields(GamepadConfig):
+            self.declare_parameter(field.name, getattr(GamepadConfig(), field.name), read_only)
+        for name, value in (('request_topic', '/robot/cmd_vel'), ('joy_topic', '/joy'),
+                            ('base_frame', 'base_link')):
+            self.declare_parameter(name, value, read_only)
+        self.cfg = GamepadConfig.from_mapping({f.name: self.get_parameter(f.name).value
+                                               for f in fields(GamepadConfig)})
+        self.logic = TeleopLogic(self.cfg)
+        self.topic = self.get_parameter('request_topic').value
+        if self.topic in ('/cmd_vel', '/chassis/cmd_vel', '/control/cmd_vel_request'):
+            raise ValueError('Gamepad requests go to the runtime facade, never a guard input or /cmd_vel')
+        self.base_frame = self.get_parameter('base_frame').value
+        self.state, self.state_at = {}, -math.inf
+        self.pub = None            # exists only while the gamepad owns ROS_CONTROL
+        self.owning = False        # ROS_CONTROL requested or active on our behalf
+        self.mode_call = None      # (label, deadline) of an outstanding /robot/set_mode
+        self.settle_until = -math.inf
+        self.lost_stopped = False
+        group = ReentrantCallbackGroup()
+        self.create_subscription(Joy, self.get_parameter('joy_topic').value, self.on_joy, 10)
+        self.create_subscription(String, '/robot/state', self.on_state, 10)
+        self.mode_client = self.create_client(SetRuntimeMode, '/robot/set_mode', callback_group=group)
+        self.stop_client = self.create_client(Trigger, '/robot/stop', callback_group=group)
+        self.estop_client = self.create_client(Trigger, '/control/estop', callback_group=group)
+        self.timer = self.create_timer(.05, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
+        cfg = self.cfg
+        self.get_logger().info(
+            f'Gamepad ready: hold button {cfg.deadman_button} + press {cfg.arm_button} for ROS_CONTROL; '
+            f'button {cfg.stop_button} stop, {cfg.estop_button} ESTOP'
+            + (f', {cfg.deadman_button}+{cfg.follow_button} FOLLOW' if cfg.follow_button >= 0 else ''))
+
+    # --- inputs -------------------------------------------------------------------------
+    def on_state(self, message):
+        try:
+            value = json.loads(message.data)
+            if not isinstance(value, dict):
+                raise ValueError
+            self.state, self.state_at = value, time.monotonic()
+        except (TypeError, ValueError):
+            self.state, self.state_at = {}, -math.inf
+
+    def on_joy(self, message):
+        for event in self.logic.update(message.axes, message.buttons, time.monotonic()):
+            if event == 'ESTOP':
+                self.release('ESTOP')
+                self.call(self.estop_client, Trigger.Request(), 'ESTOP')
+            elif event == 'STOP':
+                self.release('STOP')
+                self.call(self.stop_client, Trigger.Request(), 'STOP')
+            elif event == 'ARM':
+                self.request_mode('ROS_CONTROL')
+            elif event == 'FOLLOW':
+                self.release('FOLLOW')
+                self.request_mode('FOLLOW')
+
+    # --- runtime state ----------------------------------------------------------------------
+    def runtime(self, now):
+        if now - self.state_at > STATE_TIMEOUT_S:
+            return None, None
+        return self.state.get('mode'), self.state.get('phase')
+
+    def active(self, now):
+        return self.runtime(now) == ('ROS_CONTROL', 'ACTIVE')
+
+    # --- ownership ----------------------------------------------------------------------------
+    def request_mode(self, mode):
+        now = time.monotonic()
+        if self.mode_call is not None and now < self.mode_call[1]:
+            self.get_logger().info(f'{mode}: previous /robot/set_mode still running')
+            return
+        if mode == 'ROS_CONTROL':
+            if self.owning and self.active(now):
+                self.get_logger().info('ROS_CONTROL already active')
+                return
+            # Publisher first: the runtime counts /robot/cmd_vel producers once ACTIVE.
+            self.take()
+        self.mode_call = (mode, now + MODE_CALL_TIMEOUT_S)
+        def done(result):
+            self.mode_call = None
+            self.settle_until = time.monotonic() + STATE_SETTLE_S
+            if mode == 'ROS_CONTROL' and (result is None or not result.success):
+                self.release('ROS_CONTROL failed')
+            elif mode == 'ROS_CONTROL' and self.owning:
+                self.get_logger().warning('ROS_CONTROL active: hold the deadman button to drive')
+        if not self.call(self.mode_client, SetRuntimeMode.Request(mode=mode), mode, done,
+                         lambda r: f'mode={r.mode} {r.detail}'):
+            self.mode_call = None
+            if mode == 'ROS_CONTROL':
+                self.release('set_mode unavailable')
+
+    def take(self):
+        self.logic.reset_output()
+        if self.pub is None:
+            self.pub = self.create_publisher(TwistStamped, self.topic, 1)
+        self.owning = True
+
+    def release(self, reason):
+        if self.pub is not None:
+            self.publish(0., 0.)
+            self.destroy_publisher(self.pub)
+            self.pub = None
+            self.get_logger().info(f'Released {self.topic} ({reason})')
+        self.owning = False
+        self.logic.reset_output()
+
+    # --- service helper -------------------------------------------------------------------
+    def call(self, client, request, label, then=None, describe=None):
+        if not client.service_is_ready():
+            self.get_logger().error(f'{label}: service {client.srv_name} unavailable')
+            return False
+        future = client.call_async(request)
+        def done(fut):
+            result = None
+            try:
+                result = fut.result()
+                text = describe(result) if describe else getattr(result, 'message', '')
+                # rclpy forbids one call site switching severity, so keep two calls.
+                if result.success:
+                    self.get_logger().info(f'{label}: success=True {text}')
+                else:
+                    self.get_logger().error(f'{label}: success=False {text}')
+            except Exception as exc:  # noqa: BLE001
+                self.get_logger().error(f'{label}: {exc}')
+            if then is not None:
+                then(result)
+        future.add_done_callback(done)
+        return True
+
+    # --- 20 Hz output -----------------------------------------------------------------------
+    def tick(self):
+        now = time.monotonic()
+        mode, phase = self.runtime(now)
+        pending = self.mode_call is not None and self.mode_call[0] == 'ROS_CONTROL'
+        if (self.owning and not pending and now >= self.settle_until
+                and (mode, phase) != ('ROS_CONTROL', 'ACTIVE')):
+            # Runtime left ROS_CONTROL (voice/API stop, conflict, fault) or its state went stale.
+            self.release(f'runtime {mode}/{phase}')
+        if self.pub is None:
+            return
+        if self.active(now) and self.logic.deadman(now):
+            v, w = self.logic.velocity(now)
+        else:
+            self.logic.reset_output()
+            v, w = 0., 0.
+        self.publish(v, w)
+        if not self.logic.fresh(now):
+            if not self.lost_stopped:
+                self.lost_stopped = True
+                self.get_logger().error('Gamepad input lost or malformed; stopping ROS_CONTROL')
+                self.release('joy lost')
+                self.call(self.stop_client, Trigger.Request(), 'STOP(joy_lost)')
+        else:
+            self.lost_stopped = False
+
+    def publish(self, v, w):
+        if self.pub is None:
+            return
+        msg = TwistStamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = self.base_frame
+        msg.twist.linear.x, msg.twist.angular.z = float(v), float(w)
+        self.pub.publish(msg)
+
+    def shutdown_stop(self):
+        """Best effort: leave the demo stopped rather than coasting on the runtime's zero fill."""
+        self.timer.cancel()
+        if not rclpy.ok(context=self.context):
+            return
+        owned = self.owning
+        self.release('shutdown')
+        if owned and self.stop_client.service_is_ready():
+            future = self.stop_client.call_async(Trigger.Request())
+            rclpy.spin_until_future_complete(self, future, timeout_sec=2.)
+
+
+def main(args=None):
+    stopping = []
+
+    def terminate(signum, frame):
+        stopping.append(signum)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGINT, terminate)
+    signal.signal(signal.SIGTERM, terminate)
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    node = GamepadTeleop()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    except RuntimeError:
+        # A stop signal inside rclpy's take_message surfaces as RuntimeError (see motion_guard).
+        if not stopping:
+            raise
+    finally:
+        try:
+            node.shutdown_stop()
+        finally:
+            node.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
