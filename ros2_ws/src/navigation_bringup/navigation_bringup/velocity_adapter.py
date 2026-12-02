@@ -28,6 +28,7 @@ class VelocityAdapter(Node):
         ackermann_limit(0.,0.,self.get_parameter('min_turn_radius_m').value,self.get_parameter('max_angular_rps').value)
         self.command=None;self.command_at=-float('inf');self.status=None;self.status_at=-float('inf')
         self.allowed_since=None
+        self.motion_seen=False
         self.pub=self.create_publisher(TwistStamped,self.get_parameter('output_topic').value,1)
         self.create_subscription(Twist,'/navigation/cmd_vel_raw',self.on_command,1)
         self.create_subscription(String,'/navigation/state',self.on_state,1)
@@ -43,6 +44,8 @@ class VelocityAdapter(Node):
         m.header.frame_id=self.get_parameter('base_frame').value
         m.twist.linear.x,m.twist.angular.z=float(v),float(w)  # Planar only; y/z/roll/pitch stay zero.
         self.command=m;self.command_at=time.monotonic()
+        if self.allowed_since is not None and (v != 0. or w != 0.):
+            self.motion_seen=True
 
     def on_state(self,msg):
         try:
@@ -54,10 +57,14 @@ class VelocityAdapter(Node):
             stamp=int(value['stamp_ns']);age=(self.get_clock().now().nanoseconds-stamp)*1e-9
             if stamp<=0 or not 0<=age<=.3:raise ValueError('Stale navigation state')
         except (ValueError,TypeError,KeyError,OverflowError):
-            self.status=None;return
+            self.status=None
+            self.command=None
+            self.allowed_since=None
+            self.motion_seen=False
+            return
         self.status=value;self.status_at=time.monotonic()
         if not value['allow_motion']:
-            self.command=None;self.allowed_since=None
+            self.command=None;self.allowed_since=None;self.motion_seen=False
         elif self.allowed_since is None:
             self.allowed_since=time.monotonic();self.command=None
 
@@ -73,7 +80,7 @@ class VelocityAdapter(Node):
             elif (self.command is not None and now-self.command_at<=.2
                   and self.count_publishers('/navigation/cmd_vel_raw')==1):
                 result=copy.deepcopy(self.command)  # Never refresh an old command's stamp.
-            elif self.command is None and self.allowed_since is not None and now-self.allowed_since<2.:
+            elif not self.motion_seen and self.allowed_since is not None and now-self.allowed_since<2.:
                 result.header.stamp=self.get_clock().now().to_msg()  # Initial planning grace, zero only.
         # Missing/fault status or expired command -> zero with unknown stamp: guard latches FAULT.
         self.pub.publish(result)
