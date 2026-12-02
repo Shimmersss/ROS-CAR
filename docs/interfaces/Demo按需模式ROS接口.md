@@ -113,7 +113,9 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 
 **现场试运行通过（2026-12-02）。** 车上使用 Xbox 360 兼容手柄（413d:2104，xpad 8 轴/11 键，设备为 `/dev/input/js0`），板上已有 `ros-humble-joy`。本次从 `/home/wheeltec/gamepad-trial/` 手动运行。现场确认 LB+START 接管、按住 LB 行驶、松开归零、B 停车退出。前进指令 0.15 m/s 时，里程计为 0.14～0.15 m/s，后退指令 −0.10 m/s 时约为 −0.10 m/s。右摇杆横向为 `/joy` 轴 3，满舵指令达到 0.4 m 软件半径限制。里程计角速度在直行时也有波动，前进转向方向及倒车时的转向符号仍需现场目测，机械转弯半径待 T1.6 标定。换手柄时，先用 `ros2 topic echo /joy` 核对按键和轴索引。
 
-**开机接入待验证。** 停掉临时手柄节点及其 `joy_node`，在 `/home/wheeltec/ROSCAR-current` 构建安装包后，在板端私有 `~/.config/roscar/robot.env` 设置 `DEMO_GAMEPAD=true`（可选 `GAMEPAD_DEVICE_ID`）。重启 `roscar-robot` 会短暂中断语音、底盘和调度器。启动后检查只有一组手柄节点，任何手柄接管前 guard 仍为 IDLE/DISARMED。手柄由 `run_demo_runtime.sh` 作为可选模块启动，日志在 `artifacts/demo-runtime/gamepad.log`，手柄进程退出不会重启底盘或语音。试运行时未执行正式安装、启用开机开关或重启验证。
+**板端已正式接入（2026-12-02）。** 临时手柄节点已停止，`gamepad_teleop` 已装入 `/home/wheeltec/ROSCAR-current/install`，私有 `~/.config/roscar/robot.env` 已启用 `DEMO_GAMEPAD=true`。重启 `roscar-robot` 后确认只有一组 `joy_node` 和 `gamepad_teleop`，`/joy` 收到真实手柄输入，guard 为 IDLE/DISARMED，最终速度为零。转向实车复核沿用上段的现场待办。
+
+其他 demo 部署默认关闭手柄。完成安装并停止任何临时手柄节点后，可在私有 `robot.env` 显式设置 `DEMO_GAMEPAD=true`（可选 `GAMEPAD_DEVICE_ID`）并重启服务。重启会短暂中断语音、底盘和调度器。手柄由 `run_demo_runtime.sh` 作为可选模块启动，日志在 `artifacts/demo-runtime/gamepad.log`，手柄进程退出不会重启底盘或语音。
 
 在核心已运行、工作区已安装该包且没有其他手柄实例时，也可单独启动：
 
