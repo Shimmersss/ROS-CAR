@@ -1,3 +1,17 @@
+## 2026-12-02：Nav2 改为阿克曼，视觉跟随 / 导航二选一（框架）
+
+- 用户要求把导航改成适配阿克曼底盘，并让视觉跟随和导航可以只开一个以节省资源；导航模式选“去指定地点”（不需要相机）。用户中途说明：只搭框架，后续交给 Codex。
+- **Nav2 规划控制**：全局规划改为 Smac Hybrid-A*（DUBIN，只前进，最小转弯半径取启动参数 `min_turn_radius_m`，默认 0.4）；局部控制改为 RegulatedPurePursuit（不原地转、不倒车）；到达只按位置判定。`velocity_adapter` 新增 `ackermann_limit` 兜底：|ω| ≤ |v|/R 且不超过最大角速度，|v|≈0 时 ω 置 0，只输出平面速度。
+- **目标点导航**：`navigation.launch.py` 新增 `task:=goal`、`min_turn_radius_m`、`emergency_kws_required`。新节点 `goal_navigator` 只在 guard 处于 ARMED_MANUAL/EXTERNAL 时接受 `/navigation/goal_pose`；里程计、定位或授权失效时取消目标并锁存故障，`/navigation/cancel_goal` 清除。goal 模式下速度出口为 `/chassis/cmd_vel`（base_link），guard 的 base_frame 改为 base_link，launch 静态发布 base_footprint→base_link。原 `task:=follow` 不变。
+- **二选一入口**：`run_robot_onboard.sh` 新增 `ROBOT_MODE=follow|navigation`，默认 follow，行为不变。`scripts/run_navigation_robot.sh` 启动底盘、MID360 目标点导航、可选语音和 Foxglove，不启动相机、感知和跟随器；与 `start_project.sh` 共用同一把锁。Foxglove 布局的 Publish pose 指向 `/navigation/goal_pose`。
+- **验证**：
+  - 本机纯 Python CI 通过（新增阿克曼约束和目标点校验测试）。
+  - 容器测试 `test_navigation_stack.py` 增加了 Smac 路径约束、RPP 只前进且不原地转、goal 任务 EXTERNAL 授权与取消归零的断言；提交时本机仍在运行，结果待补记。
+  - 板上隔离域 183（真实 MID360、虚拟外参、运动关闭、无底盘）：RPP 控制器创建成功，guard base_frame=base_link，适配器半径 0.4、输出 `/chassis/cmd_vel`，base_link TF 存在，goal_navigator 在未授权时拒绝目标。
+  - **Smac 在板上加载失败**：缺 `libompl.so.18`（ros-humble-ompl 1.6.0 与 smac 1.1.20 不匹配），planner_server 未激活，待用户 sudo 升级 ompl。
+  - 测试结束无残留进程，demo 服务保持 active。
+- **未做**：`ROBOT_MODE=navigation` 整机没有在板上启动；实车 RPP 参数、真实转弯半径、footprint 和 demo runtime_manager 接入均待后续开发（交接清单见 `docs/MID360导航接入.md`）。
+
 ## 2026-11-30：导航雷达换成 MID360
 
 - 用户装好 MID360 并接到 Orin 网口，要求把导航换成 MID360，资料来自 NAS `mid360导航`（pb2025_sentry_nav）。只迁入驱动、Point-LIO、small_gicp_relocalization 和 small_gicp 源码到 `mid360_vendor`（COLCON_IGNORE + SOURCE_MANIFEST）。两处本地补丁：去掉 Humble 不支持的 `USE_SCOPED_HEADER_INSTALL_DIR`；把自带 SDK 动态库安装进 overlay。全向控制器、云台坐标、地形分析没有引入，规划控制仍是 NavFn + DWB + follow_goal + motion_guard。新增 `scripts/build_mid360.sh`，构建独立 overlay，不需要 sudo，不联网。

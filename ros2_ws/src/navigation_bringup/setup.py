@@ -11,4 +11,5 @@ setup(name='navigation_bringup',version='0.1.0',packages=['navigation_bringup'],
               'velocity_adapter = navigation_bringup.velocity_adapter:main',
               'lio_odom_bridge = navigation_bringup.lio_odom_bridge:main',
               'mid360_scan = navigation_bringup.mid360_scan:main',
-              'cloud_map_recorder = navigation_bringup.cloud_map_recorder:main']})
+              'cloud_map_recorder = navigation_bringup.cloud_map_recorder:main',
+              'goal_navigator = navigation_bringup.goal_navigator:main']})

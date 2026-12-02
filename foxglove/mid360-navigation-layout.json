@@ -42,6 +42,9 @@
         },
         "/navigation/follow_goal": {
           "visible": true
+        },
+        "/navigation/active_goal": {
+          "visible": true
         }
       },
       "transforms": {
@@ -57,6 +60,15 @@
         "frame:mid360": {
           "visible": true
         }
+      },
+      "publish": {
+        "type": "pose",
+        "poseTopic": "/navigation/goal_pose",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
       }
     },
     "3D!costmap": {

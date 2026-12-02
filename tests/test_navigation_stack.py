@@ -14,6 +14,8 @@ from nav_msgs.msg import OccupancyGrid,Odometry
 from sensor_msgs.msg import LaserScan
 from nav2_msgs.action import ComputePathToPose,NavigateToPose
 from std_srvs.srv import Trigger
+from std_msgs.msg import String
+from roscar_interfaces.srv import AuthorizeMotion,SetControlMode
 from tf2_ros import TransformBroadcaster,StaticTransformBroadcaster
 
 rclpy.init();n=Node('navigation_stack_fixture')
@@ -79,19 +81,69 @@ try:
     f=h.get_result_async();wait(f.done);result=f.result();assert result.status==4,result
     poses=result.result.path.poses;assert len(poses)>20
     assert max(abs(p.pose.position.y) for p in poses)>.9,'Planner did not detour around wall'
-    print('PASS actual NavFn global path detours around obstacle, poses='+str(len(poses)),flush=True)
+    # Forward-only Dubins path: no cusps, curvature within the 0.4 m turning radius (sampled
+    # over >=0.2 m windows so smoothing noise does not dominate).
+    pts=[(p.pose.position.x,p.pose.position.y) for p in poses];thin=[pts[0]]
+    for q in pts[1:]:
+        if math.hypot(q[0]-thin[-1][0],q[1]-thin[-1][1])>=.2:thin.append(q)
+    heads=[math.atan2(b[1]-a[1],b[0]-a[0]) for a,b in zip(thin,thin[1:])]
+    for (a,b),h0,h1 in zip(zip(thin[1:],thin[2:]),heads,heads[1:]):
+        turn=abs(math.atan2(math.sin(h1-h0),math.cos(h1-h0)))
+        assert turn<math.pi/2,'Path reverses direction'
+        assert turn/max(math.hypot(b[0]-a[0],b[1]-a[1]),1e-6)<=1.5/.4,'Path tighter than turning radius'
+    print('PASS actual Smac Hybrid-A* (Dubins, R=0.4 m) path detours around obstacle, poses='+str(len(poses)),flush=True)
     nav=ActionClient(n,NavigateToPose,'navigate_to_pose');wait(nav.server_is_ready)
     g=NavigateToPose.Goal();g.pose=goal.goal
     f=nav.send_goal_async(g);wait(f.done);h=f.result();assert h.accepted
     wait(lambda:any(abs(v.linear.x)+abs(v.angular.z)>.001 for v in raw),20)
     assert not any(abs(v.linear.x)+abs(v.angular.z)>.00001 for v in final),'Unexpected final motion'
+    assert all(v.linear.x>=-1e-6 for v in raw),'Pure pursuit reversed'
+    assert not any(abs(v.angular.z)>.01 and v.linear.x<.005 for v in raw),'Rotation in place on a car-like base'
     f=h.cancel_goal_async();wait(f.done)
     f=h.get_result_async();wait(f.done)
     client=n.create_client(Trigger,'/navigation/start_follow');wait(client.service_is_ready)
     f=client.call_async(Trigger.Request());wait(f.done);assert not f.result().success
-    print('PASS actual BT/DWB commands use isolated raw topic; uncalibrated follow rejected; final velocity zero',flush=True)
-    stop(p);mode='localization';n.destroy_publisher(map_pub)
+    print('PASS actual BT/RPP commands use isolated raw topic, forward-only without in-place rotation; uncalibrated follow rejected; final velocity zero',flush=True)
+    stop(p)
+    # Goal task: no camera, motion_guard EXTERNAL. Test-only safety file with confirmations.
     import yaml
+    safety=yaml.safe_load(Path(get_package_share_directory('motion_guard'),'config/safety.yaml').read_text())
+    safety['/**']['ros__parameters'].update(geometry_confirmed=True,mount_calibrated=True,stopping_model_confirmed=True)
+    Path('/tmp/goal-safety.yaml').write_text(yaml.safe_dump(safety))
+    states=[];guard=[]
+    n.create_subscription(String,'/navigation/state',lambda m:states.append(m.data),10)
+    n.create_subscription(String,'/control/state',lambda m:guard.append(m.data),10)
+    goal_pub=n.create_publisher(PoseStamped,'/navigation/goal_pose',10)
+    p=launch(['ros2','launch','navigation_bringup','navigation.launch.py','lidar:=n10p','mode:=external',
+              'publish_odom_tf:=false','task:=goal','motion_enabled:=true','emergency_kws_required:=false',
+              'safety_config:=/tmp/goal-safety.yaml'],'goal-test')
+    nav=ActionClient(n,NavigateToPose,'navigate_to_pose');wait(nav.server_is_ready,50)
+    until=time.monotonic()+6;wait(lambda:time.monotonic()>until,10)
+    target=PoseStamped();target.header.frame_id='map';target.pose.position.x=3.5;target.pose.orientation.w=1.
+    target.header.stamp=n.get_clock().now().to_msg();goal_pub.publish(target)
+    wait(lambda:any('authorize_motion_guard_external_first' in s for s in states),10)
+    mode_client=n.create_client(SetControlMode,'/control/set_mode');wait(mode_client.service_is_ready)
+    f=mode_client.call_async(SetControlMode.Request(mode='EXTERNAL'));wait(f.done);assert f.result().success,f.result()
+    epoch=f.result().authority_epoch
+    until=time.monotonic()+1;wait(lambda:time.monotonic()>until,5)  # fresh zero requests
+    auth=n.create_client(AuthorizeMotion,'/control/authorize');wait(auth.service_is_ready)
+    f=auth.call_async(AuthorizeMotion.Request(authority_epoch=epoch,mode='EXTERNAL'));wait(f.done)
+    assert f.result().success,f.result().message+' / '+(guard[-1] if guard else '')
+    final.clear()
+    target.header.stamp=n.get_clock().now().to_msg();goal_pub.publish(target)
+    wait(lambda:any(abs(v.linear.x)>.01 for v in final),30)
+    until=time.monotonic()+3;wait(lambda:time.monotonic()>until,5)
+    for v in final:
+        assert v.linear.x>=-1e-6,'Reversing on goal navigation'
+        assert abs(v.angular.z)<=.5+1e-6,'Angular limit exceeded'
+        assert abs(v.angular.z)<=abs(v.linear.x)/.4+1e-6,'Final command tighter than turning radius'
+    cancel=n.create_client(Trigger,'/navigation/cancel_goal');wait(cancel.service_is_ready)
+    f=cancel.call_async(Trigger.Request());wait(f.done);assert f.result().success
+    until=time.monotonic()+1.5;wait(lambda:time.monotonic()>until,5);final.clear()
+    until=time.monotonic()+1;wait(lambda:time.monotonic()>until,5)
+    assert final and all(abs(v.linear.x)+abs(v.angular.z)<1e-9 for v in final),'Motion after cancel'
+    print('PASS goal task: rejected before EXTERNAL authorization, guarded car-like /cmd_vel while navigating, zero after cancel',flush=True)
+    stop(p);mode='localization';n.destroy_publisher(map_pub)
     Path('/tmp/navigation-map.pgm').write_bytes(b'P5\n240 240\n255\n'+bytes(0 if v==100 else 254 for v in data))
     Path('/tmp/navigation-map.yaml').write_text(yaml.safe_dump(dict(image='navigation-map.pgm',resolution=.05,origin=[-6.,-6.,0.],negate=0,occupied_thresh=.65,free_thresh=.25)))
     poses=[]

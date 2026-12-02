@@ -29,6 +29,10 @@ def start(context):
             raise ValueError('MID360 mount unconfirmed: measure base_footprint->mid360, set mount.confirmed in a private '
                              'copy of mid360.yaml and pass mid360_config:=...; use mid360_sensor.launch.py for bring-up')
     odom_tf=(odom_tf=='true') if odom_tf!='auto' else not mid360
+    task=get('task')  # follow: guarded person following (FOLLOW); goal: map goals via EXTERNAL
+    turn_radius=float(get('min_turn_radius_m'))
+    if not math.isfinite(turn_radius) or not .1<=turn_radius<=5.:
+        raise ValueError('min_turn_radius_m must be within [0.1, 5] m for the car-like chassis')
     # n10p+auto leaves radar_required to safety_config exactly as before.
     scan_required=None if (scan_arg=='auto' and not mid360) else (mid360 if scan_arg=='auto' else scan_arg=='true')
     safety=yaml.safe_load(Path(get('safety_config')).read_text())['/**']['ros__parameters']
@@ -50,9 +54,11 @@ def start(context):
         c=nav[key][key]['ros__parameters'];c['robot_radius']=radius
         c['inflation_layer']['inflation_radius']=radius+.15
     f=nav['controller_server']['ros__parameters']['FollowPath']
-    f.update(max_vel_x=float(safety['max_linear_mps']),max_speed_xy=float(safety['max_linear_mps']),
-             max_vel_theta=float(safety['max_angular_rps']),
-             acc_lim_x=float(safety['deceleration_mps2']),decel_lim_x=-float(safety['deceleration_mps2']))
+    f.update(desired_linear_vel=float(safety['max_linear_mps']),
+             regulated_linear_scaling_min_speed=min(.05,float(safety['max_linear_mps'])),
+             min_approach_linear_velocity=min(.05,float(safety['max_linear_mps'])))
+    # Path curvature never tighter than the steering; the adapter enforces the same bound.
+    nav['planner_server']['ros__parameters']['GridBased']['minimum_turning_radius']=turn_radius
     nav['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']=str(root/'behavior_trees/follow.xml')
     nav['bt_navigator']['ros__parameters']['default_nav_through_poses_bt_xml']=str(root/'behavior_trees/through_poses.xml')
     if mid360:
@@ -127,13 +133,31 @@ def start(context):
         if abs(sum(v*v for v in values[3:])-1)>.01:raise ValueError('Non-unit sensor quaternion')
         nodes.append(Node(package='tf2_ros',executable='static_transform_publisher',name='mount_'+name,
                           arguments=[str(v) for v in values]+[s['parent'],s['child']],output='screen'))
-    follow_overrides={'odom_topic':LIO_ODOM,'tf_wait_timeout_s':max(.25,float(follow.get('tf_wait_timeout_s',.15)))} if mid360 else {}
+    odom_topic=LIO_ODOM if mid360 else '/odom'
     guard_extra={} if scan_required is None else {'radar_required':scan_required}
     if mid360:guard_extra['scan_frame']='mid360_scan'
-    nodes.extend([Node(package='navigation_bringup',executable='follow_goal',parameters=[get('follow_config'),follow_overrides],output='screen'),
-                  Node(package='navigation_bringup',executable='velocity_adapter',output='screen'),
+    guard_extra['emergency_kws_required']=get('emergency_kws_required')=='true'
+    adapter={'min_turn_radius_m':turn_radius,'max_angular_rps':float(safety['max_angular_rps'])}
+    if task=='goal':
+        # Goal navigation needs no camera: motion_guard EXTERNAL mode (explicit set_mode +
+        # authorize), requests on /chassis/cmd_vel in base_link. The chassis driver publishes
+        # no TF, so base_link is pinned to base_footprint here (planar, identity).
+        guard_base='base_link'
+        adapter.update(output_topic='/chassis/cmd_vel',base_frame='base_link')
+        nodes.extend([
+            Node(package='tf2_ros',executable='static_transform_publisher',name='base_link_on_footprint',
+                 arguments=['--frame-id','base_footprint','--child-frame-id','base_link'],output='screen'),
+            Node(package='navigation_bringup',executable='goal_navigator',
+                 parameters=[{'odom_topic':odom_topic,'odom_timeout_s':float(follow.get('odom_timeout_s',.5))}],
+                 output='screen')])
+    else:
+        guard_base='base_footprint'
+        follow_overrides={'odom_topic':LIO_ODOM,'tf_wait_timeout_s':max(.25,float(follow.get('tf_wait_timeout_s',.15)))} if mid360 else {}
+        nodes.append(Node(package='navigation_bringup',executable='follow_goal',
+                          parameters=[get('follow_config'),follow_overrides],output='screen'))
+    nodes.extend([Node(package='navigation_bringup',executable='velocity_adapter',parameters=[adapter],output='screen'),
                   Node(package='motion_guard',executable='guard',parameters=[get('safety_config'),{
-                      'base_frame':'base_footprint','expected_source':follow['expected_source'],
+                      'base_frame':guard_base,'expected_source':follow['expected_source'],
                       'target_frame':follow['target_frame'],'motion_enabled':get('motion_enabled')=='true',
                       **guard_extra}],output='screen')])
     if get('with_radar')=='true':
@@ -149,6 +173,11 @@ def generate_launch_description():
           DeclareLaunchArgument('motion_enabled',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('with_radar',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('lidar',default_value='mid360',choices=['mid360','n10p']),
+          # follow: Nav2 person following (needs perception); goal: go to map goals, no camera.
+          DeclareLaunchArgument('task',default_value='follow',choices=['follow','goal']),
+          # Car-like chassis (mini_akm); same 0.4 m the direct follower uses.
+          DeclareLaunchArgument('min_turn_radius_m',default_value='0.4'),
+          DeclareLaunchArgument('emergency_kws_required',default_value='true',choices=['true','false']),
           DeclareLaunchArgument('cloud_map',default_value=''),
           DeclareLaunchArgument('start_lidar_driver',default_value='true',choices=['true','false']),
           # auto: wheel-odom TF only for n10p; MID360 LIO bridge owns odom->base_footprint.

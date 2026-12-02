@@ -1,4 +1,8 @@
-"""Humble Twist -> stamped request. Nav2 never owns the final cmd_vel topic."""
+"""Humble Twist -> stamped request. Nav2 never owns the final cmd_vel topic.
+
+Commands are projected onto the car-like chassis (min_turn_radius_m > 0): no rotation
+in place and no curve tighter than the steering allows. Output goes to the guard's
+follow request topic, or to /chassis/cmd_vel (frame base_link) for EXTERNAL goal navigation."""
 import copy
 import json
 import time
@@ -10,22 +14,34 @@ from rclpy.clock import Clock,ClockType
 from rcl_interfaces.msg import ParameterDescriptor
 from geometry_msgs.msg import Twist,TwistStamped
 from std_msgs.msg import String
+from .geometry import ackermann_limit
 
 
 class VelocityAdapter(Node):
     def __init__(self,**kwargs):
         super().__init__('nav_velocity_adapter',**kwargs)
-        self.declare_parameter('base_frame','base_footprint',ParameterDescriptor(read_only=True))
+        for key,value in dict(base_frame='base_footprint',output_topic='/control/cmd_vel_request',
+                              min_turn_radius_m=0.,max_angular_rps=.5).items():
+            self.declare_parameter(key,value,ParameterDescriptor(read_only=True))
+        if self.get_parameter('output_topic').value not in ('/control/cmd_vel_request','/chassis/cmd_vel'):
+            raise ValueError('output_topic must be a motion_guard request topic')
+        ackermann_limit(0.,0.,self.get_parameter('min_turn_radius_m').value,self.get_parameter('max_angular_rps').value)
         self.command=None;self.command_at=-float('inf');self.status=None;self.status_at=-float('inf')
         self.allowed_since=None
-        self.pub=self.create_publisher(TwistStamped,'/control/cmd_vel_request',1)
+        self.pub=self.create_publisher(TwistStamped,self.get_parameter('output_topic').value,1)
         self.create_subscription(Twist,'/navigation/cmd_vel_raw',self.on_command,1)
         self.create_subscription(String,'/navigation/state',self.on_state,1)
         self.create_timer(.05,self.tick,clock=Clock(clock_type=ClockType.STEADY_TIME))
 
     def on_command(self,msg):
+        try:
+            v,w=ackermann_limit(msg.linear.x,msg.angular.z,self.get_parameter('min_turn_radius_m').value,
+                                self.get_parameter('max_angular_rps').value)
+        except ValueError:
+            self.command=None;return  # Non-finite input: no command, the guard sees it expire.
         m=TwistStamped();m.header.stamp=self.get_clock().now().to_msg()
-        m.header.frame_id=self.get_parameter('base_frame').value;m.twist=copy.deepcopy(msg)
+        m.header.frame_id=self.get_parameter('base_frame').value
+        m.twist.linear.x,m.twist.angular.z=float(v),float(w)  # Planar only; y/z/roll/pitch stay zero.
         self.command=m;self.command_at=time.monotonic()
 
     def on_state(self,msg):
