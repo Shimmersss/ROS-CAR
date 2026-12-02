@@ -1,0 +1,171 @@
+"""Gamepad -> velocity request and operator events; no ROS dependencies.
+
+The gamepad never arms by itself: motion needs a held deadman button, an explicit
+deadman+arm combo (the node then asks the demo runtime for ROS_CONTROL, which does the
+guard's epoch-bound authorization) and fresh /joy input. Releasing the deadman or losing
+/joy yields zero immediately. Steering is a curvature (Ackermann): no speed, no turn.
+"""
+import math
+from dataclasses import dataclass, fields
+
+
+@dataclass
+class GamepadConfig:
+    # Default layout follows the vendor wheeltec_joy defaults for joy_node (Xbox style):
+    # axes LX0 LY1 LT2 RX3 RY4 RT5; buttons A0 B1 X2 Y3 LB4 RB5 BACK6 START7.
+    axis_linear: int = 1
+    axis_angular: int = 3
+    invert_linear: bool = False
+    invert_angular: bool = False
+    deadzone: float = 0.12
+    deadman_button: int = 4
+    arm_button: int = 7
+    stop_button: int = 1
+    estop_button: int = 6
+    follow_button: int = -1  # -1 disables; deadman+button asks the runtime for FOLLOW
+    max_linear_mps: float = 0.15
+    max_reverse_mps: float = 0.10
+    max_angular_rps: float = 0.5
+    min_turn_radius_m: float = 0.4  # full stick = this radius; |w| <= |v| / radius
+    linear_accel_mps2: float = 0.4  # speed-up slew only; any decrease is immediate
+    angular_accel_rps2: float = 1.5
+    joy_timeout_s: float = 0.5
+
+    def validate(self):
+        for name in ('axis_linear', 'axis_angular', 'deadman_button', 'arm_button', 'stop_button', 'estop_button'):
+            if getattr(self, name) < 0:
+                raise ValueError(name + ' must be a valid index')
+        if self.axis_linear == self.axis_angular:
+            raise ValueError('Linear and angular axes must differ')
+        buttons = [self.deadman_button, self.arm_button, self.stop_button, self.estop_button]
+        if self.follow_button >= 0:
+            buttons.append(self.follow_button)
+        if len(set(buttons)) != len(buttons):
+            raise ValueError('Each gamepad function needs its own button')
+        values = [self.deadzone, self.max_linear_mps, self.max_reverse_mps, self.max_angular_rps,
+                  self.min_turn_radius_m, self.linear_accel_mps2, self.angular_accel_rps2, self.joy_timeout_s]
+        if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
+            raise ValueError('Gamepad limits must be finite numbers')
+        if not 0 <= self.deadzone < 0.5:
+            raise ValueError('deadzone must be within [0, 0.5)')
+        if min(self.max_linear_mps, self.max_reverse_mps, self.max_angular_rps) < 0:
+            raise ValueError('Speed limits must be non-negative')
+        if self.max_linear_mps > 0.5 or self.max_reverse_mps > 0.5 or self.max_angular_rps > 1.0:
+            raise ValueError('Gamepad limits above 0.5 m/s or 1.0 rad/s need a separate review')
+        if not 0.2 <= self.min_turn_radius_m <= 5.0:
+            raise ValueError('min_turn_radius_m must be within [0.2, 5] metres')
+        if self.linear_accel_mps2 <= 0 or self.angular_accel_rps2 <= 0:
+            raise ValueError('Acceleration limits must be positive')
+        if not 0.1 <= self.joy_timeout_s <= 1.0:
+            raise ValueError('joy_timeout_s must be within [0.1, 1.0] seconds')
+        return self
+
+    @classmethod
+    def from_mapping(cls, values):
+        names = {f.name for f in fields(cls)}
+        unknown = set(values) - names
+        if unknown:
+            raise ValueError('Unknown gamepad settings: ' + ', '.join(sorted(unknown)))
+        return cls(**values).validate()
+
+
+def shape(value, deadzone):
+    """Deadzone with rescale so the usable range still reaches +-1."""
+    if not math.isfinite(value) or abs(value) <= deadzone:
+        return 0.
+    return math.copysign(min(1., (abs(value) - deadzone) / (1. - deadzone)), value)
+
+
+def slew(previous, target, rate, dt):
+    """Limit only growth in magnitude (and sign flips pass through zero)."""
+    if target == 0 or previous == 0 or (previous > 0) != (target > 0):
+        return math.copysign(min(abs(target), rate * dt), target) if target else 0.
+    if abs(target) <= abs(previous):
+        return target
+    return math.copysign(min(abs(target), abs(previous) + rate * dt), target)
+
+
+class TeleopLogic:
+    """Feed every /joy sample to update(); call velocity() at the publish rate."""
+
+    EVENTS = ('ESTOP', 'STOP', 'ARM', 'FOLLOW')
+
+    def __init__(self, config):
+        self.cfg = config.validate()
+        self.limits = (config.max_linear_mps, config.max_reverse_mps, config.max_angular_rps)
+        self.axes, self.buttons = (), ()
+        self.joy_at = -math.inf
+        self.valid = False
+        self.released = set()  # a button counts only after it was seen released once
+        self.previous = set()
+        self.output = (0., 0.)
+        self.output_at = None
+
+    def _pressed(self, index):
+        return 0 <= index < len(self.buttons) and self.buttons[index] == 1
+
+    def update(self, axes, buttons, now):
+        """Returns the operator events on rising edges, highest priority first."""
+        axes, buttons = tuple(axes), tuple(int(b) for b in buttons)
+        cfg = self.cfg
+        needed_axes = max(cfg.axis_linear, cfg.axis_angular)
+        needed_buttons = max(cfg.deadman_button, cfg.arm_button, cfg.stop_button,
+                             cfg.estop_button, cfg.follow_button)
+        self.valid = (len(axes) > needed_axes and len(buttons) > needed_buttons
+                      and all(math.isfinite(a) for a in axes))
+        self.joy_at = now
+        if not self.valid:
+            self.axes, self.buttons = (), ()
+            self.previous = set()
+            return []
+        self.axes, self.buttons = axes, buttons
+        pressed = {i for i, b in enumerate(buttons) if b == 1}
+        self.released |= {i for i, b in enumerate(buttons) if b == 0}
+        rising = {i for i in pressed - self.previous if i in self.released}
+        self.previous = pressed
+        events = []
+        if cfg.estop_button in rising:
+            events.append('ESTOP')
+        if cfg.stop_button in rising:
+            events.append('STOP')
+        deadman = cfg.deadman_button in pressed
+        if deadman and cfg.arm_button in rising and self.sticks_centered():
+            events.append('ARM')
+        if deadman and cfg.follow_button >= 0 and cfg.follow_button in rising:
+            events.append('FOLLOW')
+        if 'ESTOP' in events or 'STOP' in events:
+            return [e for e in events if e in ('ESTOP', 'STOP')]
+        return events
+
+    def sticks_centered(self):
+        return (shape(self.axes[self.cfg.axis_linear], self.cfg.deadzone) == 0
+                and shape(self.axes[self.cfg.axis_angular], self.cfg.deadzone) == 0)
+
+    def fresh(self, now):
+        return self.valid and 0 <= now - self.joy_at <= self.cfg.joy_timeout_s
+
+    def deadman(self, now):
+        return self.fresh(now) and self._pressed(self.cfg.deadman_button)
+
+    def target(self, now):
+        if not self.deadman(now):
+            return 0., 0.
+        cfg = self.cfg
+        linear = shape(self.axes[cfg.axis_linear], cfg.deadzone) * (-1 if cfg.invert_linear else 1)
+        steer = shape(self.axes[cfg.axis_angular], cfg.deadzone) * (-1 if cfg.invert_angular else 1)
+        forward, reverse, turn = self.limits
+        v = linear * (forward if linear > 0 else reverse)
+        # Car-like: stick sets curvature; reversing with the stick left gives w < 0.
+        w = v * steer / cfg.min_turn_radius_m
+        return v, max(-turn, min(turn, w))
+
+    def velocity(self, now):
+        v, w = self.target(now)
+        dt = 0. if self.output_at is None else max(0., min(.2, now - self.output_at))
+        self.output_at = now
+        self.output = (slew(self.output[0], v, self.cfg.linear_accel_mps2, dt),
+                       slew(self.output[1], w, self.cfg.angular_accel_rps2, dt))
+        return self.output
+
+    def reset_output(self):
+        self.output, self.output_at = (0., 0.), None

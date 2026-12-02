@@ -96,6 +96,31 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 
 本入口的 `/chassis/cmd_vel` 由调度器独占；外部程序使用 `/robot/cmd_vel`。勿同时运行旧 `roscar_api api.launch.py`、motion_adapter、整车入口或自行发布最终 `/cmd_vel`。重复输入发布者触发停车。
 
+### 3.1 手柄遥控（可选，默认关闭）
+
+`gamepad_teleop` 把车上 USB 手柄接到同一个 `ROS_CONTROL` 门面：`joy_node` 读 `/dev/input/js0`，手柄节点调用 `/robot/set_mode` / `/robot/stop`，并以 20 Hz 发布 `/robot/cmd_vel`。它不发布 `/chassis/cmd_vel` 或 `/cmd_vel`，授权仍由调度器向 guard 绑定当前 epoch 完成。`/robot/cmd_vel` 发布者只在手柄接管期间存在，平时不会与其他 ROS 客户端构成重复发布者。
+
+| 操作（Xbox 布局） | 作用 |
+|---|---|
+| 按住 LB + 按 START（两摇杆回中） | `/robot/set_mode ROS_CONTROL`，成功后才可驾驶 |
+| 按住 LB + 左摇杆上下 | 前进/后退，手柄上限 0.15 / 0.10 m/s（调度器再限 0.2） |
+| 按住 LB + 右摇杆左右 | 按曲率转向，满舵对应 0.4 m 半径；车速为零时不转 |
+| 松开 LB | 立即输出零，保持 ROS_CONTROL |
+| B | `/robot/stop`，可停任何模式（含 FOLLOW） |
+| BACK | `/control/estop` 锁存急停；手柄不提供复位，用 `/control/reset_estop` |
+
+启动前已有的按键不会触发动作。接管期间，`/joy` 超过 0.5 秒没有更新，或接收到格式不符的输入时，手柄节点发零并调用 `/robot/stop`。语音、API 或冲突导致调度器离开 `ROS_CONTROL` 时，手柄节点释放发布者，需重新按 LB+START。`follow_button`（如 Y=3）可选映射为 LB+Y 进入 FOLLOW，默认关闭。映射与限速在 `gamepad_teleop/config/gamepad.yaml`。
+
+**现场试运行通过（2026-12-02）。** 车上使用 Xbox 360 兼容手柄（413d:2104，xpad 8 轴/11 键，设备为 `/dev/input/js0`），板上已有 `ros-humble-joy`。本次从 `/home/wheeltec/gamepad-trial/` 手动运行。现场确认 LB+START 接管、按住 LB 行驶、松开归零、B 停车退出。前进指令 0.15 m/s 时，里程计为 0.14～0.15 m/s，后退指令 −0.10 m/s 时约为 −0.10 m/s。右摇杆横向为 `/joy` 轴 3，满舵指令达到 0.4 m 软件半径限制。里程计角速度在直行时也有波动，前进转向方向及倒车时的转向符号仍需现场目测，机械转弯半径待 T1.6 标定。换手柄时，先用 `ros2 topic echo /joy` 核对按键和轴索引。
+
+**开机接入待验证。** 停掉临时手柄节点及其 `joy_node`，在 `/home/wheeltec/ROSCAR-current` 构建安装包后，在板端私有 `~/.config/roscar/robot.env` 设置 `DEMO_GAMEPAD=true`（可选 `GAMEPAD_DEVICE_ID`）。重启 `roscar-robot` 会短暂中断语音、底盘和调度器。启动后检查只有一组手柄节点，任何手柄接管前 guard 仍为 IDLE/DISARMED。手柄由 `run_demo_runtime.sh` 作为可选模块启动，日志在 `artifacts/demo-runtime/gamepad.log`，手柄进程退出不会重启底盘或语音。试运行时未执行正式安装、启用开机开关或重启验证。
+
+在核心已运行、工作区已安装该包且没有其他手柄实例时，也可单独启动：
+
+```bash
+ros2 launch gamepad_teleop gamepad.launch.py device_id:=0
+```
+
 ## 4. 按距离与角度执行动作
 
 需要按距离/角度闭环时，先切 `RELATIVE`，再调用原 `/demo/move_distance`、`/demo/turn_angle` 或 `/demo/move_relative`；它们复用原里程计闭环和每任务授权，任务结束 guard 回 IDLE；相对控制器保持就绪，直到显式切换/停车时卸载。详细控制规则见 [相对运动 ROS 接口](../demo/相对运动ROS接口.md)。`RELATIVE` 与流式速度控制互斥；Ackermann 转向是弧线，存在位移。
