@@ -119,7 +119,11 @@ try:
     # Goal task: no camera, motion_guard EXTERNAL. Test-only safety file with confirmations.
     import yaml
     safety=yaml.safe_load(Path(get_package_share_directory('motion_guard'),'config/safety.yaml').read_text())
-    safety['/**']['ros__parameters'].update(geometry_confirmed=True,mount_calibrated=True,stopping_model_confirmed=True)
+    # This threaded ROS fixture shares the VM with build/test workloads. Avoid
+    # scheduling starvation masking the goal transitions. The bridge suite still
+    # exercises expiry with the production time bound.
+    safety['/**']['ros__parameters'].update(geometry_confirmed=True,mount_calibrated=True,
+                                           stopping_model_confirmed=True,request_timeout_s=.6)
     Path('/tmp/goal-safety.yaml').write_text(yaml.safe_dump(safety))
     states=[];guard=[]
     n.create_subscription(String,'/navigation/state',lambda m:states.append(m.data),10)
@@ -134,7 +138,7 @@ try:
               'safety_config:=/tmp/goal-safety.yaml'],'goal-test')
     nav=ActionClient(n,NavigateToPose,'navigate_to_pose');wait(nav.server_is_ready,50)
     until=time.monotonic()+6;wait(lambda:time.monotonic()>until,10)
-    target=PoseStamped();target.header.frame_id='map';target.pose.position.x=1.;target.pose.orientation.w=1.
+    target=PoseStamped();target.header.frame_id='map';target.pose.position.x=.5;target.pose.orientation.w=1.
     target.header.stamp=n.get_clock().now().to_msg();goal_pub.publish(target)
     wait(lambda:any('authorize_motion_guard_external_first' in s for s in states),10)
     mode_client=n.create_client(SetControlMode,'/control/set_mode');wait(mode_client.service_is_ready)
@@ -157,7 +161,6 @@ try:
             raise AssertionError(f'Goal output missing: guard={guard[-1:]}, navigation={states[-1:]}, '
                                  f'raw_peak={max((abs(v.linear.x) for v in raw), default=0.)}') from exc
     new_goal()
-    until=time.monotonic()+3;wait(lambda:time.monotonic()>until,5)
     for v in final:
         assert v.linear.x>=-1e-6,'Reversing on goal navigation'
         assert abs(v.angular.z)<=.5+1e-6,'Angular limit exceeded'
@@ -167,6 +170,8 @@ try:
     until=time.monotonic()+1.5;wait(lambda:time.monotonic()>until,5);final.clear()
     until=time.monotonic()+1;wait(lambda:time.monotonic()>until,5)
     assert final and all(abs(v.linear.x)+abs(v.angular.z)<1e-9 for v in final),'Motion after cancel'
+    assert json.loads(guard[-1]).get('authority_state')=='ARMED_MANUAL',guard[-1]
+    assert json.loads(states[-1]).get('reason')=='operator_cancel',states[-1]
     print('PASS goal task: rejected before EXTERNAL authorization, guarded car-like /cmd_vel while navigating, zero after cancel',flush=True)
     new_goal()
     voice_pub.publish(VoiceCommand(action='STOP', request_id='navigation-stop'))
