@@ -12,7 +12,7 @@
 | C 定位、三维姿态、ReID | 软件已实现，安装外参、重力和地面确认开关默认关闭；ReID 默认关闭 |
 | B 人体检测/跟踪 | Jetson 上 YOLO26s/ByteTrack 有真人在线检测；RGB-D 配准、外参和绝对测距精度待验收 |
 | 语音 | 共享录音 + 常开 KWS + Qwen3-ASR / Silero VAD + 固定规则 + Matcha 中文女声（Vocos）；8 秒续聊、显式授权；舌苔流程和文字播报接口保留，讯飞仅识别回退 |
-| 底盘、N10P、运动保护、导航 | 底盘串口在 Jetson 收发里程计；`start_robot.sh` 启动底盘和保护层，运动默认关闭、禁止自动授权（无雷达）。motion_guard、N10P、SLAM/Nav2 有软件和本机测试，实车跟随效果、避障与停车距离未验收 |
+| 底盘、雷达、运动保护、导航 | 底盘串口在 Jetson 收发里程计；`start_robot.sh` 启动底盘和保护层，运动默认关闭、禁止自动授权（无雷达）。导航默认雷达已换成 MID360（Point-LIO 里程计 + small_gicp 定位，N10P 保留为 `lidar:=n10p`）：真实雷达静止链路和板上建图/定位软件测试通过，安装外参未实测确认，实车导航、避障与停车距离未验收 |
 | 云台 | 设计与串口协议草案、桥接软件（仅仿真），无硬件 |
 
 ## 快速入口
@@ -156,7 +156,7 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 - [完整方案](人体跟随感知方案.md) · [架构](docs/architecture.md) · [分阶段计划](docs/roadmap.md) · [开发工作流](docs/development.md)
 - 接口：[TargetState / OwnerState](docs/interfaces.md) · [ROS 接口使用手册](docs/ROS接口使用文档.md)（拍照上传、播报、停车租约、epoch 授权、主人认领、跌倒字段与 CLI/Python 订阅）
 - [方案 B 实现与验收](docs/方案B实现与验收.md) · [语音入口与回退](docs/语音入口与回退.md) · [端侧 ASR 候选实测](docs/端侧ASR候选实测.md)
-- [motion_guard](ros2_ws/src/motion_guard/README.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md) · [底盘物理串口协议](docs/物理串口协议说明.md)
+- [motion_guard](ros2_ws/src/motion_guard/README.md) · [MID360 导航接入](docs/MID360导航接入.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md) · [底盘物理串口协议](docs/物理串口协议说明.md)
 - [构建与部署](deploy/README.md) · [Foxglove](foxglove/README.md) · [原厂代码索引](docs/vendor_inventory.md) · [工作记录](WORKLOG.md) · [归档](docs/archive/README.md)
 
 ## 许可

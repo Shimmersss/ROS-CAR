@@ -18,7 +18,7 @@
 ## 项目概况
 
 - 目标：室内人体跟随小车（含跌倒检测）。主控 Orin Nano Super 8GB：Ubuntu 22.04.5 aarch64、JetPack 6.2 / CUDA 12.6、ROS 2 Humble；Mac 上用 Foxglove 与 SSH 调试。
-- SSH：Wi-Fi `wheeltec@192.168.1.240`（别名 `roscar-wifi`）、网线 `wheeltec@192.168.100.2`（`roscar-ethernet`），端口 22。密码、代理订阅 URL、节点和登录凭据、讯飞/DeepSeek 凭据不得写入项目文件或日志；语音凭据只存板上权限 0600 的私有文件。小车上的 Codex CLI 与 Clash Verge 配置见 `deploy/README.md`。
+- SSH：Wi-Fi `wheeltec@192.168.2.172`（2026-11-30 起，DHCP 可能变化；Mac 别名 `roscar-wifi` 仍指旧 192.168.1.240）、网线 `wheeltec@192.168.100.2`（`roscar-ethernet`；网口现接 MID360，需交换机），端口 22。Foxglove `ws://192.168.2.172:8765`。密码、代理订阅 URL、节点和登录凭据、讯飞/DeepSeek 凭据不得写入项目文件或日志；语音凭据只存板上权限 0600 的私有文件。小车上的 Codex CLI 与 Clash Verge 配置见 `deploy/README.md`。
 - 相机：C 使用 Gemini Pro（序列号 AY2755200PW）；早期 Astra 实物为 ORBBEC ASTRA S（2bc5:0402），两者标定不能混用。底盘 OLED 显示 `Akm`，车型键按 `mini_akm`，不要用源码默认 `mini_mec`。底盘商品型号仍待核对。
 - 代码：主动工作区 `ros2_ws/src/`，构建只扫描此处。厂商原包 `JP6.2_wheeltec_ros2_src_20260903/` 保持原样并排除 Git 和同步。迁入的厂商包（chassis_vendor、radar_vendor、wheeltec_mic、wheeltec_mic_aiui、tts_make_ros2）保留 `COLCON_IGNORE`，由独立脚本构建；`SOURCE_MANIFEST.json` 保留原始哈希，本地补丁记 `local_modifications`。
 - Jetson 已有整机目录 `/home/wheeltec/ROSCAR-current`（实时服务状态须现场核对，语音舌苔试运行副本见下文），离线语音依赖在 `/home/wheeltec/ROSCAR-offline`。Mac 同步脚本默认 dry-run、按白名单，不传厂商包、权重、录像、构建产物或代理配置，不执行远端删除。旧 A 的 `roscar-route-a.service` 若在运行会占用相机，启动其他相机入口前先停止。
@@ -33,6 +33,11 @@
 - `scripts/start_robot.sh` 启动底盘、语音和受保护跟随器，默认 `MOTION_ENABLED=false`、`auto_arm:=false`，几何确认默认 false，不启 N10P。显式打开运动能力后仍须逐次授权；本轮仅本地合并，没有更新板端服务。
 - PR #19 已于 10-13 合并到 main（`3b40939`）。板端 `ROSCAR-c` 停在 `57a6fb7`，不含急停通道故障不被自动恢复的修复 `5dd75b1`；开运动跟随前必须先同步并重新构建。
 - 底盘串口已在 Jetson 收发里程计；N10P、motion_guard、导航和云台桥接有软件与本机测试，实车运动、避障和云台硬件均未验收。
+- 导航默认雷达为 MID360（`lidar:=mid360`，IP 192.168.1.102，板端网口另加 192.168.1.50/32），厂商包在 `mid360_vendor`（COLCON_IGNORE，`scripts/build_mid360.sh` 独立 overlay）；N10P 链保留为 `lidar:=n10p`。MID360 安装外参未确认前导航入口拒绝启动；+inf 扫描需显式 `allow_infinite_clear` 且有近处低矮盲区。见 `docs/MID360导航接入.md`。
+
+- 板端 `ROBOT_MODE=navigation` 选择 MID360 目标点导航，整机入口互斥，默认仍为 follow。导航目标绑定当前授权 epoch；MID360 定位需新鲜、通过质量门限的配准，失效后停车。Gemini 深度障碍和矩形规划轮廓默认关闭，guard 扫描停车包络不变。
+
+- Demo 开机入口 `scripts/run_demo_onboard.sh` 默认按需模式；`ROBOT_MODE=navigation` 走独立导航整机、`NAV_MOTION_ENABLED=false` 默认运动关闭，`ROBOT_MODE=follow` 走固定跟随。开机模式互斥，切换须重启服务。
 
 ## 当前语音开发约定（2026-10-12，运动关闭试运行）
 

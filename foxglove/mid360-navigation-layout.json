@@ -1,0 +1,153 @@
+{
+  "configById": {
+    "3D!mid360": {
+      "foxglovePanelTitle": "MID360 点云、扫描与地图",
+      "followMode": "follow-position",
+      "followTf": "base_footprint",
+      "scene": {
+        "transforms": {
+          "showLabel": false,
+          "axisScale": 0.6
+        }
+      },
+      "topics": {
+        "/livox/lidar/pointcloud": {
+          "visible": true,
+          "colorField": "z",
+          "colorMode": "colormap",
+          "colorMap": "turbo",
+          "pointSize": 2
+        },
+        "/scan": {
+          "visible": true,
+          "pointSize": 4,
+          "colorMode": "flat",
+          "flatColor": "#ff3030"
+        },
+        "/map": {
+          "visible": true
+        },
+        "/navigation/lio_cloud": {
+          "visible": false,
+          "colorField": "z",
+          "colorMode": "colormap",
+          "colorMap": "turbo",
+          "pointSize": 2
+        },
+        "/plan": {
+          "visible": true
+        },
+        "/local_plan": {
+          "visible": true
+        },
+        "/navigation/follow_goal": {
+          "visible": true
+        },
+        "/navigation/active_goal": {
+          "visible": true
+        }
+      },
+      "transforms": {
+        "frame:map": {
+          "visible": true
+        },
+        "frame:odom": {
+          "visible": true
+        },
+        "frame:base_footprint": {
+          "visible": true
+        },
+        "frame:mid360": {
+          "visible": true
+        }
+      },
+      "publish": {
+        "type": "pose",
+        "poseTopic": "/navigation/goal_pose",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      }
+    },
+    "3D!costmap": {
+      "foxglovePanelTitle": "局部代价地图（odom）",
+      "followMode": "follow-pose",
+      "followTf": "base_footprint",
+      "topics": {
+        "/local_costmap/costmap": {
+          "visible": true
+        },
+        "/scan": {
+          "visible": true,
+          "pointSize": 4
+        },
+        "/local_plan": {
+          "visible": true
+        }
+      }
+    },
+    "RawMessages!lio": {
+      "topicPath": "/navigation/lio_state",
+      "foxglovePanelTitle": "LIO 里程计状态"
+    },
+    "RawMessages!control": {
+      "topicPath": "/control/state",
+      "foxglovePanelTitle": "停车保护 motion_guard"
+    },
+    "RawMessages!navigation": {
+      "topicPath": "/navigation/state",
+      "foxglovePanelTitle": "导航状态"
+    },
+    "Plot!lio": {
+      "foxglovePanelTitle": "LIO 位置 x / y（米）",
+      "paths": [
+        {
+          "value": "/navigation/lio_odom.pose.pose.position.x",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/navigation/lio_odom.pose.pose.position.y",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ],
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 60,
+      "showLegend": true
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "linkedGlobalVariables": [],
+  "playbackConfig": {
+    "speed": 1,
+    "messageOrder": "receiveTime"
+  },
+  "layout": {
+    "direction": "row",
+    "splitPercentage": 65,
+    "first": {
+      "direction": "column",
+      "splitPercentage": 65,
+      "first": "3D!mid360",
+      "second": "3D!costmap"
+    },
+    "second": {
+      "direction": "column",
+      "splitPercentage": 34,
+      "first": "RawMessages!lio",
+      "second": {
+        "direction": "column",
+        "first": {
+          "direction": "column",
+          "first": "RawMessages!control",
+          "second": "RawMessages!navigation"
+        },
+        "second": "Plot!lio"
+      }
+    }
+  }
+}

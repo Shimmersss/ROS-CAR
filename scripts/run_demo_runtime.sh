@@ -2,7 +2,9 @@
 # Boot: voice + unique chassis/guard + lightweight dispatcher. No camera or recording.
 set -eo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/demo_runtime_env.sh"
-mkdir -p "$ROOT/artifacts/demo-runtime"
+mkdir -p "$ROOT/artifacts/demo-runtime" "$ROOT/artifacts/project"
+exec 7>"$ROOT/artifacts/project/robot-entry.lock"
+flock -n 7 || { echo '另一整机入口已运行。' >&2; exit 1; }
 exec 9>"$ROOT/artifacts/demo-runtime/core.lock"
 flock -n 9 || { echo 'Demo runtime already running.' >&2; exit 1; }
 for device in "$SERIAL_PORT" /dev/wheeltec_mic; do

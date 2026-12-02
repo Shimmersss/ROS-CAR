@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-ROSCAR_HOST="${1:-192.168.1.240}"
+ROSCAR_HOST="${1:-192.168.2.172}"
 ROSCAR_PORT="${2:-8765}"
 if ! nc -z -w 3 "$ROSCAR_HOST" "$ROSCAR_PORT" >/dev/null 2>&1; then
   echo "无法连接小车 Foxglove Bridge：${ROSCAR_HOST}:${ROSCAR_PORT}" >&2

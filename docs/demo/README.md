@@ -23,6 +23,7 @@
 ## 本轮入口
 
 - `bash scripts/run_demo_onboard.sh`：车端按需开机入口，语音、唯一底盘/guard 常驻；开机 IDLE/DISARMED、不启相机、不录制。调用 `/follow/start` 才启动当前跟随及跌倒并完成授权；其余模式互斥。见[按需模式 ROS 接口](../interfaces/Demo按需模式ROS接口.md)。
+- 开机可显式设置 `ROBOT_MODE=navigation` 切换整组服务至 [MID360 导航](../MID360导航接入.md)。独立的 `NAV_MOTION_ENABLED` 默认为 false。Demo 管理器、视觉跟随整机和导航整机共用进程锁，模式切换在服务重启时生效。
 
 - `bash scripts/run_demo.sh`：沿用板端相机/模型必填环境变量，增加相对运动节点，关闭语音运动适配器。默认运动关闭，跟随自动授权关闭，运动启用时仅目标故障自动恢复；跟随距离默认 1.3 m（用户最新选择）、速度上限 0.35 m/s。相对动作自身仍限 0.2 m/s。开启运动仍需现场授权。
 - `bash scripts/test_demo_container.sh`：复用 `roscar-humble-test`，编译相关主动包及接口依赖并运行纯 Python、launch 条件及合成 ROS 回归；容器退出自动删除，证据在 `artifacts/demo-validation/acceptance.log`。测试无硬件，不能作为实车验收。
