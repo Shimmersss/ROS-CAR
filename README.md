@@ -47,7 +47,7 @@ bash scripts/start_project.sh
 
 > `scripts/start_robot.sh` 会打开底盘串口、语音和跟随器，但默认运动关闭、几何确认关闭且不自动授权。开启运动能力仍需显式模式授权；相机/制动参数须现场核验。它默认仍走 B；新 Gemini 摄像头请用 C 入口。此轮未更改小车正在运行的服务。
 
-**对外 ROS 2 接口**（[接口目录](docs/interfaces/README.md)）：`ros2 launch roscar_api api.launch.py` 默认 IDLE、运动关闭、不启动硬件。外部速度只发 `/chassis/cmd_vel`，由唯一的 motion_guard 输出 `/cmd_vel`。不要与已包含 motion_guard 的入口叠加启动。详见 [ROS 接口使用文档](docs/ROS接口使用文档.md)。
+**对外 ROS 2 接口**（[接口目录](docs/interfaces/README.md)）：`ros2 launch roscar_api api.launch.py` 默认 IDLE、运动关闭、不启动硬件。外部速度只发 `/chassis/cmd_vel`，由唯一的 motion_guard 输出 `/cmd_vel`。不要与已包含 motion_guard 的入口叠加启动。详见 [ROS 接口使用文档](docs/interfaces/ROS接口使用文档.md)。
 
 主人认领使用 `ros2 run roscar_api target claim [--id epoch:track_id]`；丢失满 10 秒释放旧主人并允许重新认领，不延长运动保护宽限。启用语音/TTS 后，主人和跟随阶段自动简短播报，舌苔逐阶段播报并等待播放完成。`ros2 run roscar_api interfaces --json` 可枚举全部运行中接口；API 可选接入语音、舌苔和云台，参数及调用示例集中在上述手册。
 
@@ -159,7 +159,7 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 - [完整方案](人体跟随感知方案.md) · [架构](docs/architecture.md) · [分阶段计划](docs/roadmap.md) · [开发工作流](docs/development.md)
 - 接口：[Agent 控制接口速查](docs/interfaces/Agent控制接口速查.md) · [TargetState / OwnerState](docs/interfaces/interfaces.md) · [ROS 接口使用手册](docs/interfaces/ROS接口使用文档.md)（拍照上传、播报、停车租约、epoch 授权、主人认领、跌倒字段与 CLI/Python 订阅）
 - [方案 B 实现与验收](docs/方案B实现与验收.md) · [语音入口与回退](docs/语音入口与回退.md) · [端侧 ASR 候选实测](docs/端侧ASR候选实测.md)
-- [motion_guard](ros2_ws/src/motion_guard/README.md) · [MID360 导航接入](docs/MID360导航接入.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md) · [底盘物理串口协议](docs/物理串口协议说明.md)
+- [motion_guard](ros2_ws/src/motion_guard/README.md) · [MID360 导航接入](docs/MID360导航接入.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md) · [底盘物理串口协议](docs/interfaces/物理串口协议说明.md)
 - [构建与部署](deploy/README.md) · [Foxglove](foxglove/README.md) · [原厂代码索引](docs/vendor_inventory.md) · [工作记录](WORKLOG.md) · [归档](docs/archive/README.md)
 
 ## 许可

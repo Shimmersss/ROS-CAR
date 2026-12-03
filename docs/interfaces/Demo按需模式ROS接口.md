@@ -279,7 +279,7 @@ ros2 service call /robot/stop std_srvs/srv/Trigger '{}'
 ros2 service call /control/estop std_srvs/srv/Trigger '{}'
 ```
 
-有意复位前应先检查 `/control/state` 的故障原因。`/control/reset_estop`、`/control/reset_fault` 均为 Trigger，复位成功仍不代表已授权；排除原因后再显式调用所需模式。不要用反复启动模式代替故障处理。具体锁存与授权规则沿用 [既有接口手册](../ROS接口使用文档.md)。
+有意复位前应先检查 `/control/state` 的故障原因。`/control/reset_estop`、`/control/reset_fault` 均为 Trigger，复位成功仍不代表已授权；排除原因后再显式调用所需模式。不要用反复启动模式代替故障处理。具体锁存与授权规则沿用 [既有接口手册](ROS接口使用文档.md)。
 
 | detail / 现象 | 处理 |
 |---|---|
