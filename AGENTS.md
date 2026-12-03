@@ -4,6 +4,7 @@
 2. 缺少必要环境时主动补齐；不得将静态检查描述为编译通过或实机验证。
 3. 当前主线为 C（Gemini Pro + YOLO26s-pose 骨架/跌倒）；项目默认入口仍为 B。A 骨架与红色目标路线已退役，资料在 `docs/archive/`。历史上下文见 `docs/archive/AGENTS历史上下文.md`，逐次记录见 WORKLOG.md。
 4. 文档新增或退役时同步维护 README.md 的文档索引；过时文档移入 `docs/archive/` 并在其 README 登记原因，不直接删除。
+5. 现行接口手册、契约及通信协议集中在 `docs/interfaces/`，目录入口为其 `README.md`；移动文档时同步修正引用。
 
 ## 项目概况
 
@@ -46,7 +47,7 @@
 
 ## 文字播报接口约定
 
-- 文字播报公共服务为 `/voice/say`（`SayText`），独立入口 `ros2 launch roscar_api speech_api.launch.py` 默认仅复用现有 `/voice/speak` action。正文只交给唯一 TTS 队列，不经过意图/运动解析；超时仅取消本次 goal。只有没有现有 TTS 时才使用 `with_tts:=true`，避免重复播放所有者。B/C 总入口 `start_project.sh` 在语音与 TTS 启用时自动开启 SpeakText action 和 `/voice/say` 桥接，复用唯一队列。调用说明见 `docs/文字播报ROS接口.md`。
+- 文字播报公共服务为 `/voice/say`（`SayText`），独立入口 `ros2 launch roscar_api speech_api.launch.py` 默认仅复用现有 `/voice/speak` action。正文只交给唯一 TTS 队列，不经过意图/运动解析；超时仅取消本次 goal。只有没有现有 TTS 时才使用 `with_tts:=true`，避免重复播放所有者。B/C 总入口 `start_project.sh` 在语音与 TTS 启用时自动开启 SpeakText action 和 `/voice/say` 桥接，复用唯一队列。调用说明见 `docs/interfaces/文字播报ROS接口.md`。
 - B/C 总入口同时启动主人/跟随阶段观察器，按状态变化调用 `/voice/say`，心跳不重复播；舌苔阶段使用同一队列的 `/voice/speak` 完成确认，READY 提示播放完成后才开放续聊。跌倒播报消费新鲜 `/perception/fall_alarm` 上升沿，疑似/确认分别简短提醒；无效帧与编号交接不重播，新鲜 NONE 持续 2 秒才重新开放。不由播报器控制运动。
 
 ## C 路线入口约定
@@ -73,7 +74,7 @@
 
 ## 云台约定
 
-- 相机云台接口见 `docs/云台跟随设计与串口协议.md`（草案，未实现；含坐标系、数据流、云台与底盘运动方法）：云台 yaw 为相对车体关节角、pitch 相对重力，人位置估计在 `odom`；底盘跟随目标位置而非云台角。pan 角无可信来源时不得发布相机到车体 TF，云台转动后不得再用光学系偏角直接转向。跟随距离暂定 1.9 m（后轴起算，整人入画），tilt 以头脚居中为准；控制主输入为躯干深度，脚部深度缺失（深色裤子）时由统一定位退到躯干投影/单目双踝。云台桥接为独立入口 `gimbal_bridge/gimbal.launch.py`，`gimbal_mount.yaml` 未确认时不发布云台 TF，`allow_unconfirmed_mount` 仅限 `mock:=true` 仿真；关节时间戳必须是 MCU 采样时刻换算值。
+- 相机云台接口见 `docs/interfaces/云台跟随设计与串口协议.md`（草案，未实现；含坐标系、数据流、云台与底盘运动方法）：云台 yaw 为相对车体关节角、pitch 相对重力，人位置估计在 `odom`；底盘跟随目标位置而非云台角。pan 角无可信来源时不得发布相机到车体 TF，云台转动后不得再用光学系偏角直接转向。跟随距离暂定 1.9 m（后轴起算，整人入画），tilt 以头脚居中为准；控制主输入为躯干深度，脚部深度缺失（深色裤子）时由统一定位退到躯干投影/单目双踝。云台桥接为独立入口 `gimbal_bridge/gimbal.launch.py`，`gimbal_mount.yaml` 未确认时不发布云台 TF，`allow_unconfirmed_mount` 仅限 `mock:=true` 仿真；关节时间戳必须是 MCU 采样时刻换算值。
 
 ## Mac C 调试、录制与离线评估
 
@@ -92,7 +93,7 @@
 
 ## 对外接口与语音
 
-- 对外 ROS 2 入口为 `ros2 launch roscar_api api.launch.py`，默认 IDLE/运动关闭/不启硬件。接口手册 `docs/ROS接口使用文档.md`；外部速度只发 `/chassis/cmd_vel`，模式服务 `/control/set_mode`，由唯一 motion_guard 输出 `/cmd_vel`。禁止与已有包含 guard 的组合入口重复启动。检测列表沿用同步 RGB-D，未跟踪框不参与目标锁定。
+- 对外 ROS 2 入口为 `ros2 launch roscar_api api.launch.py`，默认 IDLE/运动关闭/不启硬件。接口手册 `docs/interfaces/ROS接口使用文档.md`；外部速度只发 `/chassis/cmd_vel`，模式服务 `/control/set_mode`，由唯一 motion_guard 输出 `/cmd_vel`。禁止与已有包含 guard 的组合入口重复启动。检测列表沿用同步 RGB-D，未跟踪框不参与目标锁定。
 - 主动构建和 B/C 运行统一使用仓库根目录 `install/`；API 可选启动语音、舌苔及云台，导航保留独立且互斥的 guard 入口。`roscar_api interfaces` 枚举运行中接口，`target claim --id epoch:track_id` 和 `mode` 提供认领与模式调用。
 - 主人生命周期由 `/perception/owner_state` 发布，`/perception/claim_owner` 支持中央/精确轨迹认领。丢失默认等待 10 秒，期限内找回保留主人，到期清除旧绑定和联动代次并开放重新认领；仅原先启用的单人自动认领策略恢复三帧确认，主动释放仍抑制自动认领。这个窗口不得延长 motion_guard 的目标运动宽限或直接授予运动权限。主选择 LOST/陈旧/冲突时，地面及统一定位的选中输出也必须无效。
 - V5.1 语音入口保留 V5 的本地控制与 DeepSeek 结构化控制工具，但不再声明或接受蜂鸣器动作；`voice_assistant.launch.py` 不启动蜂鸣器适配节点。独立 `voice_command_router` 包内的蜂鸣器解析与 GPIO 源码保留，历史条目中关于语音蜂鸣器的描述不代表当前入口行为。

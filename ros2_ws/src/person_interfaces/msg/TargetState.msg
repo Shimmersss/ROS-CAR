@@ -1,4 +1,4 @@
-# One selected target, never a motor command. See docs/interfaces.md.
+# One selected target, never a motor command. See docs/interfaces/interfaces.md.
 uint8 NOT_READY=0
 uint8 SEARCHING=1
 uint8 TRACKING=2

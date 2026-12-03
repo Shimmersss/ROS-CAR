@@ -3,7 +3,7 @@
 > 交给执行 agent。2026-10-13。
 > 本机仓库：`/home/smxvjv/Desktop/works/5060wslworks/jiekou/ROS-CAR`
 > 基线：`codex/cloud-capture-tasks@08464e1`（已验收；同一分支已带回 WSL 仓库）
-> 开工前必读：`AGENTS.md`、`docs/云端拍照任务实现与验收.md`、`docs/云端拍照任务接口协议.md`、`docs/云端拍照任务修复说明.md`、`docs/文字播报ROS接口.md`、`docs/ROS接口使用文档.md`
+> 开工前必读：`AGENTS.md`、`docs/云端拍照任务实现与验收.md`、`docs/interfaces/云端拍照任务接口协议.md`、`docs/云端拍照任务修复说明.md`、`docs/interfaces/文字播报ROS接口.md`、`docs/interfaces/ROS接口使用文档.md`
 > 本文件尚未提交，请随新分支第一个提交入库，并在 README 文档索引登记。
 
 ---
@@ -222,7 +222,7 @@ git diff codex/cloud-capture-tasks..HEAD -- ros2_ws/src/capture_task_interfaces/
 
 ## 6. 文档
 
-- **`docs/ROS接口使用文档.md`**：新增"拍照任务接口"一节，内容包括服务列表、srv 字段、CLI 与 Python 调用示例、互斥规则、"图像上传云端、推理结果不经此接口返回"的说明，以及验证范围。CLI 示例：
+- **`docs/interfaces/ROS接口使用文档.md`**：新增"拍照任务接口"一节，内容包括服务列表、srv 字段、CLI 与 Python 调用示例、互斥规则、"图像上传云端、推理结果不经此接口返回"的说明，以及验证范围。CLI 示例：
 
   ```bash
   ros2 service call /capture/pcb capture_task_interfaces/srv/RunCapture \
@@ -230,7 +230,7 @@ git diff codex/cloud-capture-tasks..HEAD -- ros2_ws/src/capture_task_interfaces/
   ```
 
   注意：只是修改文档，不改 `roscar_api` 包。
-- **`docs/云端拍照任务接口协议.md`**：写入 §3.3 的新增内容。
+- **`docs/interfaces/云端拍照任务接口协议.md`**：写入 §3.3 的新增内容。
 - **`docs/云端拍照任务实现与验收.md`**：补充门面节点、开关和验收结果。
 - **README**：文档索引登记本文件；目录说明中给 capture_task 补一句"含可选 ROS 服务门面"。
 - **AGENTS.md**：在"独立云端拍照任务"一节追加一条长期约定：ROS 门面只转发给 `/capture_task/run`，默认关闭，不改 action、bridge、HTTP 协议的既有字段。

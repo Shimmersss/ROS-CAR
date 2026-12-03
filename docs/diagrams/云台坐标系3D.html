@@ -397,7 +397,7 @@ dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-num
   $('view-wide').addEventListener('click', () => setView('wide'));
   setView('close');
 
-  // ---------- control laws (same as docs/云台跟随设计与串口协议.md §5–6) ----------
+  // ---------- control laws (same as docs/interfaces/云台跟随设计与串口协议.md §5–6) ----------
   function pursuit(p) {
     const xr = p.x - REAR_AXLE_X, y = p.y;
     const d = Math.hypot(xr, y), a = Math.atan2(y, xr);
