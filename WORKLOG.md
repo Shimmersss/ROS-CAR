@@ -1,3 +1,12 @@
+## 2026-12-03：整理本地工作区与远程分支
+
+- 用户要求把散乱的本地文件夹和分支规整成一个。本地四个文件夹 ROSCAR、ROSCAR-demo、ROSCAR-mid360、ROSCAR-mid360-demo 原是同一仓库的四个工作区。用户确认整体方案、未合并分支打存档标签、课程材料移出仓库。
+- 保留内容：ROSCAR-demo、ROSCAR-mid360 的 `artifacts/` 验证日志并入本工作区 `artifacts/`（只追加新文件，同名不同内容的 `navigation-test.log` 另存为 `navigation-test.from-mid360-worktree.log`）；ROSCAR-mid360 未提交的 12-02 导航预览部署记录提交到 `claude/mid360-navigation`（`732e3fd`）；主工作区未提交的接口文档集中与 11-02 PPT 记录提交为本分支并合并最新 main，修正 main 新增文档里的旧路径，全仓 Markdown 相对链接检查通过（PR #35）。ROSCAR-demo 的未提交改动逐行核对已在 PR #34 的 `2e8aae1` 中（`gamepad.launch.py` 为合并时改写的等价实现）。
+- 第十六组 PPT/视频（「PPT and Movies」「最新ppt和文档」，81 MB）移到仓库外 `~/Documents/ChatGPT/ROSCAR资料/`，旧日志中的路径以此为准。
+- 移除 ROSCAR-demo、ROSCAR-mid360 两个工作区。远程删除 21 个已全部并入 main 的分支，以及打标签存档后的 `a`（`archive/a`，旧 A 路线雷达）和 `claude/admiring-cerf-9gqpe4`（`archive/urdf-viewer`，URDF 导出与 3D 查看器，未合并）。本地删除已合并分支和过期的 PR #1 预合并引用；09-16 的 stash 与 Codex 内部引用未动。
+- 剩余：本地 ROSCAR（main）与 Codex 正在用的 ROSCAR-mid360-demo（`claude/nav-follow-switch`）；远程 main 加 6 个分支。PR #34 合并后删除 `claude/nav-follow-switch`、`demo/showcase-20261016`、`codex/5060-inference-service-demo`、`codex/inference-models-demo`、`claude/mid360-navigation`（PR #33 关闭）和 ROSCAR-mid360-demo 工作区，再合 PR #35 后删 `claude/docs-reorg`。PR #34 还需合入 `origin/claude/mid360-navigation` 新增的两个文档提交。
+- 只涉及 Git 操作和文件移动，没有代码改动、编译或板端操作。
+
 ## 2026-11-02：motion_guard 改为通俗说法“安全闸门”
 
 - 用户反映 motion_guard 难懂。PPT 与效果展示版视频中可见的 motion_guard 统一改称“安全闸门”（仅新增解释页的方框保留 motion_guard 小字作对照），跟随画面 HUD 同步重新渲染。
