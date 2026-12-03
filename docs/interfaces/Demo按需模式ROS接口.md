@@ -1,15 +1,15 @@
 # Demo 按需模式 ROS 接口调用文档
 
-更新日期：2026-10-20。模式运行实现：`31d3693`（10-20 另修复共享收音自动恢复），分支：`demo/showcase-20261016`。
+更新日期 2026-12-03。双切换版本由 PR #34 提交至 main 审查。
 
-仅适用于 `demo/showcase-20261016`，不替换 main 的通用 API。板端开机入口为 `scripts/run_demo_onboard.sh` → `run_demo_runtime.sh`。语音、文字播报、唯一底盘驱动、跟随控制器及唯一 motion_guard 常驻；相机、Pose、ReID、VitTrack 和检测执行器按需启动。不开录制。
+Demo 按需入口为 `scripts/run_demo_onboard.sh` → `run_demo_runtime.sh`。语音、文字播报和唯一底盘驱动常驻。调度器通过独立的 guard 单元管理 camera 和 lidar 两种配置，每次只运行一种。感知、MID360 导航和检测执行器按需启动。默认关闭录制。
 
 ## 1. 连接与调用环境
 
-推荐从电脑 SSH 到小车，再执行本页命令。小车当前地址为 `192.168.31.145`，部署路径为 `/home/wheeltec/ROSCAR-current`。
+推荐从电脑 SSH 到小车，再执行本页命令。小车当前地址为 `192.168.2.172`，部署路径为 `/home/wheeltec/ROSCAR-current`。
 
 ```bash
-ssh wheeltec@192.168.31.145
+ssh wheeltec@192.168.2.172
 source /opt/ros/humble/setup.bash
 source /home/wheeltec/ROSCAR-current/install/setup.bash
 # 与当前服务使用相同的 ROS 域与 DDS 配置；不要打印或外传私有文件内容
@@ -39,20 +39,25 @@ ros2 service list -t
 ros2 service call /follow/start std_srvs/srv/Trigger '{}'
 # 精确认领可通过统一入口指定 target_id；空字符串选中央新鲜轨迹
 ros2 service call /robot/set_mode demo_interfaces/srv/SetRuntimeMode "{mode: FOLLOW, target_id: ''}"
-# 停车并卸载当前模式（不关闭语音和底盘驱动）
+# 停车并撤销授权，保留已启动的导航模块
 ros2 service call /robot/stop std_srvs/srv/Trigger '{}'
 # 只看感知，不授权运动
 ros2 service call /robot/set_mode demo_interfaces/srv/SetRuntimeMode '{mode: PERCEPTION}'
-# 进入 ROS 速度控制，返回成功后才接受速度
+# 启动 MID360 导航并授权目标点
+ros2 service call /robot/set_mode demo_interfaces/srv/SetRuntimeMode '{mode: NAVIGATION}'
+# 进入 ROS 速度控制并保留感知或导航，返回成功后才接受速度
 ros2 service call /robot/set_mode demo_interfaces/srv/SetRuntimeMode '{mode: ROS_CONTROL}'
+# 卸载已保留的模块并回到 camera guard
+ros2 service call /robot/set_mode demo_interfaces/srv/SetRuntimeMode '{mode: IDLE}'
 ```
 
 | mode | 调用成功后的行为 |
 |---|---|
-| `IDLE` | 停车、撤销运动授权、卸载当前模式，语音/底盘常驻 |
+| `IDLE` | 停车、撤销授权、卸载当前模块并换回 camera guard |
 | `FOLLOW` | 启动真实 RGB-D、Pose、ReID/VitTrack、跌倒检测，认领主人并开启跟随 |
 | `PERCEPTION` | 启动同一感知链，但不认领、不授权运动 |
-| `ROS_CONTROL` | 不开相机，接受 `/robot/cmd_vel` 流式前进/转向 |
+| `NAVIGATION` | 启动 MID360 与 Nav2，lidar guard 授权后接受 `/navigation/goal_pose` |
+| `ROS_CONTROL` | 保留正在运行的感知或导航，接受 `/robot/cmd_vel` 流式控制 |
 | `RELATIVE` | 不开相机，加载 `/demo/*` 距离/角度闭环接口，按每个动作授权 |
 | `FACE` | 预热面诊原图采集，不调用模型 |
 | `FACE_UPLOAD` | 预热旧面诊上传；现有上传端仍返回 404 |
@@ -62,13 +67,15 @@ ros2 service call /robot/set_mode demo_interfaces/srv/SetRuntimeMode '{mode: ROS
 
 `/follow/start`、`/follow/stop`、`/robot/stop` 均为 `std_srvs/srv/Trigger`，返回 `success/message`。`/follow/stop` 与全模式停止等价；可随时在另一个已加载环境的终端调用 `/robot/stop`。
 
-未知模式、非法目标编号拒绝且不改变当前任务。跟随启动包含最多 50 秒模型启动、20 秒认领及运动就绪等待；无人时明确失败并回到停车状态。返回成功才表示已启动。重复 FOLLOW 调用会先停车、卸载、重新认领；同一空闲采集模式可复用预热资源。模式切换会重建感知进程，旧 target_id 不应作为跨模式持久身份；常规使用 `target_id: ''` 中央认领。
+未知模式、非法目标编号拒绝且不改变当前任务。跟随启动包含最多 50 秒模型启动、20 秒认领及运动就绪等待；无人时明确失败并回到停车状态。返回成功才表示已启动。切换先归零和 STOP，再申请当前 epoch。感知模块保留时，FOLLOW 会沿用仍在保留期的主人。感知模块重建后按新轨迹认领。导航与手柄互相交接会取消旧目标，重新进入导航后需要提交新目标。
+
+`/robot/state` 的 `module`、`guard`、`source` 和 `authority_epoch` 分别表示当前模块、guard 配置、速度来源和当前有效授权。无模块或授权时相应字段为 null。导航目标使用当前 NAVIGATION 的 epoch。
 
 跟随沿用本轮用户确认的固定机位配置：1.3 m、最高 0.2 m/s、角速度最高 0.5 rad/s、Ackermann 最小软件半径 0.4 m、ReID 丢失找回、主人 20 秒保留、跌倒暂停与当前快速下降规则。三项几何确认仍是原现场临时配置，不代表正式测距/机械半径标定。
 
 ## 3. ROS 前进、后退与转向
 
-`ROS_CONTROL` 下发布 `/robot/cmd_vel`，类型 `geometry_msgs/msg/TwistStamped`，`header.frame_id=base_link`，时间戳必须是当前 ROS 时间。推荐 20 Hz 持续发送；输入超过 0.2 秒未更新、未来/过期时间戳、不支持轴、NaN 均输出零。退出再进入不复用旧请求。正 linear.x 前进，负值后退，正 angular.z 左转，负值右转。仅支持 linear.x/angular.z，默认线速度上限 ±0.20 m/s，显式启用手柄高档配置时为 +0.50 / −0.30 m/s。角速度限 ±0.50 rad/s，并按 `|w| <= |v| / 0.4` 限制转弯，零车速不原地转向。
+`ROS_CONTROL` 下发布 `/robot/cmd_vel`，类型 `geometry_msgs/msg/TwistStamped`，`header.frame_id=base_link`，时间戳必须是当前 ROS 时间。推荐 20 Hz 持续发送；输入超过 0.2 秒未更新、未来/过期时间戳、不支持轴、NaN 均输出零。退出再进入不复用旧请求。正 linear.x 前进，负值后退，正 angular.z 左转，负值右转。仅支持 linear.x/angular.z，默认线速度上限 ±0.20 m/s，camera 配置显式启用高档时为 +0.50 / −0.30 m/s，lidar 配置为 +0.20 / −0.10 m/s。角速度限 ±0.50 rad/s，并按 `|w| <= |v| / 0.4` 限制转弯，零车速不原地转向。
 
 ```bash
 # 在 ROS_CONTROL 成功后，示例：低速前进；Ctrl-C 停止发布后会制动
@@ -107,10 +114,11 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 | 按住 LB + 点按 RB（两摇杆回中） | 已接管且启用高档配置时切换低档/高档，每次接管从低档开始 |
 | 按住 LB + 右摇杆左右 | 按曲率转向，最小半径 0.4 m、角速度上限 0.50 rad/s，车速为零时不转 |
 | 松开 LB | 立即输出零，保持 ROS_CONTROL |
-| B | `/robot/stop`，可停任何模式（含 FOLLOW） |
-| BACK | `/control/estop` 锁存急停；手柄不提供复位，用 `/control/reset_estop` |
+| 按住 LB + X / LB + Y | 交还跟随 / 导航 |
+| B | `/robot/stop` 停车，保留已运行的导航模块 |
+| BACK | `/robot/estop` 停车并请求当前 guard 锁存急停。复位用 `/control/reset_estop` |
 
-启动前已有的按键不会触发动作。接管期间，`/joy` 超过 0.5 秒没有更新，或接收到格式不符的输入时，手柄节点发零并调用 `/robot/stop`。语音、API 或冲突导致调度器离开 `ROS_CONTROL` 时，手柄节点释放发布者，需重新按 LB+START。`follow_button`（如 Y=3）可选映射为 LB+Y 进入 FOLLOW，默认关闭。映射与限速在 `gamepad_teleop/config/gamepad.yaml`。
+启动前已有的按键不会触发动作。接管期间，`/joy` 超过 0.5 秒没有更新，或接收到格式不符的输入时，手柄节点发零并调用 `/robot/stop`。语音、API 或冲突导致调度器离开 `ROS_CONTROL` 时，手柄节点释放发布者，需重新按 LB+START。Demo 启动时设 `follow_button=2`、`navigation_button=3`。单独启动手柄节点时，两键默认关闭。
 
 **现场试运行通过（2026-12-02）。** 车上使用 Xbox 360 兼容手柄（413d:2104，xpad 8 轴/11 键，设备为 `/dev/input/js0`），板上已有 `ros-humble-joy`。本次从 `/home/wheeltec/gamepad-trial/` 手动运行。现场确认 LB+START 接管、按住 LB 行驶、松开归零、B 停车退出。前进指令 0.15 m/s 时，里程计为 0.14～0.15 m/s，后退指令 −0.10 m/s 时约为 −0.10 m/s。右摇杆横向为 `/joy` 轴 3，满舵指令达到 0.4 m 软件半径限制。里程计角速度在直行时也有波动，前进转向方向及倒车时的转向符号仍需现场目测，机械转弯半径待 T1.6 标定。换手柄时，先用 `ros2 topic echo /joy` 核对按键和轴索引。
 
@@ -120,7 +128,7 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 
 其他 demo 部署默认关闭手柄。完成安装并停止任何临时手柄节点后，可在私有 `robot.env` 显式设置 `DEMO_GAMEPAD=true`（可选 `GAMEPAD_DEVICE_ID`）并重启服务。重启会短暂中断语音、底盘和调度器。手柄由 `run_demo_runtime.sh` 作为可选模块启动，日志在 `artifacts/demo-runtime/gamepad.log`，手柄进程退出不会重启底盘或语音。
 
-当前板端已显式开启 `DEMO_GAMEPAD_HIGH_GEAR=true`。此开关同时应用调度器与 guard 的手动限速和串口上限。FOLLOW 和相对运动各自仍限 0.20 m/s。档位变化记录到 `gamepad.log`，高档的实车速度、制动距离和换向表现需单独验收。
+当前板端已显式开启 `DEMO_GAMEPAD_HIGH_GEAR=true`。此开关提高 camera guard 手动上限及串口上限，调度器按当前 guard 限速。lidar guard 下高档仍受 +0.20 / −0.10 m/s 限制。FOLLOW 和相对运动各自仍限 0.20 m/s。档位变化记录到 `gamepad.log`，高档的实车速度、制动距离和换向表现需单独验收。
 
 在核心已运行、工作区已安装该包且没有其他手柄实例时，也可单独启动：
 

@@ -1,11 +1,11 @@
 # Demo 分支 Codex 任务清单（2026-10-16）
 
-分支 `demo/showcase-20261016`，基于 `codex/onboard-integration-20261013@eac6d9a`，**只为展示，之后删除，不合并 main**。
+初版源于 `demo/showcase-20261016`，基于 `codex/onboard-integration-20261013@eac6d9a`。用户 12-03 确认 Demo 与 MID360 导航一起纳入面向 main 的 PR #34。
 仍须遵守 AGENTS.md：`motion_guard` 是唯一 `/cmd_vel` 出口；跌倒模块不直接输出运动；不得把单测/合成测试写成实车验收；凭据不入库。每项完成后在 WORKLOG.md 记一条。
 
 ## 2026-12-03 新任务：导航 / 跟随双切换
 
-用户要求开机后不重启服务即可在视觉跟随与 MID360 导航之间切换，手柄随时接管，并决定 demo 连同导航并入 main。框架、步骤与验收见 [导航跟随双切换设计](导航跟随双切换设计.md)（N1–N5），分支 `claude/nav-follow-switch`。
+用户要求开机后不重启服务即可在视觉跟随与 MID360 导航之间切换，手柄随时接管，并决定 demo 连同导航并入 main。实施步骤与验收见 [导航跟随双切换设计](导航跟随双切换设计.md)（N1–N5），分支 `claude/nav-follow-switch`。
 
 ## 最新进度（2026-11-01 文档汇总）
 
@@ -89,7 +89,7 @@ T2.2–T2.4 已实现，配置和验证边界见 [跌倒暂停与静止延续验
 
 - WORKLOG.md 每项一条；README 文档索引已指向 `docs/demo/`。
 - 不部署到 `/home/wheeltec/ROSCAR-current`；板端用独立目录（如 `/home/wheeltec/ROSCAR-demo`），切换前停 `roscar-robot.service`，展示后恢复。
-- 分支删除时连同 `demo_interfaces`、`demo_motion`、`docs/demo/` 一起删除。
+- 保留 `demo_interfaces`、`demo_motion` 与 `docs/demo/` 作为按需入口的一部分。
 
 ## 2026-10-19 主人跟随优化补充
 

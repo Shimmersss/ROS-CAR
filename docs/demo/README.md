@@ -1,10 +1,10 @@
-# Demo 分支文档
+# Demo 按需模式文档
 
-`demo/showcase-20261016` 仅用于展示，之后删除，不合并 main。
+Demo 按需模式及 MID360 导航一并纳入面向 main 的 PR #34。
 
 | 文档 | 内容 |
 |---|---|
-| [导航跟随双切换设计](导航跟随双切换设计.md) | 2026-12-03 框架：跟随 ↔ MID360 导航不重启切换、手柄随时接管，含交给 Codex 的 N1–N5 |
+| [导航跟随双切换设计](导航跟随双切换设计.md) | 跟随与 MID360 导航的切换策略、手柄交接及 N1–N5 验收 |
 | [内存性能优化与进度](内存性能优化与进度.md) | 2026-11-01 汇总：按需加载、cgroup 回收、深度计算/GPU 跟踪/唤醒优化、历史对比结果及剩余验收 |
 | [相对运动ROS接口](相对运动ROS接口.md) | 前进/后退 N 米、左转/右转 N 度：`/demo/move_relative`、`/demo/move_distance`、`/demo/turn_angle` |
 | [跌倒暂停与静止延续验收](跌倒暂停与静止延续验收.md) | T2.2–T2.4 行为、配置、ROS 回归与录像结果 |
@@ -24,8 +24,8 @@
 
 ## 本轮入口
 
-- `bash scripts/run_demo_onboard.sh`：车端按需开机入口，语音、唯一底盘/guard 常驻；开机 IDLE/DISARMED、不启相机、不录制。调用 `/follow/start` 才启动当前跟随及跌倒并完成授权；其余模式互斥。见[按需模式 ROS 接口](../interfaces/Demo按需模式ROS接口.md)。
-- 开机可显式设置 `ROBOT_MODE=navigation` 切换整组服务至 [MID360 导航](../MID360导航接入.md)。独立的 `NAV_MOTION_ENABLED` 默认为 false。Demo 管理器、视觉跟随整机和导航整机共用进程锁，模式切换在服务重启时生效。
+- `bash scripts/run_demo_onboard.sh`：车端按需开机入口，开机为 IDLE/DISARMED，运行语音、底盘驱动和 camera guard。调用 `/follow/start` 启动跟随，`/robot/set_mode NAVIGATION` 换 lidar guard 并启动导航。LB+START 保留当前模块并接管，LB+X / LB+Y 交还跟随 / 导航。见[按需模式 ROS 接口](../interfaces/Demo按需模式ROS接口.md)。
+- 开机可显式设置 `ROBOT_MODE=navigation` 切换整组服务至 [MID360 导航](../MID360导航接入.md)。独立的 `NAV_MOTION_ENABLED` 默认为 false。三种整机入口共用进程锁。Demo 入口内的跟随与导航可以直接切换。
 
 - `bash scripts/run_demo.sh`：沿用板端相机/模型必填环境变量，增加相对运动节点，关闭语音运动适配器。默认运动关闭，跟随自动授权关闭，运动启用时仅目标故障自动恢复；跟随距离默认 1.3 m（用户最新选择）、速度上限 0.35 m/s。相对动作自身仍限 0.2 m/s。开启运动仍需现场授权。
 - `bash scripts/test_demo_container.sh`：复用 `roscar-humble-test`，编译相关主动包及接口依赖并运行纯 Python、launch 条件及合成 ROS 回归；容器退出自动删除，证据在 `artifacts/demo-validation/acceptance.log`。测试无硬件，不能作为实车验收。
@@ -33,4 +33,4 @@
 
 已接入跌倒暂停、静止延续与主人冻结，详见验收文档。demo 目标运动宽限为 0.6 秒，最终 guard 独立保证跌倒立即输出零速度，运动/里程计失效会作废延续框；停车前已出画的人仍无法靠旧框找回。已部署到板端独立目录，见[车端部署与补录](车端部署与补录.md)；现场标定及新版本实车效果仍待验收。
 
-- [Demo 按需模式 ROS 接口](../interfaces/Demo按需模式ROS接口.md)：语音常开，跟随、ROS 控制、面诊采集与检测模式按需互斥启动。
+- [Demo 按需模式 ROS 接口](../interfaces/Demo按需模式ROS接口.md)：包含跟随、导航、ROS 控制、面诊采集及检测的接口。

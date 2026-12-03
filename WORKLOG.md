@@ -1,3 +1,10 @@
+## 2026-12-03｜N5：准备 PR #34 审查及 Jetson 隔离验证
+
+- 更新 README、AGENTS.md、Demo 文档与 ROS 接口说明，记录 Demo 和 MID360 导航一起提交至 main、按需切换的入口及现行按键。历史验证记录保留。审查 Markdown 新链接、ROS 包清单和 Git 差异。
+- 白名单先预览后同步至 `/home/wheeltec/ROSCAR-switch-20261203`。复用板上 ROS、MID360、Gemini 和 Foxglove 环境，单任务原生构建 motion_guard、navigation_bringup、demo_motion、gamepad_teleop。核对本机和板端关键源码 SHA-256。隔离使用 ROS 域 191、仅本机 DDS、独立 systemd 单元和急停路径，关闭运动，不启动底盘、语音和手柄读取。
+- 启动 camera guard 后切 lidar，并用真实 MID360 扫描启动建图栈和 Nav2，确认 Smac 规划器 active。现场扫描触发 `obstacle_in_stopping_envelope`，NAVIGATION 和 ROS_CONTROL 的授权均未建立。STOP 保留导航，显式 IDLE 卸载并切回 camera。导航复验采集 2,095 条最终速度均为零。补齐隔离目录依赖后，PERCEPTION 可启动、IDLE 可卸载，357 条最终速度均为零，两个试验中 `/cmd_vel` 和 `/control/state` 发布者各最多一个。Gemini 驱动发现 0 台设备，板端验证仅覆盖进程和切换，现场跟随、实际手柄和导航运动待验收。
+- 停止全部隔离单元，清理临时构建目录与试验环境文件，保留隔离源码、安装和验证日志。核对 `ROSCAR-current` 仍指向 `ROSCAR-demo-20261016`，`roscar-robot.service` 主进程未重启，板端私有 `robot.env` 沿用原文件。PR #34 本轮转为可审查，服务切换和合并仍须另行授权。
+
 ## 2026-12-03｜N4：Humble 双切换合成回归
 
 - 新增独立 ROS 域回归，使用真实 guard 进程、真实调度器和手柄节点，以及合成相机/扫描/速度输入。覆盖跟随 → 手柄 → 跟随 → 导航 → 手柄 → 导航 → B → IDLE，逐步检查唯一速度出口、切换零速、旧 epoch 拒绝、模块保留、lidar 手动高档上限与原始导航时间戳。追加导航发布者冲突、接管期间模块退出及扫描故障保持、guard 断开期间 BACK、跨 guard 的 ESTOP 锁存和 guard 意外退出。

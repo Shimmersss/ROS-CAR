@@ -5,15 +5,17 @@
 3. 当前主线为 C（Gemini Pro + YOLO26s-pose 骨架/跌倒）；项目默认入口仍为 B。A 骨架与红色目标路线已退役，资料在 `docs/archive/`。历史上下文见 `docs/archive/AGENTS历史上下文.md`，逐次记录见 WORKLOG.md。
 4. 文档新增或退役时同步维护 README.md 的文档索引；过时文档移入 `docs/archive/` 并在其 README 登记原因，不直接删除。
 
-## Demo 展示分支（仅 `demo/showcase-20261016`）
+## Demo 按需模式与 MID360 导航
 
 - Demo 显式开启 `FOLLOW_ACKERMANN=true`：1.3米内两轴停车，距离足够才以受曲率限制的前进弧线转向；通用模式默认仍关闭。`FOLLOW_MIN_TURN_RADIUS_M=0.4` 是暂定软件边界，未作机械半径验收。跟随请求用稳定时钟，测量/授权/跌倒时效保护不变。控制说明与验证边界见 `docs/demo/20261019阿克曼跟随与测距核对.md`，只读状态协议见 `docs/interfaces/README.md`。
 
-- 本分支只为展示，之后删除，不合并 main；入口 `docs/demo/README.md`，剩余工作按 `docs/demo/Codex任务清单.md` 执行。旧直接全栈调试入口 `scripts/run_demo.sh`（运动默认关闭、不自动续跟），当前开机使用下述按需入口，合成验收 `scripts/test_demo_container.sh`。新增包 `demo_interfaces`、`demo_motion`（相对运动 `/demo/move_relative` 等）只在本分支存在。上述运动、急停与验收约定在本分支照常适用。
+- 用户确认 Demo 与 MID360 导航一并通过 PR #34 提交至 main。文档入口 `docs/demo/README.md`，全栈调试入口 `scripts/run_demo.sh` 默认运动关闭。按需入口的 ROS 合成回归为 `scripts/test_demo_container.sh`，相对运动接口由 `demo_interfaces`、`demo_motion` 提供。
 
 - Demo 板端可显式用 `SOT_MODEL_PATH` 指向同机构建的 VitTrack FP32 TensorRT engine；构建入口 `scripts/build_vittrack_engine.sh`，保留相邻源 ONNX/清单并校验两者哈希及固定输入输出。engine 加载失败即报错，不回退CPU；未指定engine的通用入口仍用原ONNX策略。源码与验证见 `docs/方案C单目标跟踪联动.md`。
 
-- Demo 按需开机入口为 `scripts/run_demo_onboard.sh` → `run_demo_runtime.sh`；语音/唯一底盘/guard 常驻，重型模式由 `/robot/set_mode` 与拍照门面互斥启动，禁止叠加旧整车或 capture 服务。公共说明见 `docs/interfaces/Demo按需模式ROS接口.md`；跟随调用本身完成零请求与 epoch 授权，开机仍 IDLE/DISARMED、不录制。
+- Demo 按需开机入口为 `scripts/run_demo_onboard.sh` → `run_demo_runtime.sh`；语音和唯一底盘驱动常驻，`/robot/set_mode` 与拍照门面互斥管理重型模块。唯一 guard 由 `roscar-demo-guard.service` 管理，默认 camera，导航切 lidar。换 guard 前确认旧速度和状态发布者消失，两配置共用急停锁存。异常退出进入 ERROR，FAULT 需显式复位后才可换 guard。开机 IDLE/DISARMED、不录制，禁止叠加旧整车或 capture 服务。接口见 `docs/interfaces/Demo按需模式ROS接口.md`。
+
+- Demo 手柄 LB+START 接管时保留感知或导航模块，LB+X / LB+Y 交还跟随 / 导航。B 停车保留导航，显式 IDLE 卸载全部模块。每次交接必须用新的 guard epoch 授权。导航使用估计的 MID360 外参与安全配置，实测后替换。更改 `ROSCAR-current`、重启 `roscar-robot.service`、实车运动或合并 PR 前须另行确认。切换服务时保留板端私有 `robot.env` 的 `DEMO_GAMEPAD`、`DEMO_GAMEPAD_HIGH_GEAR`、`CHASSIS_SERIAL_TX_TRACE`。
 
 ## 项目概况
 
@@ -37,7 +39,7 @@
 
 - 板端 `ROBOT_MODE=navigation` 选择 MID360 目标点导航，整机入口互斥，默认仍为 follow。导航目标绑定当前授权 epoch；MID360 定位需新鲜、通过质量门限的配准，失效后停车。Gemini 深度障碍默认关闭，guard 扫描停车包络不变。用户 12-03 要求导航入口默认用估计配置 `mid360_estimate.yaml` / `safety_estimate.yaml`（确认项与 `allow_infinite_clear` 打开、矩形规划轮廓开启，均非实测），实测后改指私有配置；包内 `mid360.yaml` 与 motion_guard `safety.yaml` 保持未确认。`NAV_GAMEPAD`（默认随 `DEMO_GAMEPAD`）启用 `nav_runtime` 作为唯一 `/chassis/cmd_vel` 发布者，手柄 ROS_CONTROL 与 NAVIGATION 互斥。
 
-- Demo 开机入口 `scripts/run_demo_onboard.sh` 默认按需模式；`ROBOT_MODE=navigation` 走独立导航整机、`NAV_MOTION_ENABLED=false` 默认运动关闭，`ROBOT_MODE=follow` 走固定跟随。开机模式互斥，切换须重启服务。
+- Demo 开机入口 `scripts/run_demo_onboard.sh` 默认按需模式；`ROBOT_MODE=navigation` 走独立导航整机、`NAV_MOTION_ENABLED=false` 默认运动关闭，`ROBOT_MODE=follow` 走固定跟随。三种开机入口互斥。选用 Demo 按需入口时可在同一进程内切换跟随与导航。
 
 ## 当前语音开发约定（2026-10-12，运动关闭试运行）
 

@@ -4,7 +4,7 @@
 
 各模块的验证程度不同。容器编译、CI 单测、合成测试和离线录像回放都不等于 Jetson 实机或实车验收；具体证据见 [WORKLOG](WORKLOG.md)。
 
-本 demo 分支的最新汇总见 [内存性能优化与进度（2026-11-01）](docs/demo/内存性能优化与进度.md)、[任务清单](docs/demo/Codex任务清单.md)及 [按需 ROS 调用文档](docs/interfaces/Demo按需模式ROS接口.md)。汇总依据 10 月 19–20 日历史验证，本次未重新检查车端；下述 10 月 12 日表格为通用主线的历史基线，不代表最新 demo 状态。
+Demo 与 MID360 导航一起通过 PR #34 提交至 main 审查。按需入口支持视觉跟随、导航和手柄接管，快捷键与验收范围见 [双切换设计与验证](docs/demo/导航跟随双切换设计.md)。历史汇总见 [内存性能优化与进度（2026-11-01）](docs/demo/内存性能优化与进度.md)、[任务清单](docs/demo/Codex任务清单.md)及 [按需 ROS 调用文档](docs/interfaces/Demo按需模式ROS接口.md)。汇总依据 10 月 19–20 日历史验证。下表记录 10 月 12 日通用入口的历史基线。
 
 ## 当前状态（2026-10-12，本地合并）
 
@@ -119,7 +119,7 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 
 ## 文档索引
 
-**Demo 展示分支（`demo/showcase-20261016`，展示后删除）**：[按需模式 ROS 接口](docs/interfaces/Demo按需模式ROS接口.md)（语音常开、跟随及检测调用时启动、不录制） · [Demo 文档入口](docs/demo/README.md) · [跌倒暂停与静止延续验收](docs/demo/跌倒暂停与静止延续验收.md) · [ReID 确认链修复](docs/demo/20261019ReID低帧率修复.md) · [主人找回优化](docs/demo/20261019主人找回优化.md) · [阿克曼跟随与测距核对](docs/demo/20261019阿克曼跟随与测距核对.md) · [跟随请求超时修复](docs/demo/20261019跟随请求超时修复.md) · [主人跟随与找回](docs/demo/主人连续跟随与丢失找回.md) · [跟随实录分析](docs/demo/20261019跟随实录分析.md) · [车端部署与补录](docs/demo/车端部署与补录.md) · [1.3 m 出画评估](docs/demo/1.3米近距离出画离线评估.md) · [A2a/A4 离线优化](docs/demo/A2a与A4离线优化.md) · [T2.6 离线优化评估](docs/demo/T2.6离线检测优化评估.md) · [相对运动 ROS 接口](docs/demo/相对运动ROS接口.md) · [Codex 任务清单](docs/demo/Codex任务清单.md) · [导航/跟随双切换设计](docs/demo/导航跟随双切换设计.md)
+**Demo 按需模式与 MID360 导航**：[按需模式 ROS 接口](docs/interfaces/Demo按需模式ROS接口.md)（语音常开，跟随、导航和检测按需启动） · [Demo 文档入口](docs/demo/README.md) · [跌倒暂停与静止延续验收](docs/demo/跌倒暂停与静止延续验收.md) · [ReID 确认链修复](docs/demo/20261019ReID低帧率修复.md) · [主人找回优化](docs/demo/20261019主人找回优化.md) · [阿克曼跟随与测距核对](docs/demo/20261019阿克曼跟随与测距核对.md) · [跟随请求超时修复](docs/demo/20261019跟随请求超时修复.md) · [主人跟随与找回](docs/demo/主人连续跟随与丢失找回.md) · [跟随实录分析](docs/demo/20261019跟随实录分析.md) · [车端部署与补录](docs/demo/车端部署与补录.md) · [1.3 m 出画评估](docs/demo/1.3米近距离出画离线评估.md) · [A2a/A4 离线优化](docs/demo/A2a与A4离线优化.md) · [T2.6 离线优化评估](docs/demo/T2.6离线检测优化评估.md) · [相对运动 ROS 接口](docs/demo/相对运动ROS接口.md) · [Codex 任务清单](docs/demo/Codex任务清单.md) · [导航/跟随双切换设计](docs/demo/导航跟随双切换设计.md)
 
 - [5060 推理服务启停](docs/5060推理服务启停.md)：`roscar-infer` 启停/状态/日志、开机自启、隧道端口占用处理
 - [云端推理部署与迁移](docs/云端推理部署与迁移.md)：新电脑部署三个模型、SSH迁移、小车推理/上传端口与token更新
