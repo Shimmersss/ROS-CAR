@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 import rclpy
+from rclpy.clock import Clock, ClockType
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.action import ActionServer, CancelResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -26,6 +27,10 @@ from demo_motion.runtime_node import RuntimeManager
 
 assert os.environ.get('ROS_DOMAIN_ID') == '228' and os.environ.get('ROS_LOCALHOST_ONLY') == '1'
 rclpy.init()
+# Keep the guard's strict timestamp checks despite Colima wall-clock resync.
+# The gamepad runtime regression intentionally rolls time back separately.
+clock_patch = patch.object(Node, 'get_clock', return_value=Clock(clock_type=ClockType.STEADY_TIME))
+clock_patch.start()
 executor=MultiThreadedExecutor(num_threads=8)
 probe=Node('runtime_probe');executor.add_node(probe)
 tmp=tempfile.TemporaryDirectory()
@@ -160,4 +165,4 @@ try:
 finally:
  stop_flag.set();manager.close();executor.shutdown(timeout_sec=3);thread.join(timeout=3)
  for n in (manager,guard,probe):n.destroy_node()
- rclpy.shutdown();tmp.cleanup()
+ rclpy.shutdown();clock_patch.stop();tmp.cleanup()

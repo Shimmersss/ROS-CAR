@@ -67,3 +67,17 @@ def test_invalid_requests():
         plan('LASER', 'IDLE')
     with pytest.raises(ValueError):
         plan('NAVIGATION', 'FOLLOW', stop=True)
+
+
+def test_manual_after_stopped_navigation_keeps_lidar():
+    stopped = plan('NAVIGATION', 'IDLE', stop=True)
+    takeover = plan(stopped.module, 'ROS_CONTROL', current_guard=stopped.guard)
+    assert takeover.module == 'NAVIGATION' and takeover.guard == 'lidar'
+    assert takeover.steps == ('zero_and_stop', 'arm:EXTERNAL')
+
+
+def test_explicit_idle_can_retry_guard_swap_after_module_is_gone():
+    assert plan(None, 'IDLE', current_guard='lidar').steps == (
+        'zero_and_stop', 'stop_guard', 'start_guard:camera')
+    with pytest.raises(ValueError, match='unknown_guard_profile'):
+        plan(None, 'IDLE', current_guard='invalid')

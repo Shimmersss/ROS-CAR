@@ -1,3 +1,9 @@
+## 2026-12-03｜N4：Humble 双切换合成回归
+
+- 新增独立 ROS 域回归，使用真实 guard 进程、真实调度器和手柄节点，以及合成相机/扫描/速度输入。覆盖跟随 → 手柄 → 跟随 → 导航 → 手柄 → 导航 → B → IDLE，逐步检查唯一速度出口、切换零速、旧 epoch 拒绝、模块保留、lidar 手动高档上限与原始导航时间戳。追加导航发布者冲突、接管期间模块退出及扫描故障保持、guard 断开期间 BACK、跨 guard 的 ESTOP 锁存和 guard 意外退出。
+- 首轮发现独立 `/clock` 到达偏差可触发既有未来戳保护，测试改用容器内跨进程共享的单调时钟，保留既有手柄回归的主动回拨用例。另修复 camera guard 换回时仍选中未授权 FOLLOW 的问题，新 guard 在加载模块前也确认 STOP / IDLE。导航扫描退出会锁存 FAULT，回归显式复位后才更换配置。
+- 接入 `scripts/test_demo_container.sh` 和 `scripts/ci_unit_tests.sh`。本机纯 Python CI 通过。Humble 构建 15 个包、双切换合成回归和既有 Demo 回归通过，估计配置 launch 检查确认拆分前后使用相同 lidar guard 参数。早期失败与复验日志保留在 `artifacts/demo-validation/`。容器为合成输入，板端验证另见 N5。
+
 ## 2026-12-03｜N3：运行时执行双切换与手柄交接
 
 - 接通 `switching.plan()`，用同一个速度门面管理 FOLLOW、NAVIGATION、ROS_CONTROL 和普通停车。切换先切断转发并确认 STOP，必要时卸载模块和替换 guard，再用新 epoch 显式授权。FOLLOW 交还可沿用仍在保留期的主人，导航交接取消旧目标。导航速度原样转发，多发布者停车。

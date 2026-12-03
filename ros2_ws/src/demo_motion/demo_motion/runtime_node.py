@@ -619,6 +619,9 @@ class RuntimeManager(Node):
                    and time.monotonic()-self.control_at < .5,
                    ticket, 30., 'guard_unavailable')
         self.guard_profile = profile
+        # The camera launch starts in unarmed FOLLOW when target recovery is enabled.
+        # Normalize the replacement to IDLE before starting or authorizing a module.
+        self.zero_and_stop(ticket)
 
     def boot(self):
         ticket = self.sequence

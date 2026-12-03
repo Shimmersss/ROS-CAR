@@ -1,4 +1,4 @@
-"""Follow/navigation switching policy for the demo runtime .
+"""Follow/navigation switching policy for the demo runtime.
 
 Pure planning only: no ROS, systemd or process calls. The runtime manager is expected to
 execute the returned steps in order (see docs/demo/导航跟随双切换设计.md).

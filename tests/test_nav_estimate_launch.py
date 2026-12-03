@@ -42,13 +42,28 @@ def params(nodes, executable):
 estimate = dict(task='goal', mode='mapping', mid360_config=str(share/'config/mid360_estimate.yaml'),
                 safety_config=str(share/'config/safety_estimate.yaml'), rectangular_footprint='true')
 nodes = evaluate(**estimate, runtime_gateway='true')
+guard_overrides = params(nodes, 'guard')
+assert guard_overrides['radar_required'] and guard_overrides['scan_frame'] == 'mid360_scan'
 assert params(nodes, 'velocity_adapter')['output_topic'] == '/navigation/cmd_vel_request'
 assert params(nodes, 'goal_navigator')['runtime_state_topic'] == '/robot/state'
 nodes = evaluate(**estimate)
 assert params(nodes, 'velocity_adapter')['output_topic'] == '/chassis/cmd_vel'
 assert 'runtime_state_topic' not in params(nodes, 'goal_navigator')
+
+split = evaluate(**estimate, runtime_gateway='true', with_guard='false')
+assert all(getattr(node, 'node_executable', None) != 'guard' for node in split)
+assert params(split, 'velocity_adapter')['output_topic'] == '/navigation/cmd_vel_request'
+assert params(split, 'goal_navigator')['runtime_state_topic'] == '/robot/state'
+split_spec = importlib.util.spec_from_file_location(
+    'navigation_guard_launch', share/'launch/navigation_guard.launch.py')
+guard_launch = importlib.util.module_from_spec(split_spec)
+split_spec.loader.exec_module(guard_launch)
+context = LaunchContext()
+context.launch_configurations.update(safety_config=estimate['safety_config'],
+                                     motion_enabled='false', emergency_kws_required='true')
+assert params(guard_launch.start(context), 'guard') == guard_overrides
 try:
-    evaluate(**{**estimate, 'mid360_config': str(share/'config/mid360.yaml')})
+    evaluate(**{**estimate, 'mid360_config': str(share/'config/mid360.yaml')}, with_guard='false')
     raise AssertionError('the measured-only default mount must stay unconfirmed')
 except ValueError as exc:
     assert 'unconfirmed' in str(exc)
@@ -57,4 +72,4 @@ try:
     raise AssertionError('runtime_gateway outside task:=goal must fail')
 except ValueError as exc:
     assert 'task:=goal' in str(exc)
-print('PASS: estimate profiles pass launch validation; runtime_gateway reroutes the adapter and gates goals')
+print('PASS: shared lidar guard parameters, guard-free module validation, gateway and goal wiring')

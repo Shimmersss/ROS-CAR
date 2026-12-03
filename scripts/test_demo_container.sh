@@ -14,6 +14,8 @@ docker run --rm -e ROS_LOCALHOST_ONLY=1 -e ROS_DOMAIN_ID=214 \
     ROS_DOMAIN_ID=228 python3 /workspace/tests/test_demo_runtime_manager.py
     ROS_DOMAIN_ID=229 python3 /workspace/tests/test_demo_gamepad_runtime.py
     ROS_DOMAIN_ID=230 python3 /workspace/tests/test_nav_gamepad_runtime.py
+    ROS_DOMAIN_ID=231 python3 /workspace/tests/test_demo_nav_follow_switch.py
+    python3 /workspace/tests/test_nav_estimate_launch.py
     python3 /workspace/tests/test_demo_launch.py
     python3 /workspace/tests/test_demo_relative_motion_runtime.py
     python3 /workspace/tests/test_demo_entrypoints.py
