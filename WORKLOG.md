@@ -153,6 +153,14 @@
 - 合入 PR #33 导航后端；Demo 入口默认仍启动按需模式，显式 `ROBOT_MODE=navigation` 改走共享导航入口，独立使用 `NAV_MOTION_ENABLED`（默认 false）。两者与固定跟随整机共用进程锁，切换由整机服务重启完成。
 - 验证开机脚本的模式分派、导航运动默认关闭与非法模式拒绝。软件回归与板端隔离验证见下方导航记录；当前 Demo 板端服务未切换。
 
+## 2026-12-02：Jetson MID360 导航部署与 Foxglove 点选准备
+
+- 按用户要求把 PR #33 的 `101167a` 部署到隔离目录 `/home/wheeltec/ROSCAR-nav-101167a.N5EPhX`。原生构建导航、语音入口和 small_gicp，复用此前已构建的 MID360 驱动和 Point-LIO；板上已安装 OMPL 1.7.0 和匹配 Smac，动态库可解析。现有 Demo、底盘和系统启动入口保持现状。
+- 临时用户服务 `roscar-navigation-preview.service` 使用独立 ROS 域 189，固定运动关闭、不打开底盘或语音。Foxglove 监听 8766，客户端只可发布点选预览目标，经标准 `ComputePathToPose` 计算，预览节点没有速度或导航运动出口。预览布局与本次检查日志位于本机 `artifacts/`。
+- Wi-Fi 上已验证 WebSocket 握手和点选消息到达预览节点。首次启动雷达驱动记录 `bind failed`，现场复核以太网口无载波、MID360 地址未绑定；当前服务先等待雷达网络可达，再启动静止建图和规划。实时地图及非空路线待网线与供电恢复后复核。
+- 仍使用用户已授权的虚拟安装外参做静止预览；开车前须完成真实外参、制动与车体参数验证。清理已完成构建的临时输出，保留安装目录、代码、配置和验证日志。
+- 网线与供电恢复后预览服务自动上线。Mac 通过 Foxglove WebSocket 收到时间戳连续更新的实时 `/map`（148×72）和 `/scan`；经该连接发送 3 个预览目标，真实 Smac 都因当前起点落在致命代价区拒绝规划。最近有限回波约 0.234 m，尚未确认来源。Guard 为 DISARMED/IDLE、运动开关 false，采样速度均为零，隔离域无底盘订阅者。保留原扫描裁剪、车体轮廓和保护参数。
+
 ## 2026-12-02：PR #33 导航后端与停车回归
 
 - small_gicp 在配准通过收敛、内点数、比例与残差门限后才输出有效地图定位。失败、断流和重新设初值撤销有效性；两个导航任务同时检查独立的配准证据时间和 TF。目标点导航绑定 guard 授权 epoch，涵盖已排队、异步接收和执行中的旧目标。
@@ -171,7 +179,7 @@
   - 本机纯 Python CI 通过（新增阿克曼约束和目标点校验测试）。
   - 容器测试 `test_navigation_stack.py` 增加了 Smac 路径约束、RPP 只前进且不原地转、goal 任务 EXTERNAL 授权与取消归零的断言。本机 Docker 实跑结果：首轮因本地 `launch/__pycache__` 被 `setup.py` 的 glob 收进 data_files 而编译失败，已改为只收普通文件；第二轮单元测试 33 项通过，SLAM 通过，**Smac Hybrid-A* 路径绕墙、无尖点且满足 R=0.4 m 的断言通过（59 个位姿）**。随后 NavigateToPose 失败：控制器缓存里 `odom→base_footprint` 与 `map→odom` 都停在发目标前约 4.6 s，RPP 报 TF 外推后误判到达，20 s 内没有原始速度输出。原 DWB 版本的同一夹具是通过的，疑似夹具 TF 中断或时序问题，没有定论，交给后续排查；goal 任务的端到端断言因此还没跑到。
   - 板上隔离域 183（真实 MID360、虚拟外参、运动关闭、无底盘）：RPP 控制器创建成功，guard base_frame=base_link，适配器半径 0.4、输出 `/chassis/cmd_vel`，base_link TF 存在，goal_navigator 在未授权时拒绝目标。
-  - **Smac 在板上加载失败**：缺 `libompl.so.18`（ros-humble-ompl 1.6.0 与 smac 1.1.20 不匹配），planner_server 未激活，待用户 sudo 升级 ompl。
+  - **Smac 在板上加载失败**：缺 `libompl.so.18`（ros-humble-ompl 1.6.0 与 smac 1.1.20 不匹配），planner_server 未激活，待用户 sudo 升级 ompl。随后用户升级了 ompl（1.7.0）；在隔离域里用静态 TF 复测，Smac Hybrid-A* 插件创建并激活，Nav2 报 Managed nodes are active。用真实雷达复测时 MID360 网口没有链路（DOWN，ping 不通），所以真实点云下的规划还没测。
   - 测试结束无残留进程，demo 服务保持 active。
 - **未做**：`ROBOT_MODE=navigation` 整机没有在板上启动；实车 RPP 参数、真实转弯半径、footprint 和 demo runtime_manager 接入均待后续开发（交接清单见 `docs/MID360导航接入.md`）。
 
