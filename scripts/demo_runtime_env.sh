@@ -25,3 +25,7 @@ export CAPTURE_INFERENCE_URL="${CAPTURE_INFERENCE_URL:-http://192.168.31.149:820
 export CAPTURE_INFERENCE_TOKEN_FILE="${CAPTURE_INFERENCE_TOKEN_FILE:-$HOME/.config/roscar/gateway.token}"
 export CAPTURE_CLOUD_URL="${CAPTURE_CLOUD_URL:-http://192.168.31.149:5011}"
 export CAPTURE_TOKEN_FILE="${CAPTURE_TOKEN_FILE:-$HOME/.config/roscar/c518-capture.token}"
+# The demo navigation module and lidar guard read the same safety profile.
+NAV_SHARE="$ROOT/install/navigation_bringup/share/navigation_bringup/config"
+export MID360_CONFIG="${MID360_CONFIG:-$NAV_SHARE/mid360_estimate.yaml}"
+export NAV_SAFETY_CONFIG="${NAV_SAFETY_CONFIG:-$NAV_SHARE/safety_estimate.yaml}"

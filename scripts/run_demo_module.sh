@@ -8,6 +8,19 @@ case "${1:-}" in
     export WITH_CAPTURE_TASKS=false WITH_TONGUE_MODE=false WITH_RADAR=false
     export FOLLOW_AUTO_ARM=false FOLLOW_TARGET_AUTO_RECOVER=false MOTION_ENABLED=false
     exec bash "$ROOT/scripts/start_c.sh" ;;
+  NAVIGATION)
+    args=(task:=goal lidar:=mid360 runtime_gateway:=true with_guard:=false
+          "mid360_config:=$MID360_CONFIG" "safety_config:=$NAV_SAFETY_CONFIG"
+          "min_turn_radius_m:=${NAV_MIN_TURN_RADIUS_M:-0.4}"
+          "rectangular_footprint:=${NAV_RECTANGULAR_FOOTPRINT:-true}")
+    if [[ -n "${NAV_MAP:-}${NAV_CLOUD_MAP:-}" ]]; then
+      : "${NAV_MAP:?Require NAV_MAP and NAV_CLOUD_MAP together}"
+      : "${NAV_CLOUD_MAP:?Require NAV_MAP and NAV_CLOUD_MAP together}"
+      args+=(mode:=localization "map:=$NAV_MAP" "cloud_map:=$NAV_CLOUD_MAP")
+    else
+      args+=(mode:=mapping)
+    fi
+    exec bash "$ROOT/scripts/run_navigation.sh" "${args[@]}" ;;
   RELATIVE)
     exec ros2 run demo_motion relative_motion --ros-args -r /chassis/cmd_vel:=/demo/relative_request ;;
   FACE|FACE_UPLOAD|PCB|HELMET|TONGUE) kind="${1,,}" ;;

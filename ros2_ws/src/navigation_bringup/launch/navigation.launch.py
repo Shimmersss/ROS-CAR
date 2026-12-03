@@ -7,11 +7,13 @@ import math
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, IncludeLaunchDescription, RegisterEventHandler, Shutdown
+from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from navigation_bringup import mid360_launch
+from navigation_bringup.guard_profile import guard_parameters, read_safety
 
 LIO_ODOM='/navigation/lio_odom'
 
@@ -34,11 +36,7 @@ def start(context):
     turn_radius=float(get('min_turn_radius_m'))
     if not math.isfinite(turn_radius) or not .1<=turn_radius<=5.:
         raise ValueError('min_turn_radius_m must be within [0.1, 5] m for the car-like chassis')
-    # n10p+auto leaves radar_required to safety_config exactly as before.
-    scan_required=None if (scan_arg=='auto' and not mid360) else (mid360 if scan_arg=='auto' else scan_arg=='true')
-    safety=yaml.safe_load(Path(get('safety_config')).read_text())['/**']['ros__parameters']
-    from motion_guard.safety import SafetyConfig
-    SafetyConfig(**{k:safety[k] for k in SafetyConfig.__dataclass_fields__})
+    safety=read_safety(get('safety_config'))
     follow=yaml.safe_load(Path(get('follow_config')).read_text())['navigation_follow_goal']['ros__parameters']
     if follow.get('base_frame','base_footprint')!='base_footprint':
         raise ValueError('Navigation base_frame must match chassis base_footprint')
@@ -156,16 +154,12 @@ def start(context):
         nodes.append(Node(package='tf2_ros',executable='static_transform_publisher',name='mount_'+name,
                           arguments=[str(v) for v in values]+[s['parent'],s['child']],output='screen'))
     odom_topic=LIO_ODOM if mid360 else '/odom'
-    guard_extra={} if scan_required is None else {'radar_required':scan_required}
-    if mid360:guard_extra['scan_frame']='mid360_scan'
-    guard_extra['emergency_kws_required']=get('emergency_kws_required')=='true'
     adapter={'min_turn_radius_m':turn_radius,'max_angular_rps':float(safety['max_angular_rps'])}
     localization={'localization_health_timeout_s':1.25} if mid360 and mode=='localization' else {}
     if task=='goal':
         # Goal navigation needs no camera: motion_guard EXTERNAL mode (explicit set_mode +
         # authorize), requests on /chassis/cmd_vel in base_link. The chassis driver publishes
         # no TF, so base_link is pinned to base_footprint here (planar, identity).
-        guard_base='base_link'
         # runtime_gateway: demo_motion nav_runtime owns /chassis/cmd_vel (gamepad or navigation).
         gateway=get('runtime_gateway')=='true'
         adapter.update(output_topic='/navigation/cmd_vel_request' if gateway else '/chassis/cmd_vel',
@@ -178,15 +172,22 @@ def start(context):
                  parameters=[{'odom_topic':odom_topic,'odom_timeout_s':float(follow.get('odom_timeout_s',.5)), **localization, **runtime_gate}],
                  output='screen')])
     else:
-        guard_base='base_footprint'
         follow_overrides={'odom_topic':LIO_ODOM,'tf_wait_timeout_s':max(.25,float(follow.get('tf_wait_timeout_s',.15)))} if mid360 else {}
         nodes.append(Node(package='navigation_bringup',executable='follow_goal',
                           parameters=[get('follow_config'),follow_overrides,localization],output='screen'))
-    nodes.extend([Node(package='navigation_bringup',executable='velocity_adapter',parameters=[adapter],output='screen'),
-                  Node(package='motion_guard',executable='guard',parameters=[get('safety_config'),{
-                      'base_frame':guard_base,'expected_source':follow['expected_source'],
-                      'target_frame':follow['target_frame'],'motion_enabled':get('motion_enabled')=='true',
-                      **guard_extra}],output='screen')])
+    nodes.append(Node(package='navigation_bringup',executable='velocity_adapter',parameters=[adapter],output='screen'))
+    if get('with_guard')=='true':
+        params=guard_parameters(get('safety_config'), follow, lidar=lidar, task=task, scan=scan_arg,
+                                motion_enabled=get('motion_enabled')=='true',
+                                emergency_kws_required=get('emergency_kws_required')=='true')
+        nodes.append(Node(package='motion_guard',executable='guard',parameters=params,output='screen'))
+    elif get('runtime_gateway')=='true':
+        # The demo owns this launch as one module. Surface loss of any resident process
+        # to its supervisor even when the other processes would keep launch alive.
+        handlers=[RegisterEventHandler(OnProcessExit(
+            target_action=node, on_exit=[Shutdown(reason='Navigation module process exited')]))
+            for node in nodes]
+        nodes=handlers+nodes
     if get('with_radar')=='true':
         nodes.append(IncludeLaunchDescription(PythonLaunchDescriptionSource(str(Path(
             get_package_share_directory('perception_bringup'))/'launch/radar.launch.py'))))
@@ -198,6 +199,7 @@ def generate_launch_description():
     args=[DeclareLaunchArgument('mode',default_value='mapping',choices=['mapping','localization','external']),
           DeclareLaunchArgument('map',default_value=''),
           DeclareLaunchArgument('motion_enabled',default_value='false',choices=['true','false']),
+          DeclareLaunchArgument('with_guard',default_value='true',choices=['true','false']),
           DeclareLaunchArgument('with_radar',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('lidar',default_value='mid360',choices=['mid360','n10p']),
           # follow: Nav2 person following (needs perception); goal: go to map goals, no camera.

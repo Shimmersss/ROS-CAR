@@ -1,3 +1,8 @@
+## 2026-12-03｜N2：接入独立导航模块与 lidar guard
+
+- `navigation.launch.py` 增加默认开启的 `with_guard`。关闭后仍校验外参与安全配置。Demo 导航模块独立启动 MID360、定位或建图、Nav2 和速度适配器，速度进入运行时门面。拆分后的 lidar guard 与独立导航入口调用同一参数函数。估计外参、停车参数和 `allow_infinite_clear` 沿用用户指定配置。
+- 最小审查：Humble 导航镜像单任务构建 navigation_bringup 及依赖，两个 launch 的参数枚举通过。构建输出包含 VM 时钟偏差警告，命令最终退出 0。Bash、Python 语法及差异检查通过。构建与参数枚举证据保留于 `artifacts/demo-validation/n2-launch-20261203.log`。
+
 ## 2026-12-03｜N1：独立管理 Demo guard
 
 - 按需运行时通过与整机服务绑定的临时用户单元 `roscar-demo-guard.service` 启动 camera guard。启动前核查 `/cmd_vel` 和 `/control/state` 无发布者，沿用 `XDG_STATE_HOME` 下的急停锁存，并保留原跟随及高速档参数。guard 异常退出、状态超时或发布者数量异常后关闭转发并进入 ERROR。lidar 配置随 N2 接入。

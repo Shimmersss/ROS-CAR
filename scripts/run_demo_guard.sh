@@ -8,8 +8,9 @@ esac
 [[ "$#" == 1 ]] || exit 2
 source "$(dirname "${BASH_SOURCE[0]}")/demo_runtime_env.sh"
 if [[ "$1" == lidar ]]; then
-  echo 'Lidar guard profile is unavailable' >&2
-  exit 2
+  exec ros2 launch navigation_bringup navigation_guard.launch.py \
+    safety_config:="$NAV_SAFETY_CONFIG" motion_enabled:="$MOTION_ENABLED" \
+    emergency_kws_required:="$VOICE_ESTOP_ENABLED"
 fi
 manual_forward=0.2
 manual_reverse=0.2
@@ -18,7 +19,7 @@ if [[ "${DEMO_GAMEPAD_HIGH_GEAR:-false}" == true ]]; then
   manual_reverse=0.30
 fi
 exec ros2 launch motion_guard follow.launch.py \
-  follow_request_topic:=/demo/follow_request motion_enabled:="$MOTION_ENABLED" auto_arm:=false target_auto_recover:=true \
+  follow_request_topic:=/demo/follow_request motion_enabled:="$MOTION_ENABLED" auto_arm:=false target_auto_recover:="$MOTION_ENABLED" \
   expected_source:=yolo target_frame:=camera_color_optical_frame radar_required:=false \
   pause_on_fall:=true fall_resume_s:=3.0 target_grace_s:=0.6 emergency_kws_required:=false \
   geometry_confirmed:="${FOLLOW_GEOMETRY_CONFIRMED:-false}" mount_calibrated:="${FOLLOW_MOUNT_CALIBRATED:-false}" \
