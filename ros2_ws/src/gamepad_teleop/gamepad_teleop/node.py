@@ -73,7 +73,8 @@ class GamepadTeleop(Node):
         self.get_logger().info(
             f'Gamepad ready: hold button {cfg.deadman_button} + press {cfg.arm_button} for ROS_CONTROL; '
             f'button {cfg.stop_button} stop, {cfg.estop_button} ESTOP'
-            + (f', {cfg.deadman_button}+{cfg.follow_button} {self.follow_mode}' if cfg.follow_button >= 0 else ''))
+            + (f', {cfg.deadman_button}+{cfg.follow_button} {self.follow_mode}' if cfg.follow_button >= 0 else '')
+            + (f', {cfg.deadman_button}+{cfg.navigation_button} NAVIGATION' if cfg.navigation_button >= 0 else ''))
 
     # --- inputs -------------------------------------------------------------------------
     def on_state(self, message):
@@ -99,6 +100,9 @@ class GamepadTeleop(Node):
             elif event == 'FOLLOW':
                 self.release(self.follow_mode)
                 self.request_mode(self.follow_mode)
+            elif event == 'NAVIGATION':
+                self.release('NAVIGATION')
+                self.request_mode('NAVIGATION')
             elif event == 'GEAR' and self.owning and self.active(now):
                 self.logic.high_gear = not self.logic.high_gear
                 self.get_logger().info('Gamepad gear: ' + ('high' if self.logic.high_gear else 'low'))

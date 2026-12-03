@@ -93,6 +93,18 @@ def test_follow_button_disabled_by_default_and_needs_deadman():
     assert logic.update(*joy(LB=1, Y=1), now=1.2) == ['FOLLOW']
 
 
+def test_follow_and_navigation_hand_back_buttons():
+    assert make(follow_button=2).update(*joy(LB=1, Y=1), now=1.) == []  # navigation off by default
+    logic = make(follow_button=2, navigation_button=3)
+    assert logic.update(*joy(LB=1, X=1), now=1.) == ['FOLLOW']
+    logic.update(*joy(LB=1), now=1.1)
+    assert logic.update(*joy(LB=1, Y=1), now=1.2) == ['NAVIGATION']
+    logic.update(*joy(), now=1.3)
+    assert logic.update(*joy(Y=1), now=1.4) == []  # needs the deadman
+    with pytest.raises(ValueError):
+        GamepadConfig(follow_button=3, navigation_button=3).validate()
+
+
 def test_malformed_joy_is_invalid():
     logic = make()
     logic.update([0., 0.], [0, 0], now=1.)

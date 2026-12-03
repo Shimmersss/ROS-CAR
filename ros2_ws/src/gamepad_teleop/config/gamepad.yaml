@@ -14,6 +14,7 @@
     stop_button: 1          # B: /robot/stop (stops any demo mode, including FOLLOW)
     estop_button: 6         # BACK: /control/estop (latched; reset with /control/reset_estop)
     follow_button: -1       # e.g. 3 (Y) with LB held asks for FOLLOW; -1 = disabled
+    navigation_button: -1   # with LB held asks for NAVIGATION; -1 = disabled (follow/navigation switching: X=2 FOLLOW, Y=3 NAVIGATION)
     gear_button: 5          # RB with LB held and centered sticks, when explicitly enabled
     max_linear_mps: 0.15
     max_reverse_mps: 0.10

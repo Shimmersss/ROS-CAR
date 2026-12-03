@@ -1,3 +1,10 @@
+## 2026-12-03：导航 / 跟随双切换框架
+
+- 用户要求把导航并入主分支、做导航与跟随的双切换并让手柄随时接管，随后说明只搭框架、实现交给 Codex。用户选择 demo 分支连同导航一起并入 main，手柄接管时保留正在运行的感知或导航模块、之后可交还。
+- 新分支 `claude/nav-follow-switch`：先提交导航入口手柄与估计配置（`5b2d92c`）；再把车上正在运行、但只存在于 ROSCAR-demo 工作区未提交改动里的手柄高速档、guard/调度器 EXTERNAL 限速和串口写帧诊断作为 `2e8aae1` 带进来，与导航手柄的 `follow_mode` 参数合并了冲突。ROSCAR-demo 工作区本身没动。
+- 框架：`demo_motion/switching.py` 纯函数给出每次切换的步骤（模块、唯一 guard 的 camera/lidar 配置、授权、速度来源），停 guard 总在起 guard 之前，授权总在最后；手柄新增默认关闭的 `navigation_button`。运行时仍拒绝 NAVIGATION，开机行为不变。设计与 Codex 任务 N1–N5 见 `docs/demo/导航跟随双切换设计.md`。
+- 验证：switching 单测 11 项、手柄单测 20 项、demo_motion/motion_guard 单测通过；只有纯 Python 测试，没有 ROS 容器回归、编译或上车。没有合并 main，没有部署或切换车上服务（等 Codex 完成 N1–N4 后再按 N5 做）。
+
 ## 2026-12-03：导航入口接手柄，估计配置打开限制
 
 - 用户要求把手柄接进导航入口、打开 `allow_infinite_clear`，外参、车体尺寸、转弯半径、刹车距离先用占位并打开限制，按 URDF 估计，以后再补实测。新增包内 `mid360_estimate.yaml`、`safety_estimate.yaml`（标注“估计，非实测”），导航入口默认改用它们并默认开启矩形规划轮廓；原 `mid360.yaml` 与 motion_guard `safety.yaml` 仍全部未确认。URDF 推得轴距约 0.143 m、转向限位 0.39 rad、后轴最小转弯半径约 0.35 m（软件仍用 0.4 m）；车身框没有照搬 URDF 裸底盘（约 ±0.095 m），而是按点云中雷达左侧约 0.25 m 内的自车回波取 0.5×0.5 m，与扫描裁剪一致。反应时间 0.86 s、减速度 0.5 m/s² 为猜测；guard 停车圆盘约 0.64 m，规划轮廓约 1.1 m 见方。

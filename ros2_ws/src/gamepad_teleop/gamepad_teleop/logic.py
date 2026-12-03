@@ -23,6 +23,7 @@ class GamepadConfig:
     stop_button: int = 1
     estop_button: int = 6
     follow_button: int = -1  # -1 disables; deadman+button asks the runtime for FOLLOW
+    navigation_button: int = -1  # -1 disables; deadman+button asks the runtime for NAVIGATION
     high_gear_enabled: bool = False
     gear_button: int = 5  # RB toggles the gear, with LB held and both sticks centered
     max_linear_mps: float = 0.15
@@ -42,8 +43,9 @@ class GamepadConfig:
         if self.axis_linear == self.axis_angular:
             raise ValueError('Linear and angular axes must differ')
         buttons = [self.deadman_button, self.arm_button, self.stop_button, self.estop_button]
-        if self.follow_button >= 0:
-            buttons.append(self.follow_button)
+        for optional in (self.follow_button, self.navigation_button):
+            if optional >= 0:
+                buttons.append(optional)
         if self.high_gear_enabled:
             if self.gear_button < 0:
                 raise ValueError('gear_button must be a valid index')
@@ -120,7 +122,7 @@ class TeleopLogic:
         cfg = self.cfg
         needed_axes = max(cfg.axis_linear, cfg.axis_angular)
         needed_buttons = max(cfg.deadman_button, cfg.arm_button, cfg.stop_button,
-                             cfg.estop_button, cfg.follow_button,
+                             cfg.estop_button, cfg.follow_button, cfg.navigation_button,
                              cfg.gear_button if cfg.high_gear_enabled else -1)
         self.valid = (len(axes) > needed_axes and len(buttons) > needed_buttons
                       and all(math.isfinite(a) for a in axes))
@@ -144,6 +146,8 @@ class TeleopLogic:
             events.append('ARM')
         if deadman and cfg.follow_button >= 0 and cfg.follow_button in rising:
             events.append('FOLLOW')
+        if deadman and cfg.navigation_button >= 0 and cfg.navigation_button in rising:
+            events.append('NAVIGATION')
         if not events and deadman and cfg.high_gear_enabled and cfg.gear_button in rising and self.sticks_centered():
             events.append('GEAR')
         if 'ESTOP' in events or 'STOP' in events:
