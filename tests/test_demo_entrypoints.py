@@ -1,0 +1,107 @@
+"""Execute demo wrapper with a recording stub: no ROS or hardware."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+class DemoEntry(unittest.TestCase):
+    def run_wrapper(self, **overrides):
+        with tempfile.TemporaryDirectory() as directory:
+            scripts = Path(directory)/'scripts'; scripts.mkdir()
+            shutil.copy(ROOT/'scripts/run_demo.sh', scripts)
+            (scripts/'run_robot_onboard.sh').write_text(
+                'env | sort\n')
+            env = {k:v for k,v in os.environ.items() if not k.startswith(('FOLLOW_', 'MOTION_', 'WITH_'))}
+            env.update(overrides)
+            output = subprocess.check_output(['bash', str(scripts/'run_demo.sh')], env=env, text=True)
+            return dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
+
+    def test_closed_default(self):
+        env = self.run_wrapper()
+        self.assertEqual(env['MOTION_ENABLED'], 'false')
+        self.assertEqual(env['WITH_DEMO_MOTION'], 'true')
+        self.assertEqual(env['AUTO_LOCK_SINGLE'], 'false')
+        self.assertEqual(env['OWNER_LOST_TIMEOUT_S'], '20.0')
+        self.assertEqual(env['SOT_ENABLED'], 'true')
+        self.assertEqual(env['REID_REACQUIRE_ENABLED'], 'true')
+        self.assertEqual(env['FOLLOW_AUTO_ARM'], 'false')
+        self.assertEqual(env['FOLLOW_TARGET_AUTO_RECOVER'], 'false')
+        self.assertEqual(env['FOLLOW_PAUSE_ON_FALL'], 'true')
+        self.assertEqual(env['FOLLOW_TARGET_GRACE_S'], '0.6')
+        self.assertEqual(env['FOLLOW_ACKERMANN'], 'true')
+        self.assertEqual(env['FOLLOW_MIN_TURN_RADIUS_M'], '0.4')
+        self.assertTrue(env['POSE_CONFIG'].endswith('pose_fixed_27cm_demo.yaml'))
+        self.assertEqual(env['FOLLOW_TARGET_DISTANCE_M'], '1.3')
+        self.assertEqual(env['FOLLOW_MAX_LINEAR_MPS'], '0.35')
+
+    def test_explicit_motion_does_not_auto_arm(self):
+        env = self.run_wrapper(MOTION_ENABLED='true', FOLLOW_AUTO_ARM='true', FOLLOW_TARGET_AUTO_RECOVER='true', REID_REACQUIRE_ENABLED='false', AUTO_LOCK_SINGLE='true', SOT_ENABLED='false', OWNER_LOST_TIMEOUT_S='5.0')
+        self.assertEqual(env['MOTION_ENABLED'], 'true')
+        self.assertEqual(env['AUTO_LOCK_SINGLE'], 'false')
+        self.assertEqual(env['OWNER_LOST_TIMEOUT_S'], '20.0')
+        self.assertEqual(env['SOT_ENABLED'], 'true')
+        self.assertEqual(env['REID_REACQUIRE_ENABLED'], 'true')
+        self.assertEqual(env['FOLLOW_AUTO_ARM'], 'false')
+        self.assertEqual(env['FOLLOW_TARGET_AUTO_RECOVER'], 'true')
+
+    def run_onboard_prefix(self, config_name, **overrides):
+        # Test only the pre-device configuration. The real lock is a Linux utility.
+        prefix = (ROOT/'scripts/run_robot_onboard.sh').read_text().split('for device in ')[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts = root/'scripts'
+            scripts.mkdir()
+            script = scripts/'run_robot_onboard.sh'
+            script.write_text(prefix + '\nprintf "%s" "$' + config_name + '"')
+            flock = root/'flock'
+            flock.write_text('#!/bin/sh\nexit 0\n')
+            flock.chmod(0o700)
+            env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ['PATH'],
+                       ROBOT_MODE='follow', GEMINI_SERIAL='test', MODEL_PATH='/test',
+                       YOLO_PYTHON='/test', POSE_CONFIG='/test')
+            env.pop(config_name, None)
+            env.update(overrides)
+            return subprocess.check_output(['bash', str(script)], env=env, text=True)
+
+    def test_onboard_preserves_reacquire_override(self):
+        for value in ('false', 'true'):
+            self.assertEqual(self.run_onboard_prefix('REID_REACQUIRE_ENABLED', REID_REACQUIRE_ENABLED=value), value)
+
+    def test_onboard_owner_timeout_default_and_override(self):
+        self.assertEqual(self.run_onboard_prefix('OWNER_LOST_TIMEOUT_S'), '5.0')
+        self.assertEqual(self.run_onboard_prefix('OWNER_LOST_TIMEOUT_S', OWNER_LOST_TIMEOUT_S='20.0'), '20.0')
+
+    def test_demo_guard_profiles_keep_limits_and_motion_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts = root/'scripts'
+            scripts.mkdir()
+            launcher = scripts/'run_demo_guard.sh'
+            shutil.copy(ROOT/'scripts/run_demo_guard.sh', launcher)
+            (scripts/'demo_runtime_env.sh').write_text(
+                'MOTION_ENABLED=false\nVOICE_ESTOP_ENABLED=false\nNAV_SAFETY_CONFIG=/test/safety.yaml\n'
+                'DEMO_GAMEPAD_HIGH_GEAR=true\n')
+            ros2 = root/'ros2'
+            ros2.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            ros2.chmod(0o700)
+            env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ['PATH'])
+            invalid = subprocess.run(['bash', str(launcher), 'invalid'], env=env, capture_output=True)
+            self.assertEqual(invalid.returncode, 2)
+            camera = subprocess.check_output(['bash', str(launcher), 'camera'], env=env, text=True).splitlines()
+            self.assertEqual(camera[:3], ['launch', 'motion_guard', 'follow.launch.py'])
+            self.assertIn('motion_enabled:=false', camera)
+            self.assertIn('target_auto_recover:=false', camera)
+            self.assertIn('external_max_linear_mps:=0.50', camera)
+            self.assertIn('external_max_reverse_mps:=0.30', camera)
+            lidar = subprocess.check_output(['bash', str(launcher), 'lidar'], env=env, text=True).splitlines()
+            self.assertEqual(lidar[:3], ['launch', 'navigation_bringup', 'navigation_guard.launch.py'])
+            self.assertIn('motion_enabled:=false', lidar)
+            self.assertIn('safety_config:=/test/safety.yaml', lidar)
+
+
+if __name__ == '__main__':
+    unittest.main()

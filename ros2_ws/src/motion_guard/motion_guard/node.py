@@ -14,11 +14,14 @@ import math
 import os
 from pathlib import Path
 import time
-from dataclasses import fields
+import threading
+from dataclasses import fields, replace
 import signal
 import rclpy
 from rclpy.signals import SignalHandlerOptions
 from rclpy.node import Node
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.clock import Clock, ClockType
 from rclpy.time import Time
 from rclpy.qos import qos_profile_sensor_data
@@ -28,10 +31,11 @@ from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String, Bool
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener, TransformException
-from person_interfaces.msg import TargetState
+from person_interfaces.msg import TargetState, FallAlarm
 from roscar_interfaces.srv import SetControlMode, AuthorizeMotion
 from execution_mode_interfaces.srv import TaskHold
 from astra_body_adapter.follow_control import observation_is_fresh
+from astra_body_adapter.fall_pause import FallPause
 from .safety import SafetyConfig, clearance
 from .authority import MotionAuthority, AuthorityError
 from .task_hold import StationaryLease
@@ -51,7 +55,9 @@ class MotionGuard(Node):
                         target_frame='astra_depth_optical_frame', request_topic='/control/cmd_vel_request',
                         scan_topic='/scan', target_topic='/perception/target_state',
                         radar_required=False, auto_arm=False, target_grace_s=0., target_auto_recover=False,
+                        pause_on_fall=False, fall_resume_s=3., fall_alarm_timeout_s=.5,
                         emergency_kws_required=True,
+                        external_max_linear_mps=0., external_max_reverse_mps=0.,
                         emergency_health_timeout_s=0.5, allow_legacy_arm=False, estop_latch_path=str(Path(
                             os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'roscar/estop.json'))
         defaults.update(vars(SafetyConfig()))
@@ -59,6 +65,11 @@ class MotionGuard(Node):
             self.declare_parameter(key, value, ParameterDescriptor(read_only=True))
         self.cfg = {key:self.get_parameter(key).value for key in defaults}
         self.safety = SafetyConfig(**{f.name:self.cfg[f.name] for f in fields(SafetyConfig)})
+        external_linear = self.cfg['external_max_linear_mps']
+        external_reverse = self.cfg['external_max_reverse_mps']
+        self.external_safety = replace(
+            self.safety, max_linear_mps=external_linear or self.safety.max_linear_mps,
+            max_reverse_mps=external_reverse or self.safety.max_reverse_mps)
         if self.cfg['expected_source'] not in ('astra','yolo','red_object'):
             raise ValueError('Select a real supported target source')
         if not all(self.cfg[k] for k in ('base_frame','scan_frame','target_frame')):
@@ -92,13 +103,22 @@ class MotionGuard(Node):
         self.last_fault = ''
         self.task_hold = StationaryLease()
         self.request = self.scan = self.target = None
+        self.request_lock = threading.Lock()
+        # Only velocity input is concurrent. Authorization, STOP, ESTOP, fall
+        # handling and final publication remain serialized in the default group.
+        self.request_group = MutuallyExclusiveCallbackGroup()
         self.received = {}
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer,self)
         self.pub = self.create_publisher(Twist,'/cmd_vel',1)
+        self.fall_pause = FallPause(self.cfg['fall_resume_s'], self.cfg['fall_alarm_timeout_s'])
+        if self.cfg['pause_on_fall']:
+            self.create_subscription(FallAlarm, '/perception/fall_alarm', self.on_fall, 10)
         self.status_pub = self.create_publisher(String,'/control/state',10)
-        self.create_subscription(TwistStamped,self.cfg['request_topic'],self.on_request,1)
-        self.create_subscription(TwistStamped,'/chassis/cmd_vel',self.on_external,1)
+        self.create_subscription(TwistStamped,self.cfg['request_topic'],self.on_request,1,
+                                 callback_group=self.request_group)
+        self.create_subscription(TwistStamped,'/chassis/cmd_vel',self.on_external,1,
+                                 callback_group=self.request_group)
         self.create_service(SetControlMode,'/control/set_mode',self.set_mode)
         self.create_subscription(LaserScan,self.cfg['scan_topic'],self.on_scan,qos_profile_sensor_data)
         self.create_subscription(TargetState,self.cfg['target_topic'],self.on_target,1)
@@ -128,9 +148,10 @@ class MotionGuard(Node):
         return self.authority.state
 
     def clear_requests(self):
-        self.request = None
-        self.received.pop('request', None)
-        self.mode_since = self.get_clock().now().nanoseconds * 1e-9
+        with self.request_lock:
+            self.request = None
+            self.received.pop('request', None)
+            self.mode_since = self.get_clock().now().nanoseconds * 1e-9
 
     def set_mode(self, request, response):
         self.publish(0., 0.)
@@ -209,9 +230,10 @@ class MotionGuard(Node):
         return response
 
     def accept_request(self, msg, source):
-        if (self.authority.state != 'ESTOP' and self.command_mode == source
-                and seconds(msg.header.stamp) > self.mode_since):
-            self.request=msg; self.received['request']=time.monotonic()
+        with self.request_lock:
+            if (self.authority.state != 'ESTOP' and self.command_mode == source
+                    and seconds(msg.header.stamp) > self.mode_since):
+                self.request=msg; self.received['request']=time.monotonic()
 
     def on_request(self,msg):
         self.accept_request(msg, 'FOLLOW')
@@ -245,14 +267,20 @@ class MotionGuard(Node):
         for topic in topics:
             if self.count_publishers(topic) != 1:
                 return False,'missing_or_multiple_publishers:'+topic,0.,0.
+        # Snapshot the message and its receive time together, after graph checks.
+        # Never validate one request and later output a different concurrently
+        # received request whose values have not passed these checks.
+        with self.request_lock:
+            request = self.request
+            received = self.received.copy()
         now_ros=self.get_clock().now().nanoseconds*1e-9
-        inputs = [('request',self.request,self.safety.request_timeout_s)]
+        inputs = [('request',request,self.safety.request_timeout_s)]
         if self.cfg['radar_required']:
             inputs.append(('scan',self.scan,self.safety.scan_timeout_s))
         if self.command_mode == 'FOLLOW':
             inputs.append(('target',self.target,self.safety.target_timeout_s))
         for key, msg, timeout in inputs:
-            if msg is None or time.monotonic()-self.received.get(key,-math.inf)>timeout:
+            if msg is None or time.monotonic()-received.get(key,-math.inf)>timeout:
                 return False,key+'_timeout',0.,0.
             stamp=seconds(msg.header.stamp)
             if stamp<=0 or not 0 <= now_ros-stamp <= timeout:
@@ -266,12 +294,13 @@ class MotionGuard(Node):
                     seconds(target.observation_stamp),target.measurement_age_s,
                     self.safety.target_timeout_s,target.source,self.cfg['expected_source'])):
             return False,'target_invalid',0.,0.
-        t=self.request.twist
+        t=request.twist
+        safety = self.external_safety if self.command_mode == 'EXTERNAL' else self.safety
         values=(t.linear.x,t.linear.y,t.linear.z,t.angular.x,t.angular.y,t.angular.z)
-        if (self.request.header.frame_id != self.cfg['base_frame'] or not all(map(math.isfinite,values))
+        if (request.header.frame_id != self.cfg['base_frame'] or not all(map(math.isfinite,values))
                 or any(x!=0 for x in (t.linear.y,t.linear.z,t.angular.x,t.angular.y))
-                or not -self.safety.max_reverse_mps <= t.linear.x <= self.safety.max_linear_mps
-                or abs(t.angular.z)>self.safety.max_angular_rps):
+                or not -safety.max_reverse_mps <= t.linear.x <= safety.max_linear_mps
+                or abs(t.angular.z)>safety.max_angular_rps):
             return False,'invalid_velocity_request',0.,0.
         if not self.cfg['radar_required']:
             return True,'ready_without_radar',t.linear.x,t.angular.z
@@ -286,7 +315,7 @@ class MotionGuard(Node):
                     or abs(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w-1)>1e-4):
                 return False,'nonplanar_or_invalid_tf',0.,0.
             yaw=2*math.atan2(q.z,q.w)
-            clear,reason=clearance(self.scan,(xyz.x,xyz.y,yaw),t.linear.x,t.angular.z,self.safety)
+            clear,reason=clearance(self.scan,(xyz.x,xyz.y,yaw),t.linear.x,t.angular.z,safety)
             return clear,reason,t.linear.x,t.angular.z
         except TransformException:
             return False,'tf_unavailable_at_scan_time',0.,0.
@@ -310,11 +339,16 @@ class MotionGuard(Node):
             self.publish(0., 0.)
             return response
         try:
-            ready, reason, _, _ = self.check()
+            ready, reason, v, w = self.check()
             # Arming must never launch a buffered nonzero command.
-            zero = self.request is not None and all(v == 0 for v in (
-                self.request.twist.linear.x, self.request.twist.angular.z))
-            self.authority.arm(ready and zero, self.cfg['motion_enabled'])
+            # Both the validated snapshot and the latest queued request must
+            # be zero. Commit authority under the input lock so a nonzero
+            # request cannot slip into the buffer during authorization.
+            with self.request_lock:
+                zero = (v == 0. and w == 0. and self.request is not None
+                        and self.request.twist.linear.x == 0.
+                        and self.request.twist.angular.z == 0.)
+                self.authority.arm(ready and zero, self.cfg['motion_enabled'])
             response.success, response.message = True, 'Explicitly armed at zero velocity'
         except (AuthorityError, ValueError) as exc:
             self.publish(0., 0.)
@@ -354,6 +388,15 @@ class MotionGuard(Node):
             response.success, response.detail = False, str(exc)
         return response
 
+    def on_fall(self, message):
+        now = time.monotonic()
+        ros_now = self.get_clock().now().nanoseconds*1e-9
+        self.fall_pause.observe(message.valid, message.stage, seconds(message.header.stamp), now, ros_now)
+        if self.command_mode == 'FOLLOW' and (self.fall_pause.paused or not self.fall_pause.fresh(now, ros_now)):
+            # Never replay a pre-fall command through target grace.
+            self.last_cmd = (0., 0.)
+            self.publish(0., 0.)
+
     def tick(self):
         if self.task_hold.expire(time.monotonic()):
             self.stop_service(None, Trigger.Response())
@@ -373,6 +416,14 @@ class MotionGuard(Node):
             self.authority.recover_follow()
             self.last_ok_at, self.last_cmd = -math.inf, (0., 0.)
             self.get_logger().info('Target valid again after '+self.last_fault+'; re-armed')
+        fall_blocked = False
+        if follow and self.cfg['pause_on_fall']:
+            ros_now = self.get_clock().now().nanoseconds*1e-9
+            self.fall_pause.update(now, ros_now, can_resume=ready)
+            fall_blocked = self.fall_pause.paused or not self.fall_pause.fresh(now, ros_now)
+            if fall_blocked:
+                v, w = 0., 0.
+                self.last_cmd = (0., 0.)
         grace = self.cfg['target_grace_s']
         in_grace = (self.authority.armed and not ready and self.command_mode == 'FOLLOW' and grace > 0
                     and reason in TARGET_REASONS and 0 <= now-self.last_ok_at <= grace)
@@ -386,13 +437,20 @@ class MotionGuard(Node):
         if self.authority.armed and ready:
             self.last_ok_at, self.last_cmd = now, (v, w)
         self.reason = reason
-        allowed = self.authority.armed and (ready or in_grace) and self.cfg['motion_enabled']
+        allowed = self.authority.armed and (ready or in_grace) and self.cfg['motion_enabled'] and not fall_blocked
         self.publish(v if allowed else 0., w if allowed else 0.)
         self.status_pub.publish(String(data=json.dumps(dict(
             mode=self.mode, authority_state=self.authority.state,
             authority_epoch=self.authority.epoch, command_mode=self.command_mode,
-            ready=ready, reason=reason, last_fault=self.last_fault,
+            ready=ready, reason=reason, last_fault=self.last_fault, fall_paused=fall_blocked,
             motion_enabled=self.cfg['motion_enabled'], emergency_healthy=self.emergency_healthy(),
+            target_recovery_pending=(follow and self.cfg['target_auto_recover']
+                                     and self.authority.state == 'FAULT'
+                                     and self.authority.reason in TARGET_REASONS),
+            authority_reason=self.authority.reason,
+            external_limits=dict(max_linear=self.external_safety.max_linear_mps,
+                                 max_reverse=self.external_safety.max_reverse_mps,
+                                 max_angular=self.external_safety.max_angular_rps),
             task_hold=dict(active=self.task_hold.active(time.monotonic()), owner=self.task_hold.owner,
                            session_id=self.task_hold.session_id)))))
 
@@ -416,8 +474,10 @@ def main(args=None):
     signal.signal(signal.SIGINT, terminate)
     signal.signal(signal.SIGTERM, terminate)
     rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO); node=MotionGuard()
+    executor = MultiThreadedExecutor(num_threads=2)
+    executor.add_node(node)
     try:
-        rclpy.spin(node)
+        executor.spin()
     except KeyboardInterrupt:
         pass
     except RuntimeError:
@@ -426,5 +486,6 @@ def main(args=None):
         if not stopping:
             raise
     finally:
+        executor.shutdown()
         node.destroy_node()
         if rclpy.ok(): rclpy.shutdown()

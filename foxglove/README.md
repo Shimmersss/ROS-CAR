@@ -1,8 +1,18 @@
 # Foxglove：B 方案、N10P、语音与底盘
 
+> **连接地址（2026-11-30）**：小车 Wi-Fi 当前为 `ws://192.168.2.172:8765`。网口已经接了 MID360 雷达，Mac 网线调试（192.168.100.2）需要加一台交换机。板上 foxglove_bridge 3.4.3 只接受 `foxglove.sdk.v1` 子协议，要用新版 Foxglove 客户端。
+>
+> **MID360 导航**：布局为 [mid360-navigation-layout.json](mid360-navigation-layout.json)，在板上运行 `bash scripts/run_mid360_view.sh`。它在独立的 ROS 域 183 中启动 MID360 建图和 Foxglove bridge，运动强制关闭，可以与域 182 的 demo/整车服务同时运行（但不能在同一端口上再开一个 bridge）。面板内容：
+> - 点云与地图：原始点云按高度着色，红色是 `/scan`，另有栅格地图、路径和 TF。
+> - 局部代价地图。
+> - 状态面板：`/navigation/lio_state`、`/control/state`、`/navigation/state`。
+> - LIO 位置曲线。
+>
+> 原始点云约 5 MB/s；Wi-Fi 差时把它关掉，改为打开 3.8 Hz 的 `/navigation/lio_cloud`。外参目前是虚拟值（见 [MID360 导航接入](../docs/MID360导航接入.md)），点云和车体的相对位置仅供参考。
+
 > C 路线（`scripts/start_c.sh`）使用 [c-layout.json](c-layout.json)，只放跟随要看的 5 块：骨架画面（框、骨架、姿态/跌倒阶段、LOCKED）、目标说明、距离/偏角曲线、`/control/state`、最终 `/cmd_vel`。逐人状态、ReID、统一定位、性能等调试数据不进布局，需要时用 `ros2 topic echo`。实际客户端显示待现场验收。
 
-当前布局为 [b-radar-layout.json](b-radar-layout.json)。Mac Foxglove 经网口连接 `ws://192.168.100.2:8765`，从文件导入布局；同一 Wi-Fi 下也可用 `ws://192.168.1.240:8765`。`bash scripts/start_project.sh` 默认启动 Astra、YOLO26s/ByteTrack 和语音，不接底盘、不跟随；N10P 需 `WITH_RADAR=true`。`bash scripts/start_robot.sh` 是整车配置：另开底盘串口和**受保护自动跟随**（`MOTION_ENABLED=true`、auto-arm），不启 N10P，车会动。布局本身不控制车辆。
+当前布局为 [b-radar-layout.json](b-radar-layout.json)。Mac Foxglove 从文件导入布局后连接 `ws://192.168.2.172:8765`（Wi-Fi；旧地址 192.168.1.240 已失效，网口改接 MID360）。`bash scripts/start_project.sh` 默认启动 Astra、YOLO26s/ByteTrack 和语音，不接底盘、不跟随；N10P 需 `WITH_RADAR=true`。`bash scripts/start_robot.sh` 是整车配置：另开底盘串口和**受保护自动跟随**（`MOTION_ENABLED=true`、auto-arm），不启 N10P，车会动。布局本身不控制车辆。
 
 | 区域 | 话题 | 当前含义 |
 |---|---|---|

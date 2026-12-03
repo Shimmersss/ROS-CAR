@@ -224,6 +224,18 @@
       "date": "2026-10-13",
       "sha256": "4c365a225852f08ca9bec1c681a97c78a07c36ac4a02534fb2b0261421f19f0f",
       "reason": "用户明确授权固定机位主链最高0.5 m/s；显式可配硬上限提高为0.5，默认仍0.2，保留角速度0.5、串口锁及看门狗。"
+    },
+    {
+      "path": "turn_on_wheeltec_robot/src/wheeltec_robot.cpp",
+      "date": "2026-12-02",
+      "sha256": "c6f4d1c9d8884cd049dba1ab6c25f911d1c2eca46491f0d7f530ec55f02a42d2",
+      "reason": "增加默认关闭的串口速度帧诊断，完整写入后记录时间戳及实际编码值。"
+    },
+    {
+      "path": "turn_on_wheeltec_robot/include/turn_on_wheeltec_robot/wheeltec_robot.h",
+      "date": "2026-12-02",
+      "sha256": "2359eda574a265037ecb10476e107227cb5db342dc19758f59acd1727b68f671",
+      "reason": "增加默认关闭的串口速度帧诊断，完整写入后记录时间戳及实际编码值。"
     }
   ]
 }

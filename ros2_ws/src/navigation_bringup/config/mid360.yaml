@@ -1,0 +1,35 @@
+# MID360 navigation sensor. Copy to a device-private file before changing confirmations.
+network:
+  # Board-side address on the LiDAR port (added beside 192.168.100.2 as a /32 + host route).
+  host_ip: 192.168.1.50
+  # Discovered 2026-11-30 on the vehicle: SN 47MCN7Q0034902 answers at 192.168.1.102.
+  lidar_ip: 192.168.1.102
+# base_footprint -> mid360 (LiDAR point-cloud origin), metres / radians, roll-pitch-yaw.
+# Never confirm placeholders. Floor fit on 2026-11-30 (stationary, one session) suggested
+# z ~= 0.086, roll ~= -0.003 rad, pitch ~= -0.008 rad; x, y and yaw still need measuring.
+mount:
+  confirmed: false
+  xyz: [0.0, 0.0, 0.086]
+  rpy: [0.0, 0.0, 0.0]
+  # IMU origin inside the MID360 relative to the LiDAR origin (hardware constant).
+  imu_in_lidar: [0.011, 0.02329, -0.04412]
+scan:
+  angle_increment_deg: 1.0
+  range_min: 0.1
+  range_max: 10.0
+  # Heights above the floor plane. Raise min_height_m if a confirmed mount still shows floor.
+  min_height_m: 0.05
+  max_height_m: 1.2
+  # Rectangular self-hit crop centred on base_footprint (vehicle body plus mast).
+  body_length_m: 0.5
+  body_width_m: 0.4
+  body_padding_m: 0.03
+lio:
+  # Planar indoor sanity limits; exceeding one latches the bridge fault until restart.
+  max_height_m: 0.15
+  max_tilt_deg: 6.0
+  max_speed_mps: 1.5
+  max_yaw_rate_rps: 3.0
+  max_tf_rate_hz: 50.0
+cloud_map:
+  leaf_m: 0.1

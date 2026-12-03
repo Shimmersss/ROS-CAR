@@ -1,0 +1,27 @@
+# Gamepad manual control through the demo ROS_CONTROL facade (/robot/set_mode, /robot/cmd_vel).
+# Indices = joy_node with the onboard Xbox 360 compatible pad (413d:2104, xpad: 8 axes, 11 buttons),
+# the same layout as the vendor wheeltec_joy. A different pad or D-input mode changes them:
+# confirm with `ros2 topic echo /joy` first.
+/**:
+  ros__parameters:
+    axis_linear: 1          # left stick up/down, up = +1 = forward
+    axis_angular: 3         # right stick left/right, left = +1 = steer left
+    invert_linear: false
+    invert_angular: false
+    deadzone: 0.12
+    deadman_button: 4       # LB: hold to move; release = zero immediately
+    arm_button: 7           # START: with LB held and sticks centered, /robot/set_mode ROS_CONTROL
+    stop_button: 1          # B: /robot/stop (stops any demo mode, including FOLLOW)
+    estop_button: 6         # BACK: /control/estop (latched; reset with /control/reset_estop)
+    follow_button: -1       # e.g. 3 (Y) with LB held asks for FOLLOW; -1 = disabled
+    navigation_button: -1   # with LB held asks for NAVIGATION; -1 = disabled (follow/navigation switching: X=2 FOLLOW, Y=3 NAVIGATION)
+    gear_button: 5          # RB with LB held and centered sticks, when explicitly enabled
+    max_linear_mps: 0.15
+    max_reverse_mps: 0.10
+    high_linear_mps: 0.50
+    high_reverse_mps: 0.30
+    max_angular_rps: 0.5
+    min_turn_radius_m: 0.4  # full right stick = tightest arc; no speed = no turn (Ackermann)
+    linear_accel_mps2: 0.4
+    angular_accel_rps2: 1.5
+    joy_timeout_s: 0.5

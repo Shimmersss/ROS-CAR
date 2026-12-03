@@ -1,8 +1,8 @@
 {
   "name": "ROSCAR 小车 Wi-Fi ROS",
   "type": "Foxglove WebSocket",
-  "url": "ws://192.168.1.240:8765",
-  "host": "192.168.1.240",
+  "url": "ws://192.168.2.172:8765",
+  "host": "192.168.2.172",
   "bridge": "0.0.0.0:8765",
   "layout": "astra-layout.json",
   "rosDomainId": 182

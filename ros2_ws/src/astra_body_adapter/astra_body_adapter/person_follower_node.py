@@ -6,11 +6,14 @@ from std_msgs.msg import String
 import time
 
 from geometry_msgs.msg import TwistStamped
-from person_interfaces.msg import TargetState
+from person_interfaces.msg import TargetState, FallAlarm
+from std_srvs.srv import Trigger
+from .fall_pause import FallPause
 import signal
 import rclpy
 from rclpy.signals import SignalHandlerOptions
 from rclpy.node import Node
+from rclpy.clock import Clock, ClockType
 from rcl_interfaces.msg import ParameterDescriptor
 
 from .performance import Performance
@@ -35,6 +38,8 @@ class PersonFollowerNode(Node):
         self.declare_parameter('max_angular_rps', defaults.max_angular_rps)
         self.declare_parameter('distance_gain', defaults.distance_gain)
         self.declare_parameter('bearing_gain', defaults.bearing_gain)
+        self.declare_parameter('ackermann', defaults.ackermann)
+        self.declare_parameter('min_turn_radius_m', defaults.min_turn_radius_m)
         self.declare_parameter('message_timeout_s', 0.5)
 
         self.config = FollowConfig(
@@ -49,6 +54,8 @@ class PersonFollowerNode(Node):
             max_angular_rps=self.get_parameter('max_angular_rps').value,
             distance_gain=self.get_parameter('distance_gain').value,
             bearing_gain=self.get_parameter('bearing_gain').value,
+            ackermann=self.get_parameter('ackermann').value,
+            min_turn_radius_m=self.get_parameter('min_turn_radius_m').value,
         )
         self.message_timeout_s = float(
             self.get_parameter('message_timeout_s').value)
@@ -56,6 +63,13 @@ class PersonFollowerNode(Node):
                 or self.message_timeout_s <= 0.0):
             raise ValueError('message_timeout_s must be positive and finite')
 
+        self.pause_on_fall = self.declare_parameter('pause_on_fall', False).value
+        self.fall_pause = FallPause(self.declare_parameter('fall_resume_s', 3.).value,
+                                   self.declare_parameter('fall_alarm_timeout_s', .5).value)
+        self.resume_requested = False
+        if self.pause_on_fall:
+            self.create_subscription(FallAlarm, '/perception/fall_alarm', self._on_fall, 10)
+            self.create_service(Trigger, '/demo/resume_follow', self._resume_follow)
         self.performance = Performance(self, '/control/performance', 'follower')
         self._authority = {}
         self._authority_at = -math.inf
@@ -63,15 +77,37 @@ class PersonFollowerNode(Node):
         self.latest_target = None
         self.received_at = None
         self.publisher = self.create_publisher(TwistStamped, '/control/cmd_vel_request', 1)
+        self.state_publisher = self.create_publisher(String, '/control/follow_state', 10)
+        self._state_reason, self._state_at = None, -math.inf
         self.subscription = self.create_subscription(
             TargetState,
             '/perception/target_state',
             self._target_callback,
             10,
         )
-        self.timer = self.create_timer(0.05, self._control_tick)
+        # Keep request/zero heartbeats running when ROS time pauses or steps.
+        # Target freshness still checks both real arrival age and ROS stamps.
+        self.timer = self.create_timer(0.05, self._control_tick,
+                                       clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.get_logger().info(
             'person follower ready; nonzero requests require fresh ARMED_FOLLOW authority')
+
+    def _on_fall(self, message):
+        stamp = message.header.stamp.sec + message.header.stamp.nanosec*1e-9
+        self.fall_pause.observe(message.valid, message.stage, stamp, time.monotonic(),
+                                self.get_clock().now().nanoseconds*1e-9)
+        if self.fall_pause.paused:
+            if message.stage != FallAlarm.NONE:
+                self.resume_requested = False
+            self.stop()
+
+    def _resume_follow(self, request, response):
+        now, ros_now = time.monotonic(), self.get_clock().now().nanoseconds*1e-9
+        response.success = self.fall_pause.fresh(now, ros_now) and self.fall_pause.stage == 0
+        self.resume_requested = response.success
+        response.message = ('Resume requested; fresh target and existing FOLLOW authority still required'
+                            if response.success else 'Fresh NONE fall evidence required')
+        return response
 
     def _on_authority(self, message):
         try:
@@ -120,7 +156,15 @@ class PersonFollowerNode(Node):
         authorized = (now - self._authority_at < .3
                       and self._authority.get('authority_state') == 'ARMED_FOLLOW'
                       and self._authority.get('command_mode') == 'FOLLOW')
-        if usable and authorized:
+        fall_blocked = False
+        if self.pause_on_fall:
+            ros_now = self.get_clock().now().nanoseconds*1e-9
+            if self.resume_requested and usable:
+                self.fall_pause.resume(now, ros_now)
+                self.resume_requested = False
+            self.fall_pause.update(now, ros_now, can_resume=usable)
+            fall_blocked = self.fall_pause.paused or not self.fall_pause.fresh(now, ros_now)
+        if usable and authorized and not fall_blocked:
             linear, angular = compute_command(
                 target.horizontal_distance_m,
                 target.bearing_rad,
@@ -128,6 +172,21 @@ class PersonFollowerNode(Node):
                 self.config,
             )
         self._publish(linear, angular)
+        reason = ('target_invalid_or_stale' if not usable else
+                  'not_authorized' if not authorized else
+                  'fall_paused' if fall_blocked else
+                  'within_follow_distance' if target.horizontal_distance_m <= (
+                      self.config.target_distance_m+self.config.distance_deadband_m) else
+                  'outside_forward_half_plane' if self.config.ackermann and abs(target.bearing_rad) >= math.pi/2 else
+                  'following')
+        if reason != self._state_reason or now-self._state_at >= 1.:
+            self._state_reason, self._state_at = reason, now
+            self.state_publisher.publish(String(data=json.dumps(dict(
+                reason=reason, target_id=target.target_id if target is not None else '',
+                distance_m=target.horizontal_distance_m if usable else None,
+                bearing_rad=target.bearing_rad if usable else None,
+                target_distance_m=self.config.target_distance_m,
+                ackermann=self.config.ackermann, linear_mps=linear, angular_rps=angular))))
         if usable:
             self.performance.record('control_latency', self.performance.observation_age(target.observation_stamp))
 

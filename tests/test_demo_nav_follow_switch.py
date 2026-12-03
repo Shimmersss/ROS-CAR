@@ -1,0 +1,439 @@
+"""Isolated Humble regression with real guard processes and synthetic module inputs."""
+import json
+import math
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from unittest.mock import patch
+
+from ament_index_python.packages import get_package_share_directory
+from geometry_msgs.msg import TransformStamped, Twist, TwistStamped
+from rclpy.clock import Clock, ClockType
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+from rclpy.parameter import Parameter
+from sensor_msgs.msg import Joy, LaserScan
+from std_msgs.msg import String
+from std_srvs.srv import Trigger
+from tf2_ros import StaticTransformBroadcaster
+import rclpy
+import yaml
+
+from demo_interfaces.srv import SetRuntimeMode
+from demo_motion.runtime_node import NAV_REQUEST, RuntimeManager
+from gamepad_teleop.node import GamepadTeleop
+from navigation_bringup.guard_profile import guard_parameters
+from person_interfaces.msg import FallAlarm, OwnerState, TargetState
+from person_interfaces.srv import ClaimOwner
+from roscar_interfaces.srv import AuthorizeMotion
+
+ROOT = Path(__file__).resolve().parents[1]
+DOMAIN = '231'
+LB, RB, START, X, Y, B, BACK = 4, 5, 7, 2, 3, 1, 6
+
+
+def params(**values):
+    return [Parameter(name, value=value) for name, value in values.items()]
+
+
+class GuardProcess:
+    """Process-group fixture for containers without a user systemd manager."""
+    def __init__(self, _root, state, probe):
+        self.state, self.probe = state, probe
+        self.process = None
+        self.starts = []
+        self.delay_lidar_start = False
+        self.in_gap, self.release_start = threading.Event(), threading.Event()
+
+    def active(self):
+        return self.process is not None and self.process.poll() is None
+
+    def start(self, profile):
+        assert not self.active()
+        assert self.probe.count_publishers('/cmd_vel') == 0
+        assert self.probe.count_publishers('/control/state') == 0
+        if profile == 'lidar' and self.delay_lidar_start:
+            self.in_gap.set()
+            assert self.release_start.wait(timeout=5.)
+        if profile == 'camera':
+            safety = Path(get_package_share_directory('motion_guard'))/'config/safety.yaml'
+            overrides = dict(geometry_confirmed=True, stopping_model_confirmed=True, mount_calibrated=True,
+                             emergency_kws_required=False, motion_enabled=True, expected_source='yolo',
+                             target_frame='camera_color_optical_frame', command_mode='FOLLOW',
+                             pause_on_fall=True, fall_resume_s=3., target_grace_s=.6, target_auto_recover=True,
+                             external_max_linear_mps=.5, external_max_reverse_mps=.3)
+        else:
+            nav = Path(get_package_share_directory('navigation_bringup'))/'config'
+            follow = yaml.safe_load((nav/'follow.yaml').read_text())['navigation_follow_goal']['ros__parameters']
+            safety, overrides = guard_parameters(str(nav/'safety_estimate.yaml'), follow,
+                                                lidar='mid360', task='goal', scan='auto',
+                                                motion_enabled=True, emergency_kws_required=False)
+        command = [sys.executable, __file__, '--guard-process', '--ros-args', '--params-file', str(safety)]
+        for name, value in overrides.items():
+            command.extend(('-p', f'{name}:={str(value).lower() if isinstance(value, bool) else value}'))
+        self.process = subprocess.Popen(command, env=dict(os.environ, XDG_STATE_HOME=str(self.state)),
+                                        start_new_session=True)
+        self.starts.append((profile, self.process.pid))
+
+    def stop(self):
+        self.terminate(signal.SIGINT)
+
+    def terminate(self, sig):
+        if self.active():
+            os.killpg(self.process.pid, sig)
+            try:
+                self.process.wait(timeout=6)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.process.pid, signal.SIGKILL)
+                self.process.wait(timeout=3)
+                raise
+
+
+class Modules:
+    """Own only synthetic resources for the selected module."""
+    def __init__(self, probe):
+        self.node = probe
+        self.lock = threading.Lock()
+        self.current = None
+        self.starts = []
+        self.publishers, self.services = {}, []
+        self.claims = self.cancels = 0
+        self.nav_velocity = 0.
+        self.nav_commands = []
+        steady = Clock(clock_type=ClockType.STEADY_TIME)
+        self.timer = probe.create_timer(.04, self.publish, clock=steady)
+        self.static = StaticTransformBroadcaster(probe)
+        transform = TransformStamped()
+        transform.header.frame_id = 'base_link'
+        transform.child_frame_id = 'mid360_scan'
+        transform.transform.rotation.w = 1.
+        self.static.sendTransform(transform)
+
+    def active(self):
+        return self.current is not None
+
+    def start(self, profile):
+        with self.lock:
+            assert self.current is None
+            if profile == 'PERCEPTION':
+                for name, typ, topic in (
+                    ('target', TargetState, '/perception/target_state'),
+                    ('owner', OwnerState, '/perception/owner_state'),
+                    ('fall', FallAlarm, '/perception/fall_alarm'),
+                    ('follow', TwistStamped, '/demo/follow_request'),
+                ):
+                    self.publishers[name] = self.node.create_publisher(typ, topic, 10)
+                self.services.append(self.node.create_service(ClaimOwner, '/perception/claim_owner', self.claim))
+            elif profile == 'NAVIGATION':
+                self.publishers['scan'] = self.node.create_publisher(LaserScan, '/scan', 10)
+                self.publishers['navigation'] = self.node.create_publisher(TwistStamped, NAV_REQUEST, 10)
+                self.services.append(self.node.create_service(Trigger, '/navigation/cancel_goal', self.cancel))
+            else:
+                raise AssertionError(profile)
+            self.starts.append(profile)
+            self.current = profile
+
+    def stop(self):
+        with self.lock:
+            for publisher in self.publishers.values():
+                self.node.destroy_publisher(publisher)
+            for service in self.services:
+                self.node.destroy_service(service)
+            self.publishers.clear()
+            self.services.clear()
+            if self.current == 'PERCEPTION':
+                self.claims = 0
+            self.current = None
+            self.nav_velocity = 0.
+
+    def claim(self, _request, response):
+        self.claims += 1
+        response.success = self.claims == 1
+        response.message = 'claimed' if response.success else 'owner reserved'
+        return response
+
+    def cancel(self, _request, response):
+        self.cancels += 1
+        self.nav_velocity = 0.
+        response.success = True
+        return response
+
+    def publish(self):
+        with self.lock:
+            stamp = self.node.get_clock().now().to_msg()
+            if self.current == 'PERCEPTION':
+                target = TargetState()
+                target.header.frame_id = 'camera_color_optical_frame'
+                target.header.stamp = target.observation_stamp = stamp
+                target.source, target.target_id = 'yolo', '0:7'
+                target.status, target.position_valid = target.TRACKING, True
+                target.position.z = target.horizontal_distance_m = 3.
+                target.measurement_age_s = 0.
+                self.publishers['target'].publish(target)
+                owner = OwnerState(state='TRACKING' if self.claims else 'UNCLAIMED', target_id='0:7')
+                owner.header.stamp = stamp
+                self.publishers['owner'].publish(owner)
+                alarm = FallAlarm(valid=True)
+                alarm.header.stamp = stamp
+                self.publishers['fall'].publish(alarm)
+                cmd = TwistStamped()
+                cmd.header.frame_id, cmd.header.stamp = 'base_link', stamp
+                self.publishers['follow'].publish(cmd)
+            elif self.current == 'NAVIGATION':
+                scan = LaserScan(range_min=.05, range_max=15., angle_min=-math.pi, angle_max=math.pi,
+                                 angle_increment=math.pi/180, ranges=[math.inf]*360)
+                scan.header.stamp, scan.header.frame_id = stamp, 'mid360_scan'
+                self.publishers['scan'].publish(scan)
+                cmd = TwistStamped()
+                cmd.header.frame_id, cmd.header.stamp = 'base_link', stamp
+                cmd.twist.linear.x = self.nav_velocity
+                if self.nav_velocity:
+                    self.nav_commands.append(cmd)
+                self.publishers['navigation'].publish(cmd)
+
+
+class Scenario:
+    def __init__(self, directory):
+        self.probe = Node('switch_probe')
+        self.modules = Modules(self.probe)
+        self.guard = GuardProcess(ROOT, directory, self.probe)
+        with patch('demo_motion.runtime_node.ModuleOwner', return_value=self.modules), \
+                patch('demo_motion.runtime_node.GuardOwner', return_value=self.guard):
+            self.runtime = RuntimeManager(parameter_overrides=params(project_root=str(ROOT)))
+        self.pad = GamepadTeleop(parameter_overrides=params(
+            follow_button=X, navigation_button=Y, high_gear_enabled=True,
+            estop_service='/robot/estop'))
+        self.velocities, self.requests, self.graph = [], [], []
+        self.robot = {}
+        self.probe.create_subscription(Twist, '/cmd_vel', self.velocities.append, 10)
+        self.probe.create_subscription(TwistStamped, '/chassis/cmd_vel', self.requests.append, 10)
+        self.probe.create_subscription(String, '/robot/state', self.robot_state, 10)
+        self.joy = self.probe.create_publisher(Joy, '/joy', 10)
+        self.buttons, self.linear = (), 0.
+        steady = Clock(clock_type=ClockType.STEADY_TIME)
+        self.probe.create_timer(.01, self.sample_graph, clock=steady)
+        self.probe.create_timer(.05, self.publish_joy, clock=steady)
+        self.executor = MultiThreadedExecutor(num_threads=8)
+        for node in (self.probe, self.runtime, self.pad):
+            self.executor.add_node(node)
+        self.thread = threading.Thread(target=self.executor.spin, daemon=True)
+        self.thread.start()
+
+    def sample_graph(self):
+        self.graph.append((self.probe.count_publishers('/cmd_vel'),
+                           self.probe.count_publishers('/control/state'),
+                           self.probe.get_node_names().count('motion_guard')))
+
+    def publish_joy(self):
+        message = Joy(axes=[0., self.linear, 1., 0., 0., 1., 0., 0.],
+                      buttons=[int(button in self.buttons) for button in range(11)])
+        message.header.stamp = self.probe.get_clock().now().to_msg()
+        self.joy.publish(message)
+
+    def robot_state(self, message):
+        self.robot = json.loads(message.data)
+
+    def press(self, *buttons, linear=0.):
+        self.buttons, self.linear = buttons, linear
+        time.sleep(.18)
+
+    def until(self, predicate, timeout=12.):
+        end = time.monotonic()+timeout
+        while not predicate():
+            assert time.monotonic() < end, (self.robot, self.runtime.control, self.graph[-5:])
+            time.sleep(.02)
+
+    def call(self, topic, typ, request):
+        client = self.probe.create_client(typ, topic)
+        assert client.wait_for_service(timeout_sec=3.), topic
+        future = client.call_async(request)
+        self.until(future.done, timeout=35.)
+        self.probe.destroy_client(client)
+        return future.result()
+
+    def mode(self, mode, success=True):
+        result = self.call('/robot/set_mode', SetRuntimeMode, SetRuntimeMode.Request(mode=mode))
+        assert result.success is success, result.detail
+
+    def state(self, mode, module, guard, source, previous_epoch=None):
+        phase = 'IDLE' if mode == 'IDLE' else 'ACTIVE'
+        expected = dict(mode=mode, phase=phase, module=module, guard=guard, source=source)
+        self.until(lambda: all(self.robot.get(key) == value for key, value in expected.items()))
+        self.until(lambda: self.graph[-1] == (1, 1, 1))
+        assert self.guard.active()
+        assert self.probe.count_publishers('/chassis/cmd_vel') == 1
+        epoch = self.robot['authority_epoch']
+        if source != 'none':
+            self.until(lambda: self.runtime.control.get('authority_epoch') == epoch)
+            assert self.runtime.control['authority_state'] == ('ARMED_FOLLOW' if source == 'follow' else 'ARMED_MANUAL')
+        else:
+            assert epoch is None and self.runtime.control['command_mode'] == 'IDLE'
+        if previous_epoch is not None:
+            assert epoch != previous_epoch
+            result = self.call('/control/authorize', AuthorizeMotion, AuthorizeMotion.Request(
+                mode=self.runtime.control['command_mode'], authority_epoch=previous_epoch))
+            assert not result.success and 'Stale' in result.message, result.message
+        self.until(lambda: len(self.velocities) >= 3)
+        assert all(v.linear.x == 0. and v.angular.z == 0. for v in self.velocities[-3:])
+        print(f'PASS {mode}: module={module} guard={guard} source={source}', flush=True)
+        return epoch
+
+    def sequence(self):
+        self.state('IDLE', None, 'camera', 'none')
+        self.press(LB, X)
+        self.press()
+        epoch = self.state('FOLLOW', 'PERCEPTION', 'camera', 'follow')
+        self.press(LB, START)
+        self.press()
+        epoch = self.state('ROS_CONTROL', 'PERCEPTION', 'camera', 'manual', epoch)
+        self.press(LB, X)
+        self.press()
+        epoch = self.state('FOLLOW', 'PERCEPTION', 'camera', 'follow', epoch)
+        assert self.modules.claims == 1
+        assert self.modules.starts == ['PERCEPTION'] and len(self.guard.starts) == 1
+        self.press(LB, Y)
+        self.press()
+        epoch = self.state('NAVIGATION', 'NAVIGATION', 'lidar', 'navigation', epoch)
+        self.press(LB, START)
+        self.press()
+        epoch = self.state('ROS_CONTROL', 'NAVIGATION', 'lidar', 'manual', epoch)
+        assert all(v.linear.x == 0. and v.angular.z == 0. for v in self.velocities)
+        self.press(LB, RB)
+        self.press(LB, linear=1.)
+        self.until(lambda: math.isclose(self.velocities[-1].linear.x, .2))
+        self.press(LB, linear=-1.)
+        self.until(lambda: math.isclose(self.velocities[-1].linear.x, -.1))
+        self.press(LB)
+        self.until(lambda: all(v.linear.x == 0. for v in self.velocities[-3:]))
+        stopped = len(self.velocities)
+        self.press(LB, Y)
+        self.press()
+        epoch = self.state('NAVIGATION', 'NAVIGATION', 'lidar', 'navigation', epoch)
+        assert self.modules.starts == ['PERCEPTION', 'NAVIGATION'] and len(self.guard.starts) == 2
+        self.press(B)
+        self.press()
+        self.state('IDLE', 'NAVIGATION', 'lidar', 'none', epoch)
+        assert self.modules.cancels >= 3
+        self.mode('IDLE')
+        self.state('IDLE', None, 'camera', 'none')
+        assert [profile for profile, _ in self.guard.starts] == ['camera', 'lidar', 'camera']
+        assert all(v.linear.x == 0. and v.angular.z == 0. for v in self.velocities[stopped:])
+        assert all(max(counts) <= 1 for counts in self.graph)
+        print('PASS transition graph, stale epochs, retained modules, lidar high-gear limits', flush=True)
+
+    def failures(self):
+        self.mode('NAVIGATION')
+        self.state('NAVIGATION', 'NAVIGATION', 'lidar', 'navigation')
+        self.modules.nav_velocity = .08
+        self.until(lambda: self.velocities[-1].linear.x == .08)
+        forwarded = next(request for request in reversed(self.requests) if request.twist.linear.x == .08)
+        assert forwarded in self.modules.nav_commands, 'navigation envelope and time stamp were modified'
+        rogue = self.probe.create_publisher(TwistStamped, NAV_REQUEST, 10)
+        self.until(lambda: self.probe.count_publishers(NAV_REQUEST) == 2)
+        rogue.publish(TwistStamped())
+        self.until(lambda: self.robot.get('phase') == 'IDLE' and
+                   self.robot.get('detail') == 'navigation_publisher_conflict')
+        self.probe.destroy_publisher(rogue)
+        self.until(lambda: all(v.linear.x == 0. for v in self.velocities[-3:]))
+        self.mode('ROS_CONTROL')
+        self.state('ROS_CONTROL', 'NAVIGATION', 'lidar', 'manual')
+        self.modules.stop()
+        self.until(lambda: self.robot.get('phase') == 'ERROR' and
+                   self.robot.get('detail') == 'guard_fault_requires_explicit_reset')
+        assert self.runtime.control['authority_state'] == 'FAULT'
+        assert self.robot['module'] is None and self.robot['guard'] == 'lidar'
+        assert all(v.linear.x == 0. for v in self.velocities[-3:])
+        self.mode('IDLE', success=False)
+        assert self.call('/control/reset_fault', Trigger, Trigger.Request()).success
+        self.mode('IDLE')
+        self.state('IDLE', None, 'camera', 'none')
+
+        # A write error leaves ESTOP latched in the current guard. Replacing that
+        # process would lose the latch unless the persistent record exists.
+        blocked_latch = self.guard.state/'roscar/estop.tmp'
+        blocked_latch.mkdir(parents=True)
+        guard_count = len(self.guard.starts)
+        try:
+            response = self.call('/robot/estop', Trigger, Trigger.Request())
+            assert not response.success, response.message
+            self.state('IDLE', None, 'camera', 'none')
+            self.mode('NAVIGATION', success=False)
+            assert len(self.guard.starts) == guard_count
+            assert self.runtime.control['authority_state'] == 'ESTOP'
+            assert self.runtime.detail == 'guard_estop_latch_not_persisted'
+        finally:
+            blocked_latch.rmdir()
+        assert self.call('/control/reset_estop', Trigger, Trigger.Request()).success
+        self.until(lambda: self.runtime.control.get('authority_state') == 'DISARMED')
+
+        # BACK during the intentional gap must be delivered after guard discovery,
+        # with the pending NAVIGATION request canceled before it can arm.
+        self.guard.delay_lidar_start = True
+        client = self.probe.create_client(SetRuntimeMode, '/robot/set_mode')
+        assert client.wait_for_service(timeout_sec=3.)
+        pending = client.call_async(SetRuntimeMode.Request(mode='NAVIGATION'))
+        try:
+            self.until(self.guard.in_gap.is_set)
+            assert self.probe.count_publishers('/cmd_vel') == 0
+            self.press(BACK)
+            self.until(lambda: self.runtime.estop_pending)
+        finally:
+            self.guard.release_start.set()
+            self.guard.delay_lidar_start = False
+        self.press()
+        self.until(pending.done)
+        assert not pending.result().success
+        self.probe.destroy_client(client)
+        self.state('IDLE', None, 'camera', 'none')
+        assert self.runtime.control['authority_state'] == 'ESTOP'
+        assert json.loads((self.guard.state/'roscar/estop.json').read_text()) == {'estop': True}
+        self.mode('NAVIGATION', success=False)
+        self.state('IDLE', 'NAVIGATION', 'lidar', 'none')
+        assert self.runtime.control['authority_state'] == 'ESTOP'
+        guard_count = len(self.guard.starts)
+        self.guard.terminate(signal.SIGKILL)
+        self.until(lambda: self.robot.get('phase') == 'ERROR')
+        self.mode('ROS_CONTROL', success=False)
+        assert len(self.guard.starts) == guard_count and self.robot.get('authority_epoch') is None
+        assert all(max(counts) <= 1 for counts in self.graph)
+        print('PASS verbatim navigation requests, publisher conflict, retained-module exit, '
+              'persistent ESTOP and unexpected guard exit', flush=True)
+
+    def close(self):
+        self.runtime.close()
+        self.executor.shutdown(timeout_sec=5.)
+        self.thread.join(timeout=5.)
+        for node in (self.pad, self.runtime, self.probe):
+            node.destroy_node()
+
+
+def main():
+    assert os.environ.get('ROS_DOMAIN_ID') == DOMAIN and os.environ.get('ROS_LOCALHOST_ONLY') == '1'
+    # The Linux monotonic clock is shared across processes. ROS /clock delivery skew
+    # would make a valid producer appear to stamp requests in the guard's future.
+    # The existing gamepad regression separately exercises timestamp rollback.
+    with patch.object(Node, 'get_clock', return_value=Clock(clock_type=ClockType.STEADY_TIME)):
+        if sys.argv[1:] and sys.argv[1] == '--guard-process':
+            from motion_guard.node import main as guard_main
+            guard_main(args=sys.argv[2:])
+            return
+        rclpy.init()
+        try:
+            with tempfile.TemporaryDirectory(prefix='roscar-switch-') as directory:
+                scenario = Scenario(Path(directory))
+                try:
+                    scenario.sequence()
+                    scenario.failures()
+                finally:
+                    scenario.close()
+        finally:
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
