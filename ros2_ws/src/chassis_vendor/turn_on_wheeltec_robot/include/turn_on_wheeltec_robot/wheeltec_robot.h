@@ -33,6 +33,7 @@
 #include <std_msgs/msg/float32.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <geometry_msgs/msg/pose.hpp>
+#include <geometry_msgs/msg/twist_stamped.hpp>
 #include <geometry_msgs/msg/vector3.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include "wheeltec_robot_msg/msg/data.hpp" 
@@ -209,6 +210,7 @@ class turn_on_robot : public rclcpp::Node
         using Steady = std::chrono::steady_clock;
         Steady::time_point last_command_{}, last_feedback_{}, last_send_{};
         geometry_msgs::msg::Twist desired_;
+        rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr serial_tx_publisher_;
         double command_timeout_s_ = 0.5, feedback_timeout_s_ = 0.5;
         double max_linear_ = 0.15, max_angular_ = 0.5;
         int port_lock_ = -1;

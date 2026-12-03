@@ -1,4 +1,9 @@
-"""Humble Twist -> stamped request. Nav2 never owns the final cmd_vel topic."""
+"""Humble Twist -> stamped request. Nav2 never owns the final cmd_vel topic.
+
+Commands are projected onto the car-like chassis (min_turn_radius_m > 0): no rotation
+in place and no curve tighter than the steering allows. Output goes to the guard's
+follow request topic, or to /chassis/cmd_vel (frame base_link) for EXTERNAL goal navigation, or
+to /navigation/cmd_vel_request when the navigation runtime owns /chassis/cmd_vel."""
 import copy
 import json
 import time
@@ -10,23 +15,41 @@ from rclpy.clock import Clock,ClockType
 from rcl_interfaces.msg import ParameterDescriptor
 from geometry_msgs.msg import Twist,TwistStamped
 from std_msgs.msg import String
+from .geometry import ackermann_limit
 
 
 class VelocityAdapter(Node):
     def __init__(self,**kwargs):
         super().__init__('nav_velocity_adapter',**kwargs)
-        self.declare_parameter('base_frame','base_footprint',ParameterDescriptor(read_only=True))
+        for key,value in dict(base_frame='base_footprint',output_topic='/control/cmd_vel_request',
+                              min_turn_radius_m=0.,max_angular_rps=.5).items():
+            self.declare_parameter(key,value,ParameterDescriptor(read_only=True))
+        # /navigation/cmd_vel_request: the navigation runtime forwards it to /chassis/cmd_vel
+        # only in NAVIGATION mode (the gamepad shares that guard input in ROS_CONTROL).
+        if self.get_parameter('output_topic').value not in ('/control/cmd_vel_request','/chassis/cmd_vel',
+                                                            '/navigation/cmd_vel_request'):
+            raise ValueError('output_topic must be a motion_guard request topic or the navigation runtime input')
+        ackermann_limit(0.,0.,self.get_parameter('min_turn_radius_m').value,self.get_parameter('max_angular_rps').value)
         self.command=None;self.command_at=-float('inf');self.status=None;self.status_at=-float('inf')
         self.allowed_since=None
-        self.pub=self.create_publisher(TwistStamped,'/control/cmd_vel_request',1)
+        self.motion_seen=False
+        self.pub=self.create_publisher(TwistStamped,self.get_parameter('output_topic').value,1)
         self.create_subscription(Twist,'/navigation/cmd_vel_raw',self.on_command,1)
         self.create_subscription(String,'/navigation/state',self.on_state,1)
         self.create_timer(.05,self.tick,clock=Clock(clock_type=ClockType.STEADY_TIME))
 
     def on_command(self,msg):
+        try:
+            v,w=ackermann_limit(msg.linear.x,msg.angular.z,self.get_parameter('min_turn_radius_m').value,
+                                self.get_parameter('max_angular_rps').value)
+        except ValueError:
+            self.command=None;return  # Non-finite input: no command, the guard sees it expire.
         m=TwistStamped();m.header.stamp=self.get_clock().now().to_msg()
-        m.header.frame_id=self.get_parameter('base_frame').value;m.twist=copy.deepcopy(msg)
+        m.header.frame_id=self.get_parameter('base_frame').value
+        m.twist.linear.x,m.twist.angular.z=float(v),float(w)  # Planar only; y/z/roll/pitch stay zero.
         self.command=m;self.command_at=time.monotonic()
+        if self.allowed_since is not None and (v != 0. or w != 0.):
+            self.motion_seen=True
 
     def on_state(self,msg):
         try:
@@ -38,10 +61,14 @@ class VelocityAdapter(Node):
             stamp=int(value['stamp_ns']);age=(self.get_clock().now().nanoseconds-stamp)*1e-9
             if stamp<=0 or not 0<=age<=.3:raise ValueError('Stale navigation state')
         except (ValueError,TypeError,KeyError,OverflowError):
-            self.status=None;return
+            self.status=None
+            self.command=None
+            self.allowed_since=None
+            self.motion_seen=False
+            return
         self.status=value;self.status_at=time.monotonic()
         if not value['allow_motion']:
-            self.command=None;self.allowed_since=None
+            self.command=None;self.allowed_since=None;self.motion_seen=False
         elif self.allowed_since is None:
             self.allowed_since=time.monotonic();self.command=None
 
@@ -57,7 +84,7 @@ class VelocityAdapter(Node):
             elif (self.command is not None and now-self.command_at<=.2
                   and self.count_publishers('/navigation/cmd_vel_raw')==1):
                 result=copy.deepcopy(self.command)  # Never refresh an old command's stamp.
-            elif self.command is None and self.allowed_since is not None and now-self.allowed_since<2.:
+            elif not self.motion_seen and self.allowed_since is not None and now-self.allowed_since<2.:
                 result.header.stamp=self.get_clock().now().to_msg()  # Initial planning grace, zero only.
         # Missing/fault status or expired command -> zero with unknown stamp: guard latches FAULT.
         self.pub.publish(result)

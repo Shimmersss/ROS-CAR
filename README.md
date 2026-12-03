@@ -4,6 +4,8 @@
 
 各模块的验证程度不同。容器编译、CI 单测、合成测试和离线录像回放都不等于 Jetson 实机或实车验收；具体证据见 [WORKLOG](WORKLOG.md)。
 
+Demo 与 MID360 导航一起通过 PR #34 提交至 main 审查。按需入口支持视觉跟随、导航和手柄接管，快捷键与验收范围见 [双切换设计与验证](docs/demo/导航跟随双切换设计.md)。历史汇总见 [内存性能优化与进度（2026-11-01）](docs/demo/内存性能优化与进度.md)、[任务清单](docs/demo/Codex任务清单.md)及 [按需 ROS 调用文档](docs/interfaces/Demo按需模式ROS接口.md)。汇总依据 10 月 19–20 日历史验证。下表记录 10 月 12 日通用入口的历史基线。
+
 ## 当前状态（2026-10-12，本地合并）
 
 | 模块 | 状态 |
@@ -12,7 +14,7 @@
 | C 定位、三维姿态、ReID | 软件已实现，安装外参、重力和地面确认开关默认关闭；ReID 默认关闭 |
 | B 人体检测/跟踪 | Jetson 上 YOLO26s/ByteTrack 有真人在线检测；RGB-D 配准、外参和绝对测距精度待验收 |
 | 语音 | 共享录音 + 常开 KWS + Qwen3-ASR / Silero VAD + 固定规则 + Matcha 中文女声（Vocos）；8 秒续聊、显式授权；舌苔流程和文字播报接口保留，讯飞仅识别回退 |
-| 底盘、N10P、运动保护、导航 | 底盘串口在 Jetson 收发里程计；`start_robot.sh` 启动底盘和保护层，运动默认关闭、禁止自动授权（无雷达）。motion_guard、N10P、SLAM/Nav2 有软件和本机测试，实车跟随效果、避障与停车距离未验收 |
+| 底盘、雷达、运动保护、导航 | 底盘串口在 Jetson 收发里程计；`start_robot.sh` 启动底盘和保护层，运动默认关闭、禁止自动授权（无雷达）。导航默认雷达已换成 MID360（Point-LIO 里程计 + small_gicp 定位，N10P 保留为 `lidar:=n10p`）：真实雷达静止链路和板上建图/定位软件测试通过，安装外参未实测确认，实车导航、避障与停车距离未验收 |
 | 云台 | 设计与串口协议草案、桥接软件（仅仿真），无硬件 |
 
 ## 快速入口
@@ -45,7 +47,7 @@ bash scripts/start_project.sh
 
 > `scripts/start_robot.sh` 会打开底盘串口、语音和跟随器，但默认运动关闭、几何确认关闭且不自动授权。开启运动能力仍需显式模式授权；相机/制动参数须现场核验。它默认仍走 B；新 Gemini 摄像头请用 C 入口。此轮未更改小车正在运行的服务。
 
-**对外 ROS 2 接口**：`ros2 launch roscar_api api.launch.py` 默认 IDLE、运动关闭、不启动硬件。外部速度只发 `/chassis/cmd_vel`，由唯一的 motion_guard 输出 `/cmd_vel`。不要与已包含 motion_guard 的入口叠加启动。详见 [ROS 接口使用文档](docs/ROS接口使用文档.md)。
+**对外 ROS 2 接口**（[demo 跟随状态补充](docs/interfaces/README.md)）：`ros2 launch roscar_api api.launch.py` 默认 IDLE、运动关闭、不启动硬件。外部速度只发 `/chassis/cmd_vel`，由唯一的 motion_guard 输出 `/cmd_vel`。不要与已包含 motion_guard 的入口叠加启动。详见 [ROS 接口使用文档](docs/ROS接口使用文档.md)。
 
 主人认领使用 `ros2 run roscar_api target claim [--id epoch:track_id]`；丢失满 10 秒释放旧主人并允许重新认领，不延长运动保护宽限。启用语音/TTS 后，主人和跟随阶段自动简短播报，舌苔逐阶段播报并等待播放完成。`ros2 run roscar_api interfaces --json` 可枚举全部运行中接口；API 可选接入语音、舌苔和云台，参数及调用示例集中在上述手册。
 
@@ -117,6 +119,8 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 
 ## 文档索引
 
+**Demo 按需模式与 MID360 导航**：[按需模式 ROS 接口](docs/interfaces/Demo按需模式ROS接口.md)（语音常开，跟随、导航和检测按需启动） · [Demo 文档入口](docs/demo/README.md) · [跌倒暂停与静止延续验收](docs/demo/跌倒暂停与静止延续验收.md) · [ReID 确认链修复](docs/demo/20261019ReID低帧率修复.md) · [主人找回优化](docs/demo/20261019主人找回优化.md) · [阿克曼跟随与测距核对](docs/demo/20261019阿克曼跟随与测距核对.md) · [跟随请求超时修复](docs/demo/20261019跟随请求超时修复.md) · [主人跟随与找回](docs/demo/主人连续跟随与丢失找回.md) · [跟随实录分析](docs/demo/20261019跟随实录分析.md) · [车端部署与补录](docs/demo/车端部署与补录.md) · [1.3 m 出画评估](docs/demo/1.3米近距离出画离线评估.md) · [A2a/A4 离线优化](docs/demo/A2a与A4离线优化.md) · [T2.6 离线优化评估](docs/demo/T2.6离线检测优化评估.md) · [相对运动 ROS 接口](docs/demo/相对运动ROS接口.md) · [Codex 任务清单](docs/demo/Codex任务清单.md) · [导航/跟随双切换设计](docs/demo/导航跟随双切换设计.md)
+
 - [5060 推理服务启停](docs/5060推理服务启停.md)：`roscar-infer` 启停/状态/日志、开机自启、隧道端口占用处理
 - [云端推理部署与迁移](docs/云端推理部署与迁移.md)：新电脑部署三个模型、SSH迁移、小车推理/上传端口与token更新
 - [拍照推理接口返回值](docs/拍照推理接口返回值.md)：当前车端三类真实JSON、图片与状态解释
@@ -154,7 +158,7 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 - [完整方案](人体跟随感知方案.md) · [架构](docs/architecture.md) · [分阶段计划](docs/roadmap.md) · [开发工作流](docs/development.md)
 - 接口：[TargetState / OwnerState](docs/interfaces.md) · [ROS 接口使用手册](docs/ROS接口使用文档.md)（拍照上传、播报、停车租约、epoch 授权、主人认领、跌倒字段与 CLI/Python 订阅）
 - [方案 B 实现与验收](docs/方案B实现与验收.md) · [语音入口与回退](docs/语音入口与回退.md) · [端侧 ASR 候选实测](docs/端侧ASR候选实测.md)
-- [motion_guard](ros2_ws/src/motion_guard/README.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md) · [底盘物理串口协议](docs/物理串口协议说明.md)
+- [motion_guard](ros2_ws/src/motion_guard/README.md) · [MID360 导航接入](docs/MID360导航接入.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md) · [底盘物理串口协议](docs/物理串口协议说明.md)
 - [构建与部署](deploy/README.md) · [Foxglove](foxglove/README.md) · [原厂代码索引](docs/vendor_inventory.md) · [工作记录](WORKLOG.md) · [归档](docs/archive/README.md)
 
 ## 许可

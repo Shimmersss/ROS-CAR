@@ -37,4 +37,8 @@ ros2_ws/src/wheeltec_mic_aiui/AIUI/cfg/aiui.cfg
 /ros2_ws/radar_build/
 /ros2_ws/radar_install/
 /ros2_ws/radar_log/
+/ros2_ws/mid360_src/
+/ros2_ws/mid360_build/
+/ros2_ws/mid360_install/
+/ros2_ws/mid360_log/
 /ros2_ws/gemini_driver/

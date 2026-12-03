@@ -13,7 +13,7 @@ if [[ "${GITHUB_ACTIONS:-false}" == true ]]; then
   "$PY" -m pip install --disable-pip-version-check Pillow==10.4.0 || exit 1
 fi
 # These import rclpy; they belong to the ROS runtime checks (Docker/Jetson), not this job.
-NEEDS_ROS=(navigation_bringup/test/test_status_validation.py xfyun_speech/test/test_asr_timeout.py
+NEEDS_ROS=(navigation_bringup/test/test_status_validation.py navigation_bringup/test/test_goal_safety.py navigation_bringup/test/test_depth_obstacles.py xfyun_speech/test/test_asr_timeout.py
            voice_command_router/test/test_mode_bridge.py)
 status=0
 for dir in ros2_ws/src/*/test; do
@@ -32,6 +32,8 @@ echo "== inference gateway (fake backends, no models)"
 PYTHONPATH=. "$PY" -m pytest -q -p no:cacheprovider services/inference_gateway/tests || status=1
 echo "== recording tools"
 "$PY" tests/test_recording_tools.py || status=1
+"$PY" tests/test_demo_fall_replay.py || status=1
+"$PY" tests/test_demo_entrypoints.py || status=1
 "$PY" tests/test_entry_paths.py || status=1
 "$PY" -m pytest -q -p no:cacheprovider tests/test_robot_cpu_layout.py || status=1
 exit $status

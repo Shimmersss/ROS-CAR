@@ -14,19 +14,27 @@ def start(context):
     motion=LaunchConfiguration('motion_enabled').perform(context)=='true'
     source=LaunchConfiguration('expected_source').perform(context) or c['expected_source']
     target_frame=LaunchConfiguration('target_frame').perform(context) or c['target_frame']
+    pause=LaunchConfiguration('pause_on_fall').perform(context)=='true'
     auto=LaunchConfiguration('auto_arm').perform(context)=='true'
     recover=LaunchConfiguration('target_auto_recover').perform(context)=='true'
     linear=float(LaunchConfiguration('max_linear_mps').perform(context) or c['max_linear_mps'])
     return [Node(package='astra_body_adapter',executable='person_follower',output='screen',
-                 parameters=[{'enabled':True,'expected_source':source,'base_frame':c['base_frame'],
+                 remappings=[('/control/cmd_vel_request', LaunchConfiguration('follow_request_topic'))],
+                 parameters=[{'pause_on_fall':pause, 'fall_resume_s':float(LaunchConfiguration('fall_resume_s').perform(context)), 'enabled':True,'expected_source':source,'base_frame':c['base_frame'],
                     'performance_enabled':LaunchConfiguration('performance_enabled').perform(context)=='true',
                     'max_linear_mps':linear,
                     'distance_gain':float(LaunchConfiguration('distance_gain').perform(context)),
                     'bearing_gain':float(LaunchConfiguration('bearing_gain').perform(context)),
+                    'ackermann':LaunchConfiguration('ackermann').perform(context)=='true',
+                    'min_turn_radius_m':float(LaunchConfiguration('min_turn_radius_m').perform(context)),
                     'max_angular_rps':float(c['max_angular_rps']),
                     'target_distance_m':float(LaunchConfiguration('target_distance_m').perform(context))}]),
             Node(package='motion_guard',executable='guard',output='screen',
-                 parameters=[path,{'max_linear_mps':linear,'motion_enabled':motion,'expected_source':source,'target_frame':target_frame,
+                 parameters=[path,{'pause_on_fall':pause,
+                    'fall_resume_s':float(LaunchConfiguration('fall_resume_s').perform(context)),
+                    'max_linear_mps':linear,'motion_enabled':motion,'expected_source':source,'target_frame':target_frame,
+                    'external_max_linear_mps':float(LaunchConfiguration('external_max_linear_mps').perform(context)),
+                    'external_max_reverse_mps':float(LaunchConfiguration('external_max_reverse_mps').perform(context)),
                     'radar_required':LaunchConfiguration('radar_required').perform(context)=='true',
                     'auto_arm':auto,
                     # An auto-arming follow entry must start in FOLLOW; otherwise the guard starts IDLE.
@@ -43,9 +51,12 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('safety_config',default_value=str(Path(
             get_package_share_directory('motion_guard'))/'config/safety.yaml')),
+        DeclareLaunchArgument('follow_request_topic',default_value='/control/cmd_vel_request'),
         DeclareLaunchArgument('motion_enabled',default_value='false',choices=['true','false']),
         DeclareLaunchArgument('radar_required',default_value='false',choices=['true','false']),
         # Follow-only: arm by itself once every check passes; STOP returns to IDLE and is not undone.
+        DeclareLaunchArgument('pause_on_fall',default_value='false',choices=['true','false']),
+        DeclareLaunchArgument('fall_resume_s',default_value='3.0'),
         DeclareLaunchArgument('auto_arm',default_value='false',choices=['true','false']),
         # Brief target-gap tolerance in FOLLOW (0 = off); see motion_guard/node.py.
         DeclareLaunchArgument('target_grace_s',default_value='0.0'),
@@ -61,6 +72,10 @@ def generate_launch_description():
         DeclareLaunchArgument('performance_enabled',default_value='true',choices=['true','false']),
         DeclareLaunchArgument('target_distance_m',default_value='1.0'),
         DeclareLaunchArgument('max_linear_mps',default_value=''),
+        DeclareLaunchArgument('external_max_linear_mps',default_value='0.0'),
+        DeclareLaunchArgument('external_max_reverse_mps',default_value='0.0'),
         DeclareLaunchArgument('distance_gain',default_value='0.6'),
         DeclareLaunchArgument('bearing_gain',default_value='1.2'),
+        DeclareLaunchArgument('ackermann',default_value='false',choices=['true','false']),
+        DeclareLaunchArgument('min_turn_radius_m',default_value='0.4'),
         OpaqueFunction(function=start)])

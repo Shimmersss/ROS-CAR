@@ -1,3 +1,372 @@
+## 2026-12-03｜审查补充：guard 替换时复核急停锁存
+
+- ESTOP 文件写入失败时禁止卸载仍持有急停的 guard。已锁存时更换 guard 后复核新进程的 ESTOP 状态，复核失败进入 ERROR。新增真实 guard 进程回归，通过占用隔离锁存临时路径复现写入失败。
+- 最终代码的 Humble 双切换及急停专项通过。全量 Demo 回归曾通过，后续复跑既有的 guard 请求调度测试间歇性失败。同一镜像对照 `f831c3e` 原 guard 已复现相同的 `request_timeout` 与时间戳问题，记录到注入阻塞期间虚拟机内合成请求发送间隔超过 200 ms。保留失败日志及诊断时序，未调整时效阈值或跳过测试。
+- Jetson 在同一隔离域重新单任务构建 demo_motion。验证写入失败时保持原 camera guard 的 ESTOP，随后正常锁存并跨 camera → lidar → camera 保持。全程运动关闭，858 条最终指令均为零。已撤掉临时测试单元、测试锁存文件和构建目录，保留证据，确认正式服务主进程和 current 指向。
+
+## 2026-12-03｜N5：准备 PR #34 审查及 Jetson 隔离验证
+
+- 更新 README、AGENTS.md、Demo 文档与 ROS 接口说明，记录 Demo 和 MID360 导航一起提交至 main、按需切换的入口及现行按键。历史验证记录保留。审查 Markdown 新链接、ROS 包清单和 Git 差异。
+- 白名单先预览后同步至 `/home/wheeltec/ROSCAR-switch-20261203`。复用板上 ROS、MID360、Gemini 和 Foxglove 环境，单任务原生构建 motion_guard、navigation_bringup、demo_motion、gamepad_teleop。核对本机和板端关键源码 SHA-256。隔离使用 ROS 域 191、仅本机 DDS、独立 systemd 单元和急停路径，关闭运动，不启动底盘、语音和手柄读取。
+- 启动 camera guard 后切 lidar，并用真实 MID360 扫描启动建图栈和 Nav2，确认 Smac 规划器 active。现场扫描触发 `obstacle_in_stopping_envelope`，NAVIGATION 和 ROS_CONTROL 的授权均未建立。STOP 保留导航，显式 IDLE 卸载并切回 camera。导航复验采集 2,095 条最终速度均为零。补齐隔离目录依赖后，PERCEPTION 可启动、IDLE 可卸载，357 条最终速度均为零，两个试验中 `/cmd_vel` 和 `/control/state` 发布者各最多一个。Gemini 驱动发现 0 台设备，板端验证仅覆盖进程和切换，现场跟随、实际手柄和导航运动待验收。
+- 停止全部隔离单元，清理临时构建目录与试验环境文件，保留隔离源码、安装和验证日志。核对 `ROSCAR-current` 仍指向 `ROSCAR-demo-20261016`，`roscar-robot.service` 主进程未重启，板端私有 `robot.env` 沿用原文件。PR #34 本轮转为可审查，服务切换和合并仍须另行授权。
+
+## 2026-12-03｜N4：Humble 双切换合成回归
+
+- 新增独立 ROS 域回归，使用真实 guard 进程、真实调度器和手柄节点，以及合成相机/扫描/速度输入。覆盖跟随 → 手柄 → 跟随 → 导航 → 手柄 → 导航 → B → IDLE，逐步检查唯一速度出口、切换零速、旧 epoch 拒绝、模块保留、lidar 手动高档上限与原始导航时间戳。追加导航发布者冲突、接管期间模块退出及扫描故障保持、guard 断开期间 BACK、跨 guard 的 ESTOP 锁存和 guard 意外退出。
+- 首轮发现独立 `/clock` 到达偏差可触发既有未来戳保护，测试改用容器内跨进程共享的单调时钟，保留既有手柄回归的主动回拨用例。另修复 camera guard 换回时仍选中未授权 FOLLOW 的问题，新 guard 在加载模块前也确认 STOP / IDLE。导航扫描退出会锁存 FAULT，回归显式复位后才更换配置。
+- 接入 `scripts/test_demo_container.sh` 和 `scripts/ci_unit_tests.sh`。本机纯 Python CI 通过。Humble 构建 15 个包、双切换合成回归和既有 Demo 回归通过，估计配置 launch 检查确认拆分前后使用相同 lidar guard 参数。早期失败与复验日志保留在 `artifacts/demo-validation/`。容器为合成输入，板端验证另见 N5。
+
+## 2026-12-03｜N3：运行时执行双切换与手柄交接
+
+- 接通 `switching.plan()`，用同一个速度门面管理 FOLLOW、NAVIGATION、ROS_CONTROL 和普通停车。切换先切断转发并确认 STOP，必要时卸载模块和替换 guard，再用新 epoch 显式授权。FOLLOW 交还可沿用仍在保留期的主人，导航交接取消旧目标。导航速度原样转发，多发布者停车。
+- `/robot/state` 新增 module、guard、source、authority_epoch。手柄入口启用 LB+X / LB+Y。B 保留导航，显式 IDLE 卸载并回 camera。BACK 由常驻门面转交 guard，覆盖 guard 替换的服务空窗。现有 FAULT 在显式复位前阻止换 guard，避免通过替换进程清除故障。
+- 手柄上限取当前 guard 公布的 EXTERNAL 上限及当前转弯半径。保留模块异常退出时，ROS_CONTROL 也停车。最小审查包含纯 Python CI、Bash 与 Python 语法、差异检查。真实 ROS 进程的切换回归见 N4。
+
+## 2026-12-03｜N2：接入独立导航模块与 lidar guard
+
+- `navigation.launch.py` 增加默认开启的 `with_guard`。关闭后仍校验外参与安全配置。Demo 导航模块独立启动 MID360、定位或建图、Nav2 和速度适配器，速度进入运行时门面。拆分后的 lidar guard 与独立导航入口调用同一参数函数。估计外参、停车参数和 `allow_infinite_clear` 沿用用户指定配置。
+- 最小审查：Humble 导航镜像单任务构建 navigation_bringup 及依赖，两个 launch 的参数枚举通过。构建输出包含 VM 时钟偏差警告，命令最终退出 0。Bash、Python 语法及差异检查通过。构建与参数枚举证据保留于 `artifacts/demo-validation/n2-launch-20261203.log`。
+
+## 2026-12-03｜N1：独立管理 Demo guard
+
+- 按需运行时通过与整机服务绑定的临时用户单元 `roscar-demo-guard.service` 启动 camera guard。启动前核查 `/cmd_vel` 和 `/control/state` 无发布者，沿用 `XDG_STATE_HOME` 下的急停锁存，并保留原跟随及高速档参数。guard 异常退出、状态超时或发布者数量异常后关闭转发并进入 ERROR。lidar 配置随 N2 接入。
+- 最小审查：demo_motion 32 项纯 Python 测试、Bash 语法、Python 语法与 Git 空白检查通过。ROS 进程切换及跨 guard 急停凭据验证安排在 N4。
+
+## 2026-12-03：导航 / 跟随双切换框架
+
+- 用户要求把导航并入主分支、做导航与跟随的双切换并让手柄随时接管，随后说明只搭框架、实现交给 Codex。用户选择 demo 分支连同导航一起并入 main，手柄接管时保留正在运行的感知或导航模块、之后可交还。
+- 新分支 `claude/nav-follow-switch`：先提交导航入口手柄与估计配置（`5b2d92c`）；再把车上正在运行、但只存在于 ROSCAR-demo 工作区未提交改动里的手柄高速档、guard/调度器 EXTERNAL 限速和串口写帧诊断作为 `2e8aae1` 带进来，与导航手柄的 `follow_mode` 参数合并了冲突。ROSCAR-demo 工作区本身没动。
+- 框架：`demo_motion/switching.py` 纯函数给出每次切换的步骤（模块、唯一 guard 的 camera/lidar 配置、授权、速度来源），停 guard 总在起 guard 之前，授权总在最后；手柄新增默认关闭的 `navigation_button`。运行时仍拒绝 NAVIGATION，开机行为不变。设计与 Codex 任务 N1–N5 见 `docs/demo/导航跟随双切换设计.md`。
+- 验证：switching 单测 11 项、手柄单测 20 项、demo_motion/motion_guard 单测通过；只有纯 Python 测试，没有 ROS 容器回归、编译或上车。没有合并 main，没有部署或切换车上服务（等 Codex 完成 N1–N4 后再按 N5 做）。
+
+## 2026-12-03：导航入口接手柄，估计配置打开限制
+
+- 用户要求把手柄接进导航入口、打开 `allow_infinite_clear`，外参、车体尺寸、转弯半径、刹车距离先用占位并打开限制，按 URDF 估计，以后再补实测。新增包内 `mid360_estimate.yaml`、`safety_estimate.yaml`（标注“估计，非实测”），导航入口默认改用它们并默认开启矩形规划轮廓；原 `mid360.yaml` 与 motion_guard `safety.yaml` 仍全部未确认。URDF 推得轴距约 0.143 m、转向限位 0.39 rad、后轴最小转弯半径约 0.35 m（软件仍用 0.4 m）；车身框没有照搬 URDF 裸底盘（约 ±0.095 m），而是按点云中雷达左侧约 0.25 m 内的自车回波取 0.5×0.5 m，与扫描裁剪一致。反应时间 0.86 s、减速度 0.5 m/s² 为猜测；guard 停车圆盘约 0.64 m，规划轮廓约 1.1 m 见方。
+- 新增 `demo_motion nav_runtime`：导航入口在 `NAV_GAMEPAD=true`（默认随 `DEMO_GAMEPAD`）时作为唯一 `/chassis/cmd_vel` 发布者，提供 `/robot/*`，模式 IDLE / ROS_CONTROL / NAVIGATION，各自显式申请 EXTERNAL 并绑定新 epoch；速度适配器改发 `/navigation/cmd_vel_request`，只在 NAVIGATION 原样转发；目标点导航节点按 `runtime_state_topic` 只在 NAVIGATION/ACTIVE 且 epoch 一致时接受目标。手柄新增 `follow_mode` 参数，导航入口映射 LB+Y 为 NAVIGATION。运动仍需 `MOTION_ENABLED=true`，不自动授权。
+- 验证：纯 Python CI 除推理网关一次 socket 超时外全部通过，该测试单独重跑两次通过（未改动）；新增估计配置单测（含 guard 盲区规则、0.234 m 自车回波被裁剪），首轮发现 `reaction_s: 0.85` 因浮点小于 0.3+0.55 会让 guard 拒绝启动，改为 0.86。Humble 容器中新回归 `tests/test_nav_gamepad_runtime.py`（真实 guard、nav_runtime、手柄、目标点导航节点，合成 `/joy` 与模拟适配器）连续 3 次通过，原 Demo 手柄回归通过；Nav2 镜像按估计配置展开 `navigation.launch.py` 通过。日志在本机 `artifacts/nav-gamepad/`。估计值不能当作标定或制动验收。
+- 板端隔离部署（用户要求“同步到车上”）：按白名单同步到 `/home/wheeltec/ROSCAR-nav-gamepad-20261203`（`DEPLOYED_COMMIT` 记源提交 874f3c4 + 未提交差异摘要），底包沿用 `ROSCAR-demo-20261016/install`，MID360 overlay 链接已有导航隔离目录的构建；Jetson 上单任务构建 navigation_bringup、demo_motion、gamepad_teleop、offline_voice 成功。没有改 `ROSCAR-current` 或 `roscar-robot.service`（current 仍指向 demo 部署，其 robot.env 含手柄高速档等不在本分支的改动）。
+- 板端运动关闭验证（域 190、无底盘、无语音、无 Foxglove、`NAV_GAMEPAD=true`）：全部节点启动；guard 实际参数为估计值（三项确认与 `allow_infinite_clear` 为 true、motion_enabled false、0.5×0.5 m、反应 0.86 s、base_link）；适配器输出 `/navigation/cmd_vel_request`、R=0.4，目标点导航节点读 `/robot/state`；`/chassis/cmd_vel` 唯一发布者为 `nav_runtime_manager`；`/robot/state` 起始 IDLE，申请 ROS_CONTROL/NAVIGATION 均因 `motion_not_ready:scan_timeout` 被拒，FOLLOW 不触发切换，`/cmd_vel` 为零。当时 MID360 驱动 bind 失败（雷达未接通），`/dev/input/js0` 不存在（手柄未插）。这只是启动与参数验证，不是导航、手柄或实车验收。
+- 验证中发现：Ctrl-C 与监督进程各发一次 INT 时，第二个信号会打断入口的清理，留下 nav_runtime、手柄、点云记录和 MID360 扫描进程（已手动清掉）。清理改为期间忽略 INT/TERM；板上复测连续两次 INT 后 1 秒内无残留，`roscar-robot.service` 全程保持运行。
+
+## 2026-12-02｜车载手柄 ROS_CONTROL 试运行与正式接入
+
+- 用户要求检查车上手柄并接入 ROS。板端（Wi-Fi 192.168.2.172）识别 Xbox 360 兼容手柄 413d:2104（xpad 8 轴/11 键，`/dev/input/js0`），`ros-humble-joy` 已装；只读读取 js0 静止值，未启动任何节点或运动。试运行前核对开机服务运行本 demo 运行时，guard IDLE/DISARMED，`/chassis/cmd_vel` 唯一发布者为调度器。
+- 厂商 `wheeltec_joy` 直接发布 `cmd_vel` 会绕过 guard，未采用。新增 `gamepad_teleop`：LB+START（摇杆回中）调用 `/robot/set_mode ROS_CONTROL`，接管后发布 `/robot/cmd_vel`，按住 LB 才输出非零速度，右摇杆按 0.4 m 半径曲率转向（零速不转），B 调 `/robot/stop`，BACK 调 `/control/estop`；`/joy` 中断 0.5 秒或调度器离开 ROS_CONTROL 即发零/释放，发布者仅在接管期间存在。不改 guard、调度器或限速。
+- `run_demo_runtime.sh` 新增 `DEMO_GAMEPAD`（默认 false），作为可选模块启动，退出不重启核心；接口文档补 3.1 节，项目自检登记新包。曾在旧分支 `codex/onboard-integration-20261013` 试做 guard TELEOP 来源，发现板端运行 demo 后已全部撤回，旧工作区无残留。
+- 软件验证：手柄纯逻辑单测和结构检查通过。Humble 容器内 guard、调度器和手柄节点的合成回归（`tests/test_demo_gamepad_runtime.py`）连续 3 次通过。此前 5 次中有 1 次在 B 停车后第二次进入 `ROS_CONTROL` 时，调度器返回成功，guard 随后处于 `FAULT` 并停车。原始日志 `artifacts/demo-validation/gamepad.log` 未记录故障原因。补充故障诊断输出后的 3 次回归未复现。正式接入前复跑原用例捕获到 `request_timestamp`。原故障在第二次授权成功后约 6 ms 与 Colima 校时重合（日志记录偏差约 128 ms），新捕获的同类故障期间也有校时（约 107 ms）。用例改用同进程共享的单调 ROS 时钟，并另行回拨 130 ms，复现 guard 拒绝未来戳、输出归零、恢复时钟及普通 STOP 均不会清除锁存。回归已接入 `scripts/test_demo_container.sh`。没有改变板端时钟、guard 的时效检查或授权逻辑。
+- 正式接入提交前审查：Humble 构建 11 个相关包并检查已安装的 launch 参数，全量纯 Python CI、结构检查及 Git 差异检查通过。单调时钟首次试跑仍出现一次 `request_timestamp`，缺少当帧龄期诊断，未确定同因。此后加诊断连续 8 轮、还原原版 guard 后连续 5 轮手柄回归均通过，每轮含预期的回拨停车。保留失败及复验日志于 `artifacts/demo-validation/gamepad-*-20261202.log`。
+- 现场试运行：在板端 `/home/wheeltec/gamepad-trial/` 手动启动 `joy_node` 和手柄节点，接入已运行的 demo 调度器。用户确认 LB+START 接管、按住 LB 行驶、松开 LB 归零、B 停车退出。最终 `/cmd_vel` 指令前进 0.15 m/s 时，`/odom` 为 0.14～0.15 m/s，后退指令 −0.10 m/s 时里程计约为 −0.10 m/s。右摇杆横向为 `/joy` 轴 3，满舵角速度指令绝对值约 0.34～0.375 rad/s，受 0.4 m 软件最小转弯半径约束。里程计角速度在无转向指令时也有波动，前进转向方向和倒车时的转向符号仍需现场目测，机械转弯半径仍待 T1.6 标定。
+- 正式接入：手柄实现与测试提交 `432a09c` 已推送 demo 分支。先通过 `/robot/stop` 确认 guard 回 IDLE/DISARMED，再停止 `/home/wheeltec/gamepad-trial/` 的临时手柄进程组。仅将该提交的手柄包及启动脚本同步到 `/home/wheeltec/ROSCAR-current`，在 Jetson Humble 构建并装入现有 `install/`，校对部署脚本和节点源码的 SHA-256。板端私有 `robot.env` 已启用 `DEMO_GAMEPAD=true`，原配置与安装入口备份在板端私有目录。
+- 重启验收：`roscar-robot` 已启用且运行，进程从 1639 切到 26980。ROS 图中只有一组 `joy_node` / `gamepad_teleop`，收到真实手柄 `/joy`（8 轴、11 键），空闲时 `/robot/cmd_vel` 零发布者、`/cmd_vel` 只有一个发布者，采集的 65 条最终速度均为零，guard 为 IDLE/DISARMED，调度器为 IDLE。证据见 `artifacts/demo-validation/gamepad-board-20261202.log`。这是服务重启验证，前进转向方向与倒车转向符号由用户现场确认。
+- 补充审查：已有 guard 调度回归在 Colima 系统时钟下也遇到 `request_timestamp`，改用稳定时钟复验通过。已有调度器回归第一次在释放模拟节点时遇到 rclpy InvalidHandle，重跑通过。相关日志保留。清理了本次诊断容器与板端临时构建目录，保留正式安装、源码、试运行日志及部署备份。
+
+## 2026-12-02｜现场手柄前后响应测量
+
+- 板端只读同步采集 `/joy`、`/robot/cmd_vel`、`/chassis/cmd_vel`、`/cmd_vel`、`/odom`，统一按板端单调接收时间比对。用户操作 3 次前进、3 次倒车，摇杆均满量程。首轮由静止起步，随后多为车未停稳即换向。guard 全程 ARMED_MANUAL，未报告故障。原始证据见 `artifacts/demo-validation/gamepad-latency-live-20261202.jsonl`。
+- 以摇杆越过死区到同方向速度达到 0.005 m/s 为起点判据，摇杆到最终速度指令约 79～114 ms，最终指令到同方向里程计约 0.54～1.19 s。首轮静止前进为 98 ms + 743 ms。回中后最终速度归零约 60～106 ms，里程计回零约 0.64～0.90 s。检查 `/odom` 唯一发布者为 `wheeltec_robot`，数据约 20 Hz，尚未单独测量串口写帧、下位机处理、电机响应与反馈延迟。
+- 手柄前进/后退上限为 0.15/0.10 m/s，无档位切换按键。实测最终输出达到两项上限。仅采集和核对数据，无运行配置、软件或服务变更。
+
+## 2026-12-02｜底盘串口写帧时序诊断
+
+- 增加可选 `/chassis/serial_tx`，在底盘完整串口写入返回后记录时间戳与线上实际量化速度。默认关闭，best-effort 发布。只观测成功写入，包含看门狗零速帧。写成功表示主机串口写操作完成，下位机接收和执行由后续测量确认。保留原速度限幅、发送周期、看门狗和授权。
+- Jetson 用独立临时目录编译三个底盘包，板端停车并确认 IDLE/DISARMED 后，备份并更新原底盘驱动和启动入口，私有环境启用 `CHASSIS_SERIAL_TX_TRACE=true`，重启 `roscar-robot`。只读验收收到真实零速写帧，唯一最终速度发布者，guard IDLE/DISARMED，启动现场采集。构建和部署证据保留，清理临时构建目录。更新接口 3.2 节和厂商来源清单。
+
+- 本轮现场取得 6 段可配对满量程输入，判据为摇杆越过死区以及同方向速度达到 0.005 m/s。摇杆到最终指令 71～104 ms，最终指令到串口完整写入 3～47 ms，写完成到车端里程计同向起报 252～1164 ms。两次静止前进从写入到里程计为 252/658 ms。四次未停稳换向为 800～1164 ms，混有原方向减速；本轮没有从静止倒车的有效样本。反馈直接来自底盘串口，Jetson 发布的线速度仅作单位转换和比例修正，采样仍无法从下位机测速/回传中分离机械起转时间。
+- 回中至最终指令归零 67～101 ms，至串口零帧 89～148 ms，至里程计接近零 549～854 ms。采集期间 guard 无故障。保留主采集 `artifacts/demo-validation/serial-latency-live-20261202.jsonl`，无现场视频。没有调参；串口诊断板端仍开启。
+
+## 2026-12-02｜STM32 下位机固件与调参只读核查
+
+- Jetson 运行参数为 `mini_akm`、115200、命令及反馈看门狗各 0.5 s、线速度限幅 0.2 m/s、里程计 X 比例 1.0。运行节点和基础 11/24 字节协议没有 STM32 版本读取、速度 PI、起步补偿、减速斜坡或换向等待的调参字段。USB 的 1a86:55d4 / 0443 是 CH343 串口桥标识。实物历史 OLED 为 Akm，控制板硬件版本和 STM32 当前固件版本待确认。
+- 对照 09-14 记录，曾核对的 C30D 2.0 GMR 固件列出 Mec、4WD、MecV、4WDV，基础协议匹配，但缺少实物 Akm 分支，不能用于确认本车参数。[轮趣 Mini 系列手册 V3.5 第 16 页](https://static1.squarespace.com/static/5e76e0c52a318c0c1a850442/t/629ecb41f4ccbd019090c07e/1654573983116/2.STM32%C2%A0Moving%C2%A0Chassis%2BDevelopment%2BManual_Mini%2BSerial_2021.04.01.pdf#page=16) 记载 MiniBalance 蓝牙调试可读取/调整车速和速度 PI，第 41 页示例为编码器闭环增量 PI。已查资料未给出本车的起步阈值、减速方式和换向等待，也未确认本车是否支持相同蓝牙调参入口。
+- 复查主采集的四次未停稳换向，以反向帧写完为起点，里程计第一次进入 |v| < 0.02 m/s 约 0.30～0.47 s，其后约 0.50～0.80 s 才达到反方向 0.02 m/s。这两个区间是反馈特征，不能反推固件内有固定等待。只读核查了源码、公开手册、串口桥身份和 ROS 参数，未打开占用中的串口、未发送底盘帧、未改板端配置或固件。
+
+## 2026-12-02｜手柄高档上车配置
+
+- 按用户确认，遥控低档前进/倒车上限保持 0.15/0.10 m/s，高档设为 0.50/0.30 m/s。已接管、两摇杆回中时按住 LB 点按 RB 切档。退出和重新接管回低档。高档配置默认关闭，板端私有配置显式启用。调度器和 guard 分别校验前进/倒车速度，物理串口上限为 0.50 m/s。FOLLOW 和相对运动各自仍限 0.20 m/s。未更改加速、角速度、急停、看门狗或 STM32 固件。
+- 最小审查：全量纯 Python CI 通过。Humble 容器构建 11 个相关包，实际 guard、调度器和手柄节点的隔离 ROS 回归连续 3 轮通过，含未回中禁止升档、最终前进 0.50/倒车 0.30、松开归零、重新接管低档、掉线、STOP、时钟回拨和 ESTOP。Jetson 构建三个更新包通过。
+- 板端切换前 STOP 后发现旧 guard 有 `request_timeout` 锁存，原因未定。只读确认请求、串口帧、最终指令与底盘反馈持续为零且新鲜超过 2 秒后，调用显式故障复位回 DISARMED。保留回退备份并重启服务。确认仅一组手柄节点、guard IDLE/DISARMED、唯一最终速度发布者、16 条最终指令和 39 条实际串口帧为零，实际启动参数与限速逐项对照。未发送实车非零指令，最高档实际速度、停车距离和换向表现待现场验收。构建和验证日志见 `artifacts/demo-validation/gamepad-high-gear-*-20261202.log`，临时构建目录已清理。
+
+## 2026-12-02｜高档车速和松开 LB 现场测量
+
+- 只读采集完整 95.6 秒，包括摇杆、手柄与调度器请求、最终速度、串口写帧及里程计。实车高档最终/串口速度达到前进 0.500、倒车 −0.300 m/s，里程计峰值分别为 0.494、−0.307 m/s。较长的前进及倒车样本末 0.4 秒里程计速度中位数为 0.485、−0.301 m/s，此为车载里程计反馈。
+- 完整停车窗口取得一段倒车样本，松开 LB 前里程计约 −0.288 m/s。该次先回中，最终指令在松开 LB 前约 23 ms 已为零。松开 LB 后 15 ms 串口写出零帧，之后里程计在松开 LB 后约 1.12 s 进入 |v| ≤ 0.005 m/s 且持续至少 0.30 s。其他有车速的松手样本很快重新按住 LB，未形成可单独计时的前进停车样本。现场退出后 guard IDLE/DISARMED，全程无故障。
+- 对照符号、峰值、停稳窗口及最终状态。保留原始 `artifacts/demo-validation/gamepad-high-gear-live-20261202.jsonl`，本轮无控制参数或服务变更。
+
+## 2026-11-01：内存性能优化说明与当前进度汇总
+
+- 按用户要求新增 `docs/demo/内存性能优化与进度.md`，结合 `61d6de8` 源码及既有记录整理按需加载、systemd cgroup 完整卸载、仅 RGB 采集、语音常驻边界、深度小洞数组/统计优化、VitTrack FP32 TensorRT 缓冲复用和完成唤醒机制。
+- 汇总 10-19 可用内存 2.2→3.8 GB、深度 7.34→5.56 ms、VitTrack 16.08→7.95 ms、离线总处理 140.26→123.62 ms 及静止结果年龄 127.08→88.38 ms，逐项注明测试条件，不把历史快照或静止/离线改善当作当前在线状态、固定内存收益或运动效果因果证明。补充 10-20 收音恢复与最后服务核对结果，明确今天未连接小车。
+- 更新任务清单顶部最新状态和根/demo README 索引，区分早期计划与当前入口/速度/目标宽限；保留面诊模型、旧上传 404、T1.6 标定、量化场景、切换内存压力及断电开机验收待办，可选功能不误记为必须交付。未改变长期规则，无需更新 AGENTS.md。
+- 本轮只更新 Markdown；最小审查核对源码/历史数字、相对文件链接、Git 空白和改动范围。未执行编译、CI、实车运动或服务重启，不宣称新增运行时验证。没有新环境/下载/构建产物，源码与验证证据保留；仅 demo 工作区，main 不动。
+
+## 2026-12-02：Demo 开机入口接入 MID360 导航
+
+- 合入 PR #33 导航后端；Demo 入口默认仍启动按需模式，显式 `ROBOT_MODE=navigation` 改走共享导航入口，独立使用 `NAV_MOTION_ENABLED`（默认 false）。两者与固定跟随整机共用进程锁，切换由整机服务重启完成。
+- 验证开机脚本的模式分派、导航运动默认关闭与非法模式拒绝。软件回归与板端隔离验证见下方导航记录；当前 Demo 板端服务未切换。
+
+## 2026-12-02：PR #33 导航后端与停车回归
+
+- small_gicp 在配准通过收敛、内点数、比例与残差门限后才输出有效地图定位。失败、断流和重新设初值撤销有效性；两个导航任务同时检查独立的配准证据时间和 TF。目标点导航绑定 guard 授权 epoch，涵盖已排队、异步接收和执行中的旧目标。
+- 整机导航语音保留 STOP/DISARM/ESTOP 路径，关闭语音速度适配器及语音授权。速度适配器只在首次非零速度前沿用有界零速规划等待，首次运动后命令失效仍正常锁存。新增默认关闭的 Gemini 深度障碍标记与矩形 Nav2 轮廓，以及可配置实测最小转弯半径。guard 的扫描和停车包络保持原有算法。整机入口互斥，支持不连接底盘的运动关闭验证。
+- Mac 全仓纯 Python CI 通过。Humble 容器修正固定的 `map→odom` 测试夹具和 DDS 授权时序后，实际 Smac、RPP、目标点导航授权、取消归零及 AMCL 跑通。导航包新增回归覆盖三类旧目标、配准失效及深度投影与时间戳。
+- Jetson 在隔离目录以单任务原生构建 small_gicp 和导航包。运行真实 small_gicp + 合成点云确认初始无效、拒绝、断流和恢复。另用真实 MID360 静止保存 104×170 栅格和 14,398 点 PCD，在运动关闭、无底盘、无语音的隔离入口读取有效配准、最终速度为零；通过临时解包官方 ARM64 OMPL 解决该次 Smac 加载，系统包和现有 demo 服务未改。
+- 正式服务依赖升级及部署、实测外参、转弯/制动参数、移动重建地图和现场避障待验收；默认关闭 Gemini 深度与矩形轮廓。车端回归的虚拟外参仍仅供静止验证。
+
+## 2026-12-02：Nav2 改为阿克曼，视觉跟随 / 导航二选一（框架）
+
+- 用户要求把导航改成适配阿克曼底盘，并让视觉跟随和导航可以只开一个以节省资源；导航模式选“去指定地点”（不需要相机）。用户中途说明：只搭框架，后续交给 Codex。
+- **Nav2 规划控制**：全局规划改为 Smac Hybrid-A*（DUBIN，只前进，最小转弯半径取启动参数 `min_turn_radius_m`，默认 0.4）；局部控制改为 RegulatedPurePursuit（不原地转、不倒车）；到达只按位置判定。`velocity_adapter` 新增 `ackermann_limit` 兜底：|ω| ≤ |v|/R 且不超过最大角速度，|v|≈0 时 ω 置 0，只输出平面速度。
+- **目标点导航**：`navigation.launch.py` 新增 `task:=goal`、`min_turn_radius_m`、`emergency_kws_required`。新节点 `goal_navigator` 只在 guard 处于 ARMED_MANUAL/EXTERNAL 时接受 `/navigation/goal_pose`；里程计、定位或授权失效时取消目标并锁存故障，`/navigation/cancel_goal` 清除。goal 模式下速度出口为 `/chassis/cmd_vel`（base_link），guard 的 base_frame 改为 base_link，launch 静态发布 base_footprint→base_link。原 `task:=follow` 不变。
+- **二选一入口**：`run_robot_onboard.sh` 新增 `ROBOT_MODE=follow|navigation`，默认 follow，行为不变。`scripts/run_navigation_robot.sh` 启动底盘、MID360 目标点导航、可选语音和 Foxglove，不启动相机、感知和跟随器；与 `start_project.sh` 共用同一把锁。Foxglove 布局的 Publish pose 指向 `/navigation/goal_pose`。
+- **验证**：
+  - 本机纯 Python CI 通过（新增阿克曼约束和目标点校验测试）。
+  - 容器测试 `test_navigation_stack.py` 增加了 Smac 路径约束、RPP 只前进且不原地转、goal 任务 EXTERNAL 授权与取消归零的断言。本机 Docker 实跑结果：首轮因本地 `launch/__pycache__` 被 `setup.py` 的 glob 收进 data_files 而编译失败，已改为只收普通文件；第二轮单元测试 33 项通过，SLAM 通过，**Smac Hybrid-A* 路径绕墙、无尖点且满足 R=0.4 m 的断言通过（59 个位姿）**。随后 NavigateToPose 失败：控制器缓存里 `odom→base_footprint` 与 `map→odom` 都停在发目标前约 4.6 s，RPP 报 TF 外推后误判到达，20 s 内没有原始速度输出。原 DWB 版本的同一夹具是通过的，疑似夹具 TF 中断或时序问题，没有定论，交给后续排查；goal 任务的端到端断言因此还没跑到。
+  - 板上隔离域 183（真实 MID360、虚拟外参、运动关闭、无底盘）：RPP 控制器创建成功，guard base_frame=base_link，适配器半径 0.4、输出 `/chassis/cmd_vel`，base_link TF 存在，goal_navigator 在未授权时拒绝目标。
+  - **Smac 在板上加载失败**：缺 `libompl.so.18`（ros-humble-ompl 1.6.0 与 smac 1.1.20 不匹配），planner_server 未激活，待用户 sudo 升级 ompl。
+  - 测试结束无残留进程，demo 服务保持 active。
+- **未做**：`ROBOT_MODE=navigation` 整机没有在板上启动；实车 RPP 参数、真实转弯半径、footprint 和 demo runtime_manager 接入均待后续开发（交接清单见 `docs/MID360导航接入.md`）。
+
+## 2026-11-30：导航雷达换成 MID360
+
+- 用户装好 MID360 并接到 Orin 网口，要求把导航换成 MID360，资料来自 NAS `mid360导航`（pb2025_sentry_nav）。只迁入驱动、Point-LIO、small_gicp_relocalization 和 small_gicp 源码到 `mid360_vendor`（COLCON_IGNORE + SOURCE_MANIFEST）。两处本地补丁：去掉 Humble 不支持的 `USE_SCOPED_HEADER_INSTALL_DIR`；把自带 SDK 动态库安装进 overlay。全向控制器、云台坐标、地形分析没有引入，规划控制仍是 NavFn + DWB + follow_goal + motion_guard。新增 `scripts/build_mid360.sh`，构建独立 overlay，不需要 sudo，不联网。
+- `navigation_bringup` 默认 `lidar:=mid360`，N10P 链保留为 `lidar:=n10p`（原容器测试已显式加上该参数）。新增四个节点/模块：
+  - `lio_odom_bridge`：唯一的平面 `odom→base_footprint`、`/navigation/lio_odom` 和 odom 系点云；高度、倾角、跳变超限即锁存停发。
+  - `mid360_scan`：只用静态外参；裁掉车体回波，按高度带出 1° LaserScan，空格为 +inf。
+  - `cloud_map_recorder`：体素点云地图，保存时拒绝覆盖已有文件。
+  - `mid360_core`：纯 numpy 的坐标、时钟、扫描、PCD 和 CDR 计算。
+
+  建图时 map→odom 为单位变换，SLAM Toolbox 只做栅格化；定位时用 small_gicp 对齐 `.pcd`。MID360 模式下 guard 默认检查 `/scan`，`allow_infinite_clear` 仍为 false。安装外参未确认时导航入口拒绝启动。`follow_goal` 新增 `odom_topic` 参数（默认 `/odom`，行为不变）。保存脚本会同时保存 `.pcd`。
+- 实机网络：用 Livox SDK2 广播发现雷达，SN 47MCN7Q0034902，IP 192.168.1.102。用户在板上执行 nmcli，加了 192.168.1.50/32 和到雷达的主机路由，原 192.168.100.2 保留；ping 2–3 ms。
+- 真实雷达测试，在隔离目录 `~/ROSCAR-mid360`、ROS 域 183，运动关闭，不接底盘：
+  - 驱动：点云 10 Hz、约 2 万点/帧；IMU 200 Hz，静止加速度 (0.004, −0.012, 0.998) g。
+  - 地面拟合：雷达光心离地约 0.086 m，横滚 −0.15°，俯仰 −0.44°（单次估计）。
+  - 静止 60 s：LIO 与 bridge 9.9 Hz，时间戳延迟约 57 ms，漂移 3 mm / 0.08°；`/scan` 10 Hz，360 格中 316 格有回波。
+  - 首轮问题与修正：Point-LIO 不降采样时里程计约 1 kHz，导致误报跳变，改为每帧发布，跳变检测改用至少 50 ms 前的参考样本。两个 Python 节点各占约 35–45% CPU，改为原始 CDR 订阅点云，并用点云的逐点绝对设备时间代替 200 Hz IMU 校时，降到约 10–12%。CDR 编解码已与板上 rclpy 序列化交叉验证。
+  - 完整建图模式：TF 链、`/map`、代价地图正常，`save_navigation_map.sh` 写出栅格和约 2.5 万点的 `.pcd`。
+  - 定位模式：small_gicp 载入地图，静止时 map→base 约 1 cm，没有出现不收敛告警。
+  - guard 读回参数：`radar_required` true、`scan_frame` mid360_scan、`allow_infinite_clear` false。
+  - ComputePathToPose 失败：最近回波 0.23 m，小于由 safety 配置推出的约 0.77 m 机器人半径，原因是测试外参 x/y/偏航为占位值，车体回波没被裁掉。
+  - 以上测试使用的外参只写在 `/tmp` 的诊断配置里，仓库中仍为 `confirmed: false`。
+- 环境问题：板上 Nav2 lifecycle_manager 缺 `libdiagnostic_updater.so`（diagnostic_updater 4.0.2 与 Nav2 1.1.20 不匹配），所有 Nav2 入口都受影响。本轮测试先手动切换生命周期绕过。之后用户在板上执行了 `sudo apt-get install --only-upgrade ros-humble-diagnostic-updater`（4.0.2→4.0.7）；复测建图模式时 lifecycle_manager 自动报告 Managed nodes are active，lio_odom 9.0 Hz、`/scan` 10.0 Hz，启动阶段局部代价地图等待 odom TF 约 4 秒；测试期间 demo 服务保持 active，结束后无残留进程。
+- 事故：19:55 板上用两个并行任务编译 Point-LIO 时内存耗尽，OOM 杀掉了 demo 服务 `roscar-robot.service` 的离线 ASR，服务进入 failed。没有自动重启（该服务会开运动跟随）；20:35 按用户明确要求 reset-failed 后重启：服务 active，底盘、guard、跟随器、runtime_manager、录音、ASR、路由、TTS 进程均已起来，日志无报错。之后的板上编译改为单任务。
+- 虚拟外参与 Foxglove：用户要求先用虚拟值联调。板上私有配置 `~/.config/roscar/mid360.yaml`：z/横滚/俯仰来自地面拟合，x/y/偏航为 0，并标注“非实测”；仓库默认配置仍为 `confirmed: false`。新增 `foxglove/mid360-navigation-layout.json` 和 `scripts/run_mid360_view.sh`：在独立域 183 中运行建图（运动强制关闭）和 bridge，脚本拒绝使用域 182，e-stop 锁存文件单独一份，端口被占用时拒绝启动。datasource、`connect_foxglove_roscar.sh` 默认地址和文档中的地址改为 Wi-Fi 192.168.2.172。板上隔离目录的 `tools` 链接到 demo 部署的 foxglove-root。已在板上后台启动（pid 文件 `~/ROSCAR-mid360/mid360_view.pid`）：Mac 经 Wi-Fi 用 `foxglove.sdk.v1` 连接，`/livox/lidar/pointcloud`、`/scan`、`/map`、`/tf`、`/navigation/lio_*`、`/control/state`、`/navigation/state`、`/local_costmap/costmap` 均已发布，实测点云 10 Hz（约 5 MB/s）、scan 9.8 Hz、tf 9.8 Hz、map 1.2 Hz。期间 demo 服务一直 active。协议层确认数据在传输；随后用户确认在 Foxglove 中看到了点云和地图（虚拟外参，车体对齐未核对）。Mac 的 `~/.ssh/config` 中 `roscar-wifi` 仍指向旧 IP，没有修改。
+- 本机：纯 Python CI 脚本全部通过（navigation_bringup 26 项，其中新增 23 项），diff 空白检查通过。没有部署到 `ROSCAR-current`，没有改动板上服务。
+- 未完成：安装外参 x/y/偏航实测与确认；`allow_infinite_clear` 的现场评估（近处低矮盲区）；实车建图、定位精度、避障与停车距离验收；Foxglove 布局还没加入 MID360 话题。
+## 2026-10-19：跟随停顿定位、GPU跟踪与深度计算优化
+
+- 用户授权继续分析优化。19:45授权区间目标无效累计：RGB-D过期2.84秒、深度拒绝3.13秒、选中轨迹缺失0.80秒；原始RGB/深度接收正常，处理有秒级抖动。原图还见贴镜头截断和他人/椅子遮挡，未将其归为单一ReID问题或放宽观测门槛。暂时停止未授权demo，在隔离域/离线模型上验证后恢复服务；没有新物理运动。
+- 新VitTrackTensorRT固定双输入/三输出FP32、校验engine及相邻源ONNX哈希与精度清单；显式本地构建脚本，不下载、不隐式构建、不兼容不回退CPU。109组同录像/种子，框差0像素，原输出最大差1.85e-6、score差3.58e-7、门槛决策一致；更新中位16.08→7.95ms。模型仍同一份，桥接/深度/身份条件与时限不变。
+- 深度区域计算缓存计数、单次分位统计、仅收集可填小洞邻域，避免重复整块浮点数组；1200边界/随机样本及40真实区域集输出完全一致，区域中位7.34→5.56ms。准备阶段发现基线误拷为新源，废弃相同哈希比较并加断言，最终旧39ffaa56/新7eb9e41b比较通过；保留无效日志，不用于结论。
+- 同真实双人静止画面/相同Pose/2,3核预热后单帧处理140.26→123.62ms，worker118.35→101.26ms，仅离线计算改善，不能宣称走动停顿/误跟已解决。无语音静止录制分核探索约9.8fps、87.7/90.1ms，起始短时重叠不作严格A/B，未见收益未采用。
+- 8项engine来源与无回退测试、相关53项深度/融合/跟踪及完整纯PythonCI通过；Jetson包构建、安装backend真实109组对比、原2/20秒主人/找回/陌生人拒绝与跌倒/无效告警/手动恢复/ESTOP隔离回归通过。部署私有env仅修改SOT_MODEL_PATH并保留0600备份，实际GPU路径/源码安装哈希确认，8秒78有效感知帧、指令0、DISARMED。距离1.3/上限0.2/感知龄期0.5/宽限0.6与不开自动授权不变。
+- 更新既有报告/跟踪入口/任务清单，AGENTS仅补充长期engine入口约定，没有新增/退役文档无需改README索引。模型约1MiB为部署交付物不入Git；源码、原录像与验证证据保留，只清理本轮可重建build，无新环境。源码/文档只推demo，main不动；真人同路线/转弯及多人场景仍待复测。
+
+## 2026-10-19：推理唤醒优化后30秒跟随复测
+
+- 用户授权开始，录制20261019-194555-wakeup-follow就绪后中央认领0:15、显式授权30秒；初期没有新鲜轨迹等待后认领成功。最终STOP成功，独立后续观察202条状态均IDLE/DISARMED，fall_paused=false，不再授权运动。
+- 授权区间约30秒601条状态，ready449、目标无效宽限107、目标FAULT45，fall_paused62；有效NONE告警124/无效22，未记录疑似或确认跌倒。最终速度622条，296条非零前进；最大指令约0.200m/s，独立观察最大里程计0.207m/s。确认实车前进、仍有目标失效/停顿；不同路线与动作，不能由前进条数增加声称优化因果或整体通过。保留1.3m与0.2m/s配置。
+- 录制57.38秒，SIGINT正常返回0；彩色911、深度1713、人体/告警281、控制1146、里程计1141条，原始资料留车端，时间线及汇总在本机artifacts/live-follow-fall-20261019。最小审查为服务返回、最终状态、独立观察及收尾计数，未改算法，不重复CI；只推送demo记录，main不动。
+
+## 2026-10-19：跟随/跌倒补录联合分析与延迟优化
+
+- 用户要求结束补录联合分析，并强调跟随优先、快速下降即报跌倒。补录20261019-192734-fall-supplement共106.85秒正常结束，彩色1664/深度3194/告警582条，全程IDLE/DISARMED；原始资料保留车端，仅提取小体积时间线与图像证据。两轮跟随录内有效告警均NONE，但有RGB-D过期与深度拒绝，第二轮暂停仍有录前锁存/订阅时序待核对；不将fall_paused等同真实跌倒或把问题都归ReID。
+- 新inference_completion_wakeup通用默认false/demo显式true；Future完成只唤醒原串行executor消费，保留状态锁、时效及定时心跳。Jetson安装包隔离ROS证明无轮询也交付，晚结果仍无效、异常撤回；原2/20秒主人及ReID噪声/找回回归通过。静止前后诊断7.0→8.3fps，平均结果年龄127.08→88.38ms，p95 148.28→94.20ms；重启早期全0窗口排除并保留。未授权新运动，不宣称走动效果通过。
+- HeightFallConfig允许显式confirm_s=0且在原快速下坠条件首次成立时立即确认，通用默认1秒；demo设0，不降低0.6m下降/0.55m低位门限或放宽边缘/几何限制。新增立即确认/静态低位/失去基线/无高度及参数回归，原验证零值禁用改为负值拒绝以符合新契约。10-10同输入缓存配对20跌倒/19反例，疑似19/确认19、误疑似1/误确认1均不变，逐事件无交换，确认延迟中位1.44→0.24秒；非本次补录现场真值、非泛化评估。
+- 本次补录22条疑似/88条确认，40.90秒和49.09秒开始两段确认，画面显示蹲坐/前倾不能直接认定真实倒地。现有报告和任务清单补充证据/剩余边界，无新增文档，无需改README索引或AGENTS。
+- 最小审查为完整纯PythonCI、Jetson包构建/隔离ROS/配置与最终未授权状态、diff检查；域215跌倒/失效告警/丢失恢复/持续NONE/手动恢复/ESTOP/主人冻结回归通过。初次误设域230被测试入口断言拒绝，改用其固定隔离域215后通过，没有连接现场域。只更新并推送demo，main保持原SHA；临时可重建build清理，源码、安装与录像/证据保留。
+
+## 2026-10-19：第二轮30秒实车跟随
+
+- 用户再次授权跟随，录制就绪后中央认领0:135、当前epoch显式授权成功；保持1.3m/最高0.2m/s，30秒后STOP成功，另读最终状态为DISARMED/IDLE。
+- 编排观察共746条最终指令、98条非零前进，最大前进指令0.199995m/s、最大里程计速度0.177m/s；仍出现target_invalid及目标短暂失效，不能宣称连续跟随或转弯验收完成。观察结果保存至该录像follow-observer.json。
+- 车端20261019-192549-ackermann-repeat-follow录制55.72秒，主动SIGINT后writer返回0；彩色926、深度1670、人体/跌倒各265、控制1114、里程计1115条。就绪期间只读标记，收尾后核对元数据；视频/深度留车端。最小审查为真实服务响应、独立速度/最终状态和收尾计数；无算法源码改动，main不动。
+
+## 2026-10-19：阿克曼 demo 首次实车前进短测
+
+- 用户授权打开跟随。同步录制就绪后中央认领0:16；首次授权因输入未就绪被拒并STOP，随后在相同主人、当前epoch及ready条件下有界重试授权成功，运行30秒后STOP成功，最终确认DISARMED/IDLE。没有放宽门槛或自动授权。
+- 约10秒独立在线观察收到215条最终指令，其中31条非零前进；最大指令0.131m/s、最大里程计前进速度0.108m/s。期间出现target_invalid/目标宽限与fall_paused；该暂停状态不能直接解释为实际跌倒。证实有实车前进回传，不据此宣称弧线、跟随稳定性或绝对测距验收通过。
+- 车端录像20261019-192300-ackermann-live-follow约87.27秒主动SIGINT正常收尾，writer返回0；彩色1349、深度2609、人体400、跌倒399、控制1736、最终指令1779、里程计1741条。就绪仅检查标记/进程，未打开活跃SQLite；仅writer退出后核对计数。录制包含原始深度及follow_state，保留车端证据。运行时编排新增录制中断即停车及授权有界重试，不改项目控制源码。
+- 最小审查：授权/STOP真实响应、最终状态、独立指令与里程计观察、录制退出码和消息计数；仅更新测试记录，不重复算法测试，main不动。
+
+## 2026-10-19：阿克曼弧线跟随与测距核对
+
+- 用户授权开始实现三项改进。完整18:48录像958条新鲜有效目标与同帧同track身体深度全部配对，距离0.309–1.040m（中位0.509），目标Z与身体Z差值中位1.5mm/最大54.3mm；抽样四帧均见白衣主人近镜头。固定OpenNI驱动采用DEPTH_1_MM，输入乘0.001一致，未找到单位/坐标混用证据。绝对测距尚无卷尺验收，撤回此前将不前进直接归因测距错误的推测，不改比例或深度门槛。
+- FollowConfig新增默认关闭ackermann及正值min_turn_radius_m；demo显式打开，距离≤1.3m两轴停车，远距前半平面内随偏角减速并前进转弯，角速度受v/R与原上限共同约束；不倒车、不强加最低蠕行、背后停车。0.4m沿用既有demo软件暂定值，不作为机械转弯半径验收。通用旧模式默认不变，保留全部guard/跌倒/时效门控。
+- 跟随器20Hz请求定时改STEADY_TIME；ROS时钟暂停时仍执行请求/零速，真实接收龄期与传感器时间检查不变。新增/control/follow_state只读JSON说明原因、距离和请求值，录制同步保存；新协议按用户约定置于docs/interfaces并维护索引。
+- 新回放脚本audit_follow_control.py比较门控前候选：18:48近距仅转向897→0；16:22新鲜目标533条、53条超过1.3m，前进53→53、仅转向205→0；不是实车动作统计或闭环仿真。
+- 40项跟随纯Python测试、4项入口及完整本机CI通过。Jetson2包编译，安装launch的直行/双向弧线/近距与背后停车/曲率约束/目标故障与恢复/STOP/说明状态通过；旧0.5m/s模式兼容回归通过。启动固定3秒断言受冷加载影响，改有界12秒等待实际输出，后续断言不放宽。暂停ROS时钟回归在Jetson与容器通过；容器独立跌倒/急停/主人冻结回归通过，但容器阿克曼整链先request_timeout、后弧线阶段断言失败，明确保留未通过，不称整链全绿或实车验收。
+- 已部署demo并核对ackermann=true、半径0.4、距离1.3、现场上限0.2；保持未授权/零速，最终跟随器源码与安装SHA f18e7ccd…9184c一致。持久开机仍运动关闭，运行时试验配置沿用；无新实车运动。源码/原视频/回放与验证证据保留，本轮可重建build目录和自动删除容器清理，未下载新环境。只推送demo，main不变；下一轮需从约2米起步做真实向前跟到1.3米及弧线验收。
+
+## 2026-10-19：正确 demo 入口短测与录制锁冲突修复
+
+- 用户再次授权开始，认领0:1、授权30秒后STOP。独立观察599条控制状态、605条最终指令，43条非零转向（最大约0.438rad/s）、没有非零前进指令，未见request_timeout；目标失效与恢复仍出现，不称完整跟随验收通过。
+- 20261019-185235-entry-fixed-follow录制约9秒后SQLite locked退出。授权前直接读取活跃db3聚合消息数可能触发锁竞争，已明确告知用户此检查方式不妥，保留异常录像；主动STOP并确认返回成功。
+- 修改record_demo_trial.py：只读自身日志/文件大小确认订阅与至少1MiB增长后创建recording-ready.json，收尾前移除；消息SQL计数仅在writer退出后。后续测试编排必须检查该标记/进程，不得查询活跃db3，录制退出则停止试验。
+- Jetson新脚本10秒真实录制20261019-185506-readiness-no-sqlite-read，正常returncode=0、元数据完备，彩色173/深度313/人体与跌倒各41条，关键计数通过；当前未再次授权跟随。最小审查为脚本语法、diff和上述真实录制验证，不重复算法CI；索引沿用既有文档，main不动。
+
+## 2026-10-19：30 秒现场尝试及 demo 运行时入口纠正
+
+- 用户授权测试，认领0:14并授权30秒，结束STOP；原始RGB/深度及状态保存在20261019-184852-guard-fixed-30s。已录窗口1420条请求最大间隔58.7ms、无超过200ms或request_timeout；1432条最终速度和1420条里程计均零，控制状态均FAULT（target_invalid，STOP后idle），不称持续跟随验收通过。bag建盘晚于授权数秒，下一轮先核验建盘/关键消息再授权。
+- 查到运行时99-c518-live-test.conf直接启动通用onboard、关闭目标自动恢复，覆盖完整demo配置。保留原覆盖与备份，新增仅运行时zz-demo-follow-trial.conf改用run_demo.sh及demo机位配置，距离1.3m、上限0.2m/s、auto_arm=false，恢复原已确认的目标故障自动恢复；不改变0.6秒宽限或非目标锁存。持久开机仍运动关闭，未再次授权运动。
+- 最小审查为授权/STOP日志、bag控制/请求/告警/里程计、实际启动命令和参数核对；本轮仅运行时配置及文档，无新增算法代码，未重跑全量CI。证据车端guard-fixed-30s-observer.json、guard-30s-entry-corrected.json和原bag分析，原录制收尾。更新评估文档，仅demo推送，main不动。
+
+## 2026-10-19：跟随请求超时接收调度修复
+
+- 对齐两段真实 bag：首次故障前 41.8 ms 仍有新请求发送、约 40 ms 前 bag 已收到，但 guard 状态停顿 267.7 ms；另段出现实际发送间隔 313 ms。不能统一归因为 ReID 或跟随器停发，也不能单凭录像确认具体哪次 C/ROS 调用阻塞。
+- guard 改双线程执行器，仅请求接收独立回调组；状态、授权、STOP/ESTOP、跌倒、租约和最终输出仍串行。请求与接收时间加短锁，检查/输出用同一消息快照；授权同时核对已验证快照及锁内最新请求均为零。200 ms 请求保护、唯一发布者、龄期、非目标故障锁存及急停不放宽。既有可选 CPU 布局把 follower 移到 guard 所在控制核5，只处理本启动器后代进程。
+- 新增隔离 ROS 回归：单线程+270 ms 检查停顿复现误超时；新执行方式保留授权，真正停发仍锁存；非零已验证请求不能被后来零消息绕过授权。Jetson 原生编译/最终回归通过；旧目标宽限/回拨/故障及 TaskHold 回归通过。19 项 guard/CPU 单测及完整 CI 通过。Humble 容器跌倒/急停/主人冻结回归通过；车端负载下该回归在恢复时刻两次断言失败，未改断言、未跳过，也不写成车端负载跌倒恢复验收通过。
+- 车端静止彩色+深度录制负载下30秒采样601条请求，发送时间戳最大54.9ms、P95 50.8ms、超过200ms为0；最终速度全零，速度/请求/彩色各单发布者。探针接收仍有349ms停顿，不能称全系统延迟消除，未重新授权运动。最终源码与安装 SHA ce9d9537…820bc 一致，控制核规则生效，保留现有持久 demo 启动与外部临时联调覆盖。
+- 更新评估文档、索引和任务清单；测试接入 demo/流程入口。证据本机 artifacts/control-timeout-20261019 与车端 guard-scheduling-*，录像留车端。复用现有环境/镜像，临时容器自动删除；构建目录清理、源码/日志/重要数据保留。仅推送 demo，main 不动；实车短跟随仍待现场验收。
+
+## 2026-10-19：连续主人 ReID 重新确认与多视角补充
+
+- 分析新实录 20261019-173404-reid-fixed-follow：本次确实认领、绑定主人且授权跟随，45 秒后测试脚本 STOP；后续找回失败不能再归因为没有主人身份。提取 346 对同帧真实 OSNet 描述子，复用 295 条 valid 推理事件，OwnerState 近似重建 focus（原段未录 owner_focus），不宣称闭环/准确率验证。
+- 新增默认关闭、仅 owner_trial 启用的 owner_continuity_verify：只对 pinned 主人当前连续跟随轨迹，在无重叠时用已有 verify_distance=0.30 重新做三帧确认；真正丢失/异轨迹仍 match_distance=0.25，竞争/互斥/龄期均不放宽。掩码重叠也传入 overlapped，禁止借其学习新视角。
+- 同一特征候选 VERIFIED 4→14、REASSOCIATED 0→4、返回轨迹正身份 0→6、额外视角 0→1，质量拒绝 368 不变。人工看完 19 个正身份裁剪均为白衣主人；完整 OwnerSelection 回放仍因重叠打断确认而未找回，不称功能验收通过。未采用更宽松重叠候选，保留现有保护。新增可复现回放入口及评估文档，维护索引、任务清单；录制补齐 owner_focus/performance。
+- 329 项感知测试（含 8 subtests）及完整 CI 通过；Jetson 2 包编译、隔离域原 ReID/确认链/2与20秒主人回归通过。首次主人回归因部署测试缺 helper 报错，补齐既有 monotonic_ros_clock 后重跑通过，非跳过验证。
+- 已部署 demo 并读取确认新参数 true、阈值 0.25/0.30，速度/相机/ReID 单发布者，126 条速度全零、IDLE/DISARMED。核对发现另有 17:47 创建的运行时 99-c518-live-test.conf 覆盖运动能力为 true（并非本轮创建），持久开机 demo 配置未变；保留外部临时配置、不授予运动，不能把当前 runtime 写成 motion_enabled=false。源码/日志/录像保留；main 不变。
+
+## 2026-10-19：更新并推送 Demo 相对运动调用文档
+
+- 用户要求推送 demo 新调用接口文档。更新相对运动接口的验证状态、车端 overlay/私有通信环境加载、接口发现及运动关闭边界；保持既有调用字段、限速与逐请求授权说明。
+- 最小审查对照 demo_interfaces 定义、relative_motion 节点/配置与既有编译/ROS 验证记录，检查文档链接及 diff；本次仅文档，无运动调用、车端修改或 main 操作。不纳入工作区并行 ReID 未提交改动。
+
+## 2026-10-19：默认开机入口切换到当前 demo
+
+- 用户明确授权切换默认开机程序。保留原 current 目标与服务/drop-in 备份，current 指向 ROSCAR-demo-20261016；既有 enabled/Linger 用户服务运行新增 run_demo_onboard.sh。固定运动关闭、IDLE/DISARMED、不自动授权，沿用 1.3 m、20 秒主人保留；保留拍照推理服务，不修改 main。
+- 同步最新 ReID 源码，在 Jetson 原生重编译 yolo_person_tracker，新增确认链/OwnerSelection 联合 ROS 回归通过；源与安装 reid_node.py SHA 一致。切换初次启动发现旧 C Python 链接经 current 指向 demo 后失效，已给 demo 补充指向既有 ROSCAR/.venv-yolo 的符号链接，复用环境，无新下载。
+- 重启服务验证两项 active；225 条控制状态、226 条 cmd_vel，全部零速度，motion_enabled=false、无故障，相机/ReID/最终速度各单发布者。证据车端 artifacts/deployment/demo-boot-verification.json 与 reid-boot-{build,test}.log；未执行断电重启或真人跟随验收。
+- 最小审查：shell 语法、diff 检查、车端编译/隔离 ROS 回归、实际服务与发布者检查；同步长期入口约定、部署和修复报告。
+
+## 2026-10-19：ReID 输出过期误清身份确认链修复
+
+- 用户要求先分析修 ReID，停止跟随服务并收尾 owner20-follow-test 录像；该段启动未就绪，控制 1991 条全 DISARMED、2154 条速度全零。主人绑定一直为空。提取 14801 条元数据，定位 176 次旧 ReID 输出过期把当前关联/待确认计数清零并取消另一条仍新鲜的在途结果。
+- 增加真实 ReID 节点受控时序回归，旧代码明确失败；只修输出过期分支，仍撤回输出，不增加代次/清内部确认。每条结果年龄/代次门控、输入无效/释放清理和 max_gap_s 重新确认保留，未放宽时效、质量或匹配距离。联合测试确认身份能进入 OwnerSelection 并完成绑定。
+- Jetson 对 518 对精确 RGB/Pose 重算真实 OSNet 特征，按录制有效/无效事件对比，0:1 正身份结果 3→47，VERIFIED 0→45，质量拒绝 372 不变，歧义 52→76。两组空库回放无开录前图库/owner_focus，不当作误认率、真人找回率或闭环跟随通过；同帧输入/模型/缓存哈希和全部证据保留 artifacts/reid-repair-20261019，未下载完整视频或新模型。
+- Humble 4 包编译、新复现/联合回归、旧 ReID ROS、2/20 秒主人回归、325 项感知单测及完整本机 CI（2182 pytest、2 跳过，22/12/1 工具 unittest）通过；临时容器自动删除。最小审查覆盖不泄漏过期身份、在途结果年龄、长间隔、无效 Pose/释放与主人绑定。
+- 新增分析文档并维护两级索引/任务清单。车端同步/编译尝试因 SSH 再次关闭未确认，不宣称已部署；先提交 demo 修复和证据，保持运动测试停止，不改 main。
+
+## 2026-10-19：部署 ReID 丢失找回与 20 秒主人保留
+
+- 用户明确授权部署，确认车端 IP 仍 192.168.31.145 后本次 SSH 已可达；未修改本机网络或代理。车端剩余约 70 GiB，先备份 demo 原 yolo 源码/安装包及入口配置，更新独立 /home/wheeltec/ROSCAR-demo-20261016，不改正式 current 指向、开机配置或 main。
+- Jetson 原生编译 yolo_person_tracker 通过，325 项感知单测、4 项入口测试、实际单调时钟 2/20 秒合成 ROS 回归通过（旧 5 秒后仍可找回、20 秒到期及不自动认领陌生人）。日志保留车端 artifacts/deployment/owner-20s-*，本机镜像 artifacts/owner-recovery-only/jetson。
+- 停原 roscar-robot 服务，以临时 roscar-demo-ready-20s.service 启动运动关闭 demo；现场读取确认 ReID 仅丢失后找回、3 帧/0.4 秒、20 秒保留、2 秒清连续性、AUTO_LOCK_SINGLE=false，8+24 特征库及 Matcha 女声。ReID valid 输出持续，主人 UNCLAIMED、控制 IDLE/DISARMED，51 条 cmd_vel 采样全零，速度/目标/ReID 输出均单发布者。
+- 最小审查核对本地源码、车端源码和实际安装 Python 哈希，功能提交 028d5b2 一致；更新文档/任务清单部署状态。备份、模型、录像及验证证据保留，清理本轮可重建 yolo 构建树及未使用的临时部署压缩包。真人跟随、转身/异位置找回和特征补充效果待验收，本轮未授予运动权限。
+
+## 2026-10-19：Demo 主人找回窗口改为 20 秒（待部署）
+
+- 按用户“重新认领改为20s刷新”解释为同一次主人丢失保留 20 秒，demo 固定 OWNER_LOST_TIMEOUT_S=20.0；共用 onboard 入口尊重显式覆盖，通用默认保留 5 秒。成功找回后清零本次丢失计时，下次重新计 20 秒；到期仍需人工认领，不启用定时自动换人。
+- 2 秒轨迹/VitTrack 清理、0.6 秒运动宽限、跌倒冻结和首次授权策略不变。入口测试覆盖 demo 覆盖旧 5 秒环境、onboard 默认 5 秒/显式 20 秒；更新合成 ROS 测试，验证跨旧 5 秒期限仍可异位置找回、19.7 秒仍保留以及真实 20 秒到期不认领陌生人。
+- 4 项入口测试、shell 语法和 diff 检查通过；复用现有 Humble 镜像，4 包编译及真实单调时钟 2/20 秒合成 ROS 回归通过，包含旧期限后返回和到期不自动认领。最小审查确认只改主人生命周期窗口，运动宽限不变。临时容器自动删除，证据保留 artifacts/owner-recovery-only/ros-20s-validation.log。
+- 本轮仍按用户安排暂不部署，仅准备并推送 demo 代码文档，不宣称车端已生效。
+
+## 2026-10-19：Demo 连续跟随与仅丢失后 ReID 找回（待部署）
+
+- 用户授权正常跟随用检测/VitTrack、彻底丢失后 ReID 找回；demo 开启找回、关闭 AUTO_LOCK_SINGLE，新增默认关闭的 reacquire_only_after_loss。正常阶段 ReID 不否决/换轨迹；初次身份绑定要求连续干净证据，找回要求同一身份同一新轨迹至少 3 个新鲜结果跨 0.4 秒，候选在证据帧及当前帧均无明显人体重叠。无效/陈旧/歧义/超间隔重计，重复倒序不累计。通用默认保留原 ReID 否决及 2 帧行为。
+- 保留原 2/5 秒生命周期，不延长等待窗口；过期后显式人工认领，禁止陌生人自动接替。后台 ReID 多视角更新保留原核验/质量/重叠/新视角门控（8 常规特征+24 主人视角），不换模型，不修改运动授权/速度/宽限/跌倒链路。
+- 本机 CI 2182 项 pytest、2 跳过及 22/12/1 项工具 unittest 通过，入口 3 项通过。现有 Colima VM 已失效，确认日志后复用原实例恢复，无新环境下载；Humble 18 包编译、325 项感知单测、新策略真实 ROS 节点合成测试、旧 2/5 秒主人/外观关联及配准启动回归通过，全部证据在 artifacts/owner-recovery-only。容器自动删除，不清其他任务容器/环境。
+- 最小审查覆盖连续性/身份分工、帧时间和候选身份一致性、历史/当前重叠、过期后不自动认领与默认兼容。新增策略说明并维护两级索引和任务清单。未做新实拍准确率对比、不宣称真人跟随验收通过。
+- 原车端地址 SSH 被关闭；本机网络已在 192.168.2.x 且去往原地址走代理 TUN。用户明确“等会一起部署”，因此本轮只准备代码文档并推送 demo，未同步或重启车端，不改 main。
+
+## 2026-10-19：首段跟随实录分析
+
+- 分析 162219-follow-recovery 的完整 90.34 秒 bag，抽取 12230 条元数据与 6 张样帧，原始约 3.2 GB 留车端。本轮未开启运动或调整运行逻辑。
+- 45.056 秒授权窗口内，前进指令约 2.30 秒、仅转向 4.47 秒、零速 38.24 秒，最高 0.2 m/s。纠正此前监测局部“前进为零”为整段前进较少，指令积分不作实测距离。有效目标距离多数小于 1.3 m，人体近距离截断/遮挡/视野变化及深度支持不足是主要诊断线索。
+- 全部有效跌倒告警 NONE，23 条无效陈旧告警触发部分暂停，不称为跌倒误报。目标宽限与自动恢复已运行；旧主人丢失 5 秒到期后新认领 0:18，说明关闭 ReID 不会关闭单人重新认领，但未证明换成另一真人。
+- 新增分析文档并更新两级索引。最小审查核对 bag 完整性、消息计数、时长加权、零时间戳剔除、事件顺序、样帧与测量值局限；分析脚本与提取时间线/哈希保留 artifacts，未下载整段录像或新增环境。现场建议先复核相机安装与单人稳定路径，再优化过期新认领与延迟；不修改 main。
+
+## 2026-10-19：恢复跟随宽限与目标自动恢复，跌倒独立置零
+
+- 用户明确授权恢复 0.6 秒目标宽限及仅目标 FAULT 自动恢复。demo 首次自动授权仍关闭；运动关闭时自动恢复也关闭，STOP/急停/非目标故障不享受恢复。深度时序门控仍保持补录关闭。
+- 最终 motion_guard 复用既有 FallPause 直接接新鲜 FallAlarm：疑似/确认、无效/陈旧告警立即清旧速度并置零，优先于宽限；连续新鲜 NONE 3 秒且目标有效才解除。默认开关关闭，不改通用入口行为；跟随 launch 同时给 follower/guard 配置，移除原不兼容正宽限的限制。
+- 增补 ROS 回归覆盖短时目标衰减、超时恢复、宽限中跌倒立即置零；最小审查覆盖只有最终 guard 发布速度、STOP/其他故障不恢复和旧速度不被复用。初轮旧手动恢复断言与新增最终 guard 清除窗口不符，随后区分跟随器请求与最终速度，保留最终输出为零的验证。最终联合 ROS 回归、launch 检查、52 项感知/guard 单测通过，旧宽限回归首次请求 timestamp/timeout 锁存原因断言不同，未改代码复测通过；完整本机 CI 通过。车端独立编译 motion_guard 并重启 demo，旧一次性脚本不再因目标 FAULT 提前 STOP，仍保留测试结束 STOP 和其他故障终止。源码/日志/录像证据保留。
+
+## 2026-10-19：Demo 补录关闭深度时序门控
+
+- 用户要求先去门限补录。只在 demo 固定机位配置关闭现有 `depth_gate_enabled`，恢复已有无时序门控路径；不放开无效/过期测距、急停、看门狗、速度上限或无目标停车，不扩大目标运动宽限。真实深度缺失仍会停车，此改动不承诺解决所有 target_invalid。
+- 使用已有开关，不修改检测/跟随代码；核对 demo 配置与通用配置隔离，执行深度滤波相关现有回归。车端同步后重新启动仍 IDLE、不自动授权。
+
+## 2026-10-19：车端 Demo 更新 Matcha 女声
+
+- 核实 demo 安装包仍是 MeloTTS，原因是之前远端合入 Matcha 后未重部署语音包。停 demo 后同步当前 offline_voice 并在 Jetson 独立编译，复用已有 Matcha/Vocos 模型，无模型下载；不修改原 current 或 main。
+- 初次单测因系统 Python 缺 sherpa_onnx 全跳过，复用正式语音 venv 依赖后隔离域 26 项通过。重启 demo 后参数确认 model_dir 为 matcha-icefall-zh-baker、vocoder 为 vocos-22khz-univ.onnx，启动日志明确加载 Matcha 中文女声。首次播报遇唯一队列 busy，等待后测试播报 success/completed；控制状态 IDLE/DISARMED，不自动恢复运动。日志有既有词典 shei2 提示，本次测试句正常完成。
+- 最小审查核对实际安装包、运行参数、唯一播报队列和运动状态；清理本次 offline_voice 构建输出，保留安装包及编译/测试证据。并提交此前现场录制环境修复与记录。
+
+## 2026-10-19：Demo 现场启动准备与录制通信修正
+
+- 用户授权切换 demo 跟随补录；停原服务，demo 独立运行，上限 0.2 m/s、距离 1.3 m、ReID 重新认领关闭；尚未授予运动权限。补齐共享 Foxglove 运行环境链接。原服务被外部再次启动造成一次串口争用，按用户明确指令停原服务后 demo 正常运行。
+- 录制预检因未加载车端 FastDDS 配置及 daemon 发现状态缺话题而退出，修正录制入口复用私有 robot.env，并用无 daemon 的有限发现；不写入私有配置内容。直接 ROS 检查已收到目标/控制状态与全部关键话题，随后录制已成功启动；首次跟随授权后立即 target_invalid 并 STOP，未记录该次授权过程。8 秒采样有 114 条深度拒绝、19 条等待新帧、15 条有效目标，仅作为诊断线索。
+
+## 2026-10-19：Demo 关闭 ReID 重新认领
+
+- 按用户要求 demo 强制关闭 `REID_REACQUIRE_ENABLED`；修正共用 onboard 入口硬编码覆盖，改为可显式覆盖且通用默认仍 true。保留 VitTrack 连续性、ReID 观察输出及原主人超时，不改变速度、距离、暂停或运动授权。
+- 入口测试覆盖默认关闭、外部 true 被 demo 覆盖及 onboard 尊重 false；shell 语法与 diff 检查通过。尝试同步车端独立 demo 目录时 SSH 连续被远端关闭，车端更新未确认，待连接恢复后重试；不切换当前旧服务或开启运动，仅推送 demo 分支。
+
+## 2026-10-18：Demo 分支同步最新 main
+
+- 用户明确授权推送 `demo/showcase-20261016`。以远端 demo（`cec24a7`）为基础合入 `origin/main`（`3c99368`）；demo 此前已通过 PR #30/#32 移入拍照推理、模型入库与 5060 推理服务，本次补齐 main 的远程 ROS 接入说明、ASR 运行开关（asr_manager）、Matcha 中文 TTS、10-14/10-15 部署与联调记录等提交。不改 main，不部署板端。
+- 冲突三处：README 文档索引保留 demo 入口行；WORKLOG 两侧条目全部保留；`offline_voice.launch.py` 采用 main 的 `asr_manager`，并保留 demo 的 `with_motion_adapter` 开关（默认 true，demo 运动入口置 false）。合并后 offline_voice 的 ASR/TTS 源码与 main 一致。
+- 验证：Python 3.10 + CI 固定依赖（含 Pillow 10.4.0）下 `scripts/ci_unit_tests.sh` 全部通过；`start_project.sh` 与 launch 文件语法检查通过。需 ROS 的 `tests/test_demo_launch.py` 本机无 Humble 未运行；未做 colcon 编译、ROS 运行时或实机验证。demo 板端部署如需新语音入口须重新同步构建。
+
+## 2026-10-16：独立车端部署与语音补录准备
+
+- 按用户新地址 `192.168.31.145` 连接（主机公钥匹配已有可信记录），部署到 `/home/wheeltec/ROSCAR-demo-20261016`；未切换 current、未修改开机服务或 main。车端空间由约 85 GiB 开始检查，复用已有模型、Pose Python 和 Gemini 驱动；主程序 23 包、底盘独立 3 包编译成功。
+- 新增只录制的 ROS bag 工具，保留 RGB-D、内参、人体/跌倒/主人/运动状态；10–180 秒有界录制、磁盘余量保护、分包、关键话题实录计数检查。可通过唯一 `/voice/say` 播报开始、每 30 秒及结束，最终提示有界等待前一提示。不发布运动、不授权、不打开第二相机。准备入口拒绝与原服务并开，强制运动关闭与 1.3 m demo 配置。
+- Jetson 隔离 localhost ROS 域回归验证跌倒暂停/主人冻结、静止延续，通过 demo_motion 17 项单测；本机 demo 入口 2 项、Python 编译及 shell 语法、diff 检查通过。最终 35 秒真实短录含 RGB 700 帧、深度 1055 帧、人体/跌倒各 248 条；三次语音服务返回 completed，全部短录最终速度指令为零。短录使用仍在运行的旧版运动关闭服务，不作为新版实车验收；静态 TF 和延续流未实录，明确写入文档。保留日志和录像证据，清理本次可重建构建目录，保留安装结果及共享依赖。
+- 最小审查覆盖无运动输出、旧服务互斥、私有环境不入库、时间/容量边界、录制子进程收尾和播报等待；增加补录顺序及操作说明并更新索引。真人跌倒、跟随移动、机位标定和 1.3 m 盲区效果仍待现场执行。
+
+## 2026-10-16：跟随距离恢复 1.3 m 与下沿出画离线候选
+
+- 用户要求保持 1.3 m，并选择先离线比较再决定判断规则。修改 demo 默认距离及入口测试、当前任务清单和验收说明；没有修改板端服务。
+- 新增纯离线下沿候选工具：连续实测高度下降与框向下运动同时成立，再比较提前疑似/丢人后保持（24/48 px × 0.3/0.4/0.5 m，共 12 组），有界保持、只疑似、断流/epoch 失效，不生成虚假检测或确认。
+- 20 跌倒/19 反例：疑似/确认检出均仍为 19/20；提前疑似使疑似误报从 1 增至 2–8，部分有未标注告警；丢人候选无新增检出，24 px 甚至未触发。两类均不接入运行链，保留上一轮跌倒判断，明确 1.3 m 出画问题仍未解决，需要专项录像而非声称已验收。代码和报告保留供后续复评。
+- 最小审查核对输入指纹、逐事件误报、仅疑似边界、默认距离覆盖及文档链接；12 项离线工具单测、2 项 demo 入口测试通过，完整本机 CI 通过（2134 项 pytest、2 项跳过，22 项录像工具、12 项离线评估、1 项入口路径 unittest）；最终脚本重新运行的 12 组结论一致，文档链接和 diff 空白检查通过。沿用用户授权，仅提交推送 demo 分支。本轮不改 main，不部署，不宣称 ROS 编译或实车通过。
+
+- 推送前远端 demo 已更新至 `980e025`，已变基保留其推理服务与文档更新；本次没有修改这些模块，也没有下载 LFS 模型。补齐缺失的 git-lfs 工具并清理安装下载缓存。整合后 CI 首轮推理服务非法图片测试发生一次 HTTP 超时；未改动该代码，单独 14 项复测及完整 CI 复测均通过（2172 项 pytest、2 项跳过，22/12/1 项 unittest）。失败和复测日志保留在 `artifacts/demo-blindspot/`，不将偶发超时归因为已证实原因。
+
+## 2026-10-16：A2a/A4 离线优化与确认容差
+
+- 逐帧检查坐撑跌倒与主动躺下/坐地；直接放宽触发低位、缩短下降窗口、降低骨架倾斜门限或中间高度停留清基线均出现退化，未采用。
+- 增加默认关闭的 `height_confirm_max_m`，仅为已有低位快速下坠候选提供确认容差，不允许静态坐姿启动，不扩大延续测量或绕过站立、缺测及几何门控。demo 设置为 0.75 m，并将 `height_drop_min_m` 从 0.4 提至 0.6；通用配置不变。
+- 新增全 8 段四组消融与逐事件防退化检查，重建真实深度关节而非沿用过滤缓存；更新 replay 对显式高度配置的读取，旧 T2.6 脚本固定历史基线。结果疑似 19/20 不变、确认 18→19/20、反例疑似误报 2→1/19、确认误报 1/19 不变，无未标注告警；原命中全部保留，个别告警最多晚 0.24 s。A2a 104.72 s 漏检与 A4 34.20 s 误报仍未解决。
+- 更新任务清单、评估文档和入口索引，记录同一开发样本调参、估计几何、无里程计与未实车验证的限制。最小审查覆盖触发/确认分离、默认兼容、参数有效范围、站立证据及延续测量不被放宽；完整本机 CI 通过（2134 项 pytest、2 项跳过，22 项录像工具、9 项离线评估及 1 项入口路径 unittest）。容器首轮骨架测试读到非预期结果，检查发现原测试只固定等待而未逐帧匹配，改为等待对应输入时间戳并使用现有单调 ROS 测试时钟；后续整套测试的一次相对运动服务调用异常中止，未修改运动代码/授权规则，保留失败日志并复跑。最终整套容器复跑通过：9 包 colcon 编译、17 项 demo 单测、367 项感知/跟随/guard 单测、入口检查，以及相对运动、跌倒暂停/主人冻结、静止延续、新确认参数/几何限制、骨架和 2/5 秒主人生命周期合成 ROS 测试。证据保留于 `artifacts/demo-fall-refinement/`；容器自动删除、无新环境/模型下载，文档链接及 diff 空白检查通过。仅推送 demo，不部署、不修改 main。
+
+## 2026-10-16：T2.6 关键点阈值与下沿候选离线评估
+
+- 仅在 `demo/showcase-20261016` 增加可复现六组对比工具；关键点门槛 0.50/0.35 × 下沿 0/8/15 px。重读原始深度、按当前融合参数重建关节，重新计算姿态与高度否决，再合并告警；保留旧回放默认口径。显式阈值/配置的三维回放要求匹配重建缓存指纹，否则重算，避免误用旧阈值关节。
+- 8 段人工标注录像（20 跌倒、19 反例）：六组均疑似 19/20、确认 18/20；关闭或 8 px 下沿的误报均 2/1，15 px 为 3/2，并把 A2a 一次确认延迟从 1.20 s 增至 7.64 s。因此不采用降阈值或下沿候选，demo 运行配置保持 0.5。新增评估文档、更新任务清单及索引；T2.6 离线比较完成，现场项仍未验收。
+- 最小审查覆盖置信度在深度融合和姿态两处的传递、缓存失效、合并告警保留延续人员、下沿禁用兼容性及人工标注逐事件差异。验证证据：`artifacts/demo-t26/`；重建和复制缓存自动清理，不提交录像/模型。最终脚本完整复跑的六组汇总与首轮逐项一致；完整 CI 通过（2128 项 pytest、2 项跳过，22 项录像工具、7 项新离线评估及 1 项入口路径 unittest），文档链接和 diff 空白检查通过。按用户授权提交并仅推送同名 demo 分支。
+- 此次没有修改运行时感知/运动逻辑，没有部署板端，不涉及 main；静止机位、主机时间配对和估计几何仅作离线诊断，不能作为真人/实车验收。
+
+## 2026-10-16：Demo 分支提交与推送
+
+- 用户明确授权将本轮代码、测试和文档提交至 `demo/showcase-20261016` 并推送同名远端分支；不合并或推送 main，不部署板端。
+- 推送前核对当前分支及远端：本地 HEAD 与远端分支一致，无需合并；复核最终验证日志、改动清单与 diff 空白。提交范围仅源码、配置、脚本、测试和文档，忽略的录像、模型、构建产物及本机验证日志不入库。
+
+## 2026-10-16：Demo 跌倒暂停、静止延续与主人冻结
+
+- T2.2：跟随器新增默认关闭的 `pause_on_fall`；新鲜疑似/确认告警发零，失效/过期/倒退/断流不解除；连续 3 秒新鲜 NONE 且目标有效才解除暂停。新增 `/demo/resume_follow`，新鲜 NONE 时接受提前恢复请求，但不授权、复位或切模式。demo 固定目标宽限 0，launch 拒绝暂停与正宽限组合，避免 guard 衰减旧速度；guard 源码和通用入口默认不改。
+- T2.3：新增默认关闭的 `height_continue_requires_stationary`，以新鲜、递增 `/odom` 验证连续静止 0.5 秒（线速度范数 <0.02、角速度范数 <0.05）。运动/转动/失效/断流作废延续框，停车后必须重新检出；与真实检测交接历史框分开保存。新增固定机位 demo 配置，延续 6 秒；原通用/固定配置不改，延续仍仅发布单独话题。
+- T2.4：`OwnerLifecycle.hold()` 冻结丢失及生命周期连续性计时；`owner_hold_on_fall` 默认关闭、demo 开启，告警解除后按剩余时间继续。主动释放清除冻结，不转移旧冻结、不新增运动权限；丢失目标输出仍无效。
+- 验证：ARM64 Humble 9 包构建；相关包 361 项单测及原相对运动 17 项、2+6 项入口回归。真实 follower/guard/Tracker 的合成 ROS 验证暂停、告警失效、目标自动恢复不能绕过暂停、显式恢复、ESTOP、实际超过 5 秒主人冻结/余时到期/主动释放；Pose 合成深度验证静止门控、延续确认、运动/转动/旧时间戳/断流撤销及旧框不复活。原 Pose、延续、2/5 秒主人/ReID 回归保留；旧主人测试系统时钟下多处时序断言偶发失败，改用项目已有 MonotonicRosClock 后通过，产品时效保护未放宽。最终整套结果见 `artifacts/demo-fall-validation/final-suite.log`。
+- 离线：新增 `evaluate_demo_falls.py` 调用既有回放/评估工具，复用同段缓存并记录哈希，20 次跌倒的疑似/确认 18/17 → 19/18，19 个反例误报仍 2/1，标注外告警 0。录像无 odom，只是固定机位延续诊断，不是门控或实车验证；未做 T2.6 阈值/下沿实验。结果保留 `artifacts/demo-fall-validation/offline/`，复制的可重建高度/地面缓存已删除。
+- 最小审查覆盖默认兼容、唯一速度出口、零宽限与锁存、身份释放、静止框坐标时序、参数透传和文档链接；新增验收文档及 README 索引，任务清单同步。未部署/推送，无真人实车验收；清理本轮容器及构建输出，保留既有镜像和证据。
+
+## 2026-10-16：Demo 相对运动接口续接（本机软件验证）
+
+- 在现有 `ROSCAR-demo` worktree / `demo/showcase-20261016` 继续；未改动原 ROSCAR 工作区的未提交文件。完成 T1.1–T1.3：新增 `run_demo.sh`、可重复的 Humble 容器回归、语音 `with_motion_adapter` 开关及总入口装配。运动默认关闭，demo 不自动授权/续跟；跟随距离默认 1.8 m、上限 0.35 m/s，相对运动自身上限仍 0.2 m/s。
+- 相对运动节点加入请求发布者冲突拒绝、里程计时间戳/倒退/非有限位姿与四元数校验、时间参数校验、action 接收时原子占位、授权阶段取消检查、外部已有授权的 epoch 绑定与结束撤销。停车确认失败返回 ABORTED；服务取消 action 使用业务 CANCELED + ROS ABORTED，原生 action cancel 使用 ROS CANCELED。
+- 验证：既有 ARM64 Humble 镜像中 8 包编译、17 项纯 Python 单测、实际 launch 条件求值通过；新增 2 项 demo 包装器及原 6 项 C 入口回归通过。合成 ROS 使用真实 motion_guard / demo 节点和按最终 /cmd_vel 积分的假里程计，验证前进 0.5 m、后退 0.3 m、左转 90°、右转 45°、两个服务、两种取消、并发拒绝、里程计断流/旧时间戳、STOP/ESTOP、停车确认失败及发布者冲突。使用隔离域 214、单调仿真时钟；早期系统时钟测试触发 request_timestamp，保留日志。最终证据 `artifacts/demo-validation/acceptance.log`，非板端或实车验收。
+- 最小审查覆盖唯一速度出口、锁存不清除、动作结束回 IDLE、demo 与通用默认隔离、shell 语法和 diff 空白；AGENTS 仅补新增入口，demo 文档同步。未部署、未推送；T2 跌倒暂停/静止延续/主人冻结与录像复评、现场标定尚待完成。临时容器及其构建输出在收尾删除，保留已有公共镜像及验证日志。
+
+## 2026-10-16：Demo 展示分支基础框架
+
+- 按用户要求从 `codex/onboard-integration-20261013@eac6d9a` 新建展示分支 `demo/showcase-20261016`（独立 worktree，主工作区未提交的文档重组未带入），之后删除、不合并 main。
+- 新增 `demo_interfaces`（MoveRelative action、MoveDistance/TurnAngle srv）与 `demo_motion`：前进/后退 N 米、左/右转 N 度，按 `/odom` 闭环，每次请求经 EXTERNAL + epoch 授权，结束 `/control/stop`；guard 仍是唯一 `/cmd_vel` 出口。阿克曼转向为弧线，最小半径 0.4 m 为占位值。接口文档 `docs/demo/相对运动ROS接口.md`，接口手册加第 13 节。
+- 跌倒后丢人原因分析写入 `docs/demo/Codex任务清单.md`：27 cm/上仰 15.1°、垂直视场约 56° 时 1.2 m 内地面不在画面中，1.3 m 跟随时站立者头部出画、倒地者贴画面下沿；且跌倒时底盘仍在跟随并可自动续跟。剩余任务（1.8 m 跟随、跌倒暂停跟随、静止门控延续测量、主人身份冻结、可选后退找人）交给 Codex。
+- 验证：`demo_motion` 纯 Python 单测 17 项通过，节点/launch 仅做 py_compile 语法检查。未做 colcon 编译、ROS 运行时或实车验证。
+
 ## 2026-10-13：板端联调主链 PR 提交（PR #23）
 
 - 已按用户要求发布 codex/onboard-integration-20261013 到远端并创建 [PR #23](https://github.com/Shimmersss/ROS-CAR/pull/23)，范围包括连续输入修复/负载优化、2/5 秒主人恢复、固定机位跌倒播报、正式开机主链、显式 0.5 m/s 和语音急停开关。提交前 fetch 确认 main 无新增待合入提交，diff 空白审查通过；使用既有原生/合成回归及最终2094项纯单测证据，未重启硬件补跑无关测试。工作区新 Agent 控制接口速查草稿及其 README 修改不属于本轮提交，保留原状。PR 不把离线/合成数据、瞬时身份绑定或参数读回描述为现场返回/跌倒/满速制动验收。
@@ -1848,12 +2217,19 @@
 - 只读核对车端当前srv/action定义及3类真实结果。更新ROS手册中旧运行接口、运动开启状态、overlay与取消路径；新增返回值说明和无图JSON样例，明确ROS result_json字符串、保存脚本analysis对象、默认空Header、无舌体labels={}、PCB result无iou_threshold等实际差异。README索引和AGENTS指定资产规则同步。
 - 最小审查包含真实资产/45文件校验、准备工具功能执行、完整纯Python CI、结构和diff空白检查；未重新编译ROS或触发新的小车拍照，沿用已记录实机样例，不声称准确率通过。PR目标demo实际为demo/showcase-20261016，集成时保留其运动/跌倒和语音改动，不用main覆盖demo源码。
 
+### Demo 定向集成与最小审查
+
+- 从origin/demo/showcase-20261016@558f36e单独建立codex/inference-models-demo，移入PCB640质检、拍照推理及本轮模型/文档；保留demo运动、跌倒、跟随、语音源码与README/ROS文档中的demo入口。与demo基线比对这些业务目录无差异，仅公共启动/CI增加显式infer配置及网关检查。
+- 两目标完整纯Python CI退出0。demo原结构脚本仍只列21包，基线已有demo_interfaces/demo_motion导致检查失败；本集成分支补全为23包后通过，不改业务逻辑。主分支准备工具已用真实3资产/45冻结文件验证；demo工具与模型文件与主PR一致。未重复实机拍照或宣称新电脑GPU验收。
+
 - 接口复审进一步修正远程排错中的旧/capture启动建议与“最长95秒”：当前应查/inspect，95秒仅对应默认TTL60的门面预算，显式TTL180时约215秒。主目标CI2140项pytest、demo2166项pytest通过，另各自录像/入口工具通过；结构main21包430Python、demo23包442Python。
 
 ### 模型远端上传与双目标PR
 
 - 通过5060 WSL既有GitHub授权，在新建隔离发布仓库导入Git bundle，未改其E盘已有工作区。3个LFS对象实际上传100%（约1.7GB），两个head均推送成功，随后分别创建：main目标PR #29 https://github.com/Shimmersss/ROS-CAR/pull/29 ，demo/showcase-20261016目标PR #30 https://github.com/Shimmersss/ROS-CAR/pull/30 。均未合并，并已附加到当前聊天。
 - 主目标完整CI2140项pytest通过，demo2166项pytest通过，另录像与入口工具通过；两目标结构检查通过。demo核心业务目录保持基线不变。GitHub远端CI与可合并状态另行核查；本次未购买LFS额度，未修改在线模型/小车服务。
+
+- PR30创建后demo目标更新至b1b7352，已合并其最新跌倒确认改进，保留全部上游源码和新增文档，仅解决README索引冲突；新完整CI 2172项pytest通过，结构检查另行核对。发现PR29远端CI缺Pillow（本机已有所以未暴露），将补齐CI与capture_task运行依赖声明，不改校验逻辑。
 
 - 修复远端CI依赖缺口：CI测试入口在GITHUB_ACTIONS环境中显式安装Pillow10.4.0，capture_task声明python3-pil，以支持新增JPEG尺寸探测。保持原模型、接口及校验实现不变；本机相关151项回归通过，远端结果待最终重跑。
 
@@ -1866,3 +2242,34 @@
 - 新增 `services/inference_gateway/deploy/roscar-infer`：tongue/gateway/tunnel 三个独立守护循环（进程组、pid、日志、崩溃自动重启、网关等待舌诊就绪）；start/stop/restart/status/logs/test、stop-legacy（精确命令行匹配并支持 --dry-run）、WSL boot 与 Windows 登录计划任务的安装/卸载。安装到 5060 `/root/roscar-models/bin/roscar-infer`，与仓库版本哈希一致。
 - 5060 实测：dry-run 仅列出 4 个已知旧进程后完成迁移，约 30 秒网关就绪；`test` 四任务结果符合预期（pcb/helmet ok 且标注图 SHA 正确，tongue 合成图 retake，face 不可用）；强制杀网关子进程后 5 秒自动恢复；停隧道时小车 18200 立即释放，重启后重新绑定，小车经隧道 /health/ready 三模型 ready。`/etc/wsl.conf` 增加 boot 命令（已备份），注册当前用户登录计划任务 `ROSCAR WSL inference` 并手动触发验证运行。未做 `wsl --shutdown`/Windows 重启的实际开机验证。
 - 遗留：小车 sshd 无 ClientAlive，异常断网后旧会话仍可能占用 18200 约 2 小时；文档给出需用户 sudo 一次的配置。新增 `docs/5060推理服务启停.md` 并登记 README。仅本地提交，未推送。
+
+## 2026-10-19：Demo 按需 ROS 模式、面诊采集与常驻语音
+
+- 用户现场确认当前跟随及跌倒效果良好，授权整理完整 ROS 调用、自启动、互斥与内存管理；面诊明确只交付采集，返回模型未接入。此前 60 秒实车跟随记录 `data/demo-trials/20261019-201841-gpu-follow60` 已 STOP，录制自然收尾 returncode=0（140.43 秒含准备），不作为本轮接口静止验证的运动记录。保留原算法、1.3 m、0.2 m/s、当前转向和跌倒暂停参数。
+- 新 `demo_motion/runtime_manager` 和 `SetRuntimeMode`：语音/唯一 TTS、底盘、唯一 motion_guard 与轻量控制器常驻；FOLLOW/PERCEPTION、ROS_CONTROL、RELATIVE、FACE、FACE_UPLOAD、PCB、HELMET、TONGUE 互斥。新模式先 STOP、取消自身 goal，等待旧 cgroup、相机和租约释放；不恢复旧授权、不清非目标故障或 ESTOP。FOLLOW 调用自身认领并以零请求和当前 epoch 授权，无需额外人工授权步骤；开机仍 IDLE/DISARMED，不加载相机/模型、不录制。
+- ROS 速度经 `/robot/cmd_vel` 输入，调度器独占 `/chassis/cmd_vel`；保留时间戳/支持轴校验、0.2 秒输入超时及 Ackermann 曲率限制，授权前的输入不复用。跟随内部请求仅透传原时间戳；原相对运动接口在 RELATIVE 模式独占，通过同一速度出口。修复相对控制器退出时向已关闭 ROS context 发布零的清理异常。
+- 面诊新增 `/face/capture`（CaptureFace）：复用原新鲜采集、TTS 完成确认、TaskHold、静止里程计与质量检查，以 collect 模式直接返回原始 JPEG 和采集时间戳，明确 `model_not_integrated`；原图不落盘、无模型或模拟结论。CaptureTask.Result 增加独立 original_image，与 annotated_image 分开，板端统一重编译接口及客户端。旧 `/capture/face` 上传保留，但既有接收端对 ROS 自建 task_id 返回 upload_http_404，此外部接入问题未宣称解决。
+- 按模式只开必要资源：采集仅原始 RGB、不启深度/配准/本机 Pose/ReID/VitTrack；退出直接终止模型进程释放内存。车端稳态待机可用内存约 3.8 GB，旧全栈约 2.2 GB；感知运行时约 2.3 GB。该快照受 ASR 预热/缓存影响，不作为固定内存保证。
+- 部署 `/home/wheeltec/ROSCAR-demo-20261016`，current 不变；`roscar-robot.service` 改用 `deploy/systemd/roscar-demo-runtime.service`，enabled、Restart=no。旧持久与运行时 drop-in 存于 `/home/wheeltec/.config/roscar/backups/demo-runtime-20261019-203900`；旧 capture-inference/c518 适配常驻服务停用。唯一重型单元 BindsTo 核心服务，整个 cgroup 退出后才允许下一模式。保留原私有凭据、模型与部署备份。
+- 软件验证：完整纯 Python CI 脚本通过；demo_motion 20 项、采集 flow 11 项通过。Jetson Humble 实际 colcon 构建 demo_interfaces、capture_task_interfaces、capture_task、demo_motion、motion_guard 通过；隔离 ROS 域 228 用真实 manager/guard 与合成输入验证冷启动待机、零握手、FOLLOW→ROS_CONTROL、陈旧/授权前输入、面诊未接模型、采集后清理、取消旧推理再启动新模式、STOP 取消待启动跟随；旧相对运动合成 ROS 回归通过，采集 API 14 项与推理 API 6 项回归通过。launch 默认兼容检查通过。隔离输入/假模型不算实车识别。
+- 车端静止接口验证：PERCEPTION 加载真实相机/Pose 后退出；面诊 collect 返回真实 640×480 JPEG（约 31 KB）及 model_not_integrated，RGB=1、深度/人体发布者=0；PCB/安全帽真实网关返回 analyzed 和标注图（空场景无目标），舌苔真实网关对无舌体画面返回 retake；不据此声称内容准确率通过。ROS_CONTROL 仅以零请求进入/退出，RELATIVE 加载及退出；`/voice/say` 返回 completed/Playback completed。整段观察非零底盘命令=0，最终相机=0、/cmd_vel 唯一、IDLE/DISARMED、无 TaskHold。
+- 故障生命周期实测：在无运动的 RELATIVE 模式强制结束核心主进程，核心 failed 且子模式 inactive，没有自动重启；人工 start 后回到 IDLE/DISARMED、无相机/录像、唯一底盘出口。验证用户服务重启与故障清理，未做断电重启验收。
+- 最小审查：逐项核对取消代次、晚到授权/goal、唯一速度发布者、故障锁存、模式白名单、无 shell 输入拼接、完整 cgroup 退出、图像/凭据不入 Git、collect 不访问 HTTP/模型；修复旧发现信息滞留导致清理误超时，优雅 SIGINT 并使用有上限等待；终态 goal 不重复取消。接口文档/README 索引、demo 入口说明及长期 AGENTS 入口同步维护。
+- 验证证据保留本机 `artifacts/demo-runtime-validation/` 和车端 `artifacts/demo-runtime-onboard.json`、`demo-face-onboard.json`、`demo-runtime-lifecycle.json` 及日志；不提交图像/录像/模型。只提交、推送 demo/showcase-20261016，main 不变。剩余边界：旧上传接收端接入、机械/绝对测距标定、各模型内容准确率及断电开机现场验收。
+- 收尾清理：车端仅删除本任务五个包的可重建 build 目录约 12 MB，保留 install、源码、原始录制、模型、服务备份和全部验证证据；没有创建新环境、容器或下载大文件。
+
+## 2026-10-19：最新 ROS 调用 Markdown 手册
+
+- 按用户要求扩充 `docs/interfaces/Demo按需模式ROS接口.md` 为当前 demo 的完整调用文档：SSH/ROS 环境、模式及返回值、跟随/停车、流式前进后退与弧线转向、距离/角度动作、面诊原图、PCB/安全帽/舌苔、语音 service/action、取消、状态与故障、自启动与日志。注明对应运行实现 31d3693，强调面诊模型未接入、旧上传 404、任务时限不等于整个切换耗时、旧 target_id 不跨感知进程复用。
+- 旧通用接口手册顶部与 interfaces 索引引导到此最新文档，避免混用旧 `/chassis/cmd_vel` 直接输入与 demo 的 `/robot/cmd_vel`。未修改运行代码或参数。
+- 最小审查：19 个 service、2 个 action、4 个速度示例对照消息定义核对字段，Bash/Python 片段语法及相对文档链接检查通过，git diff --check 通过。未执行运动示例、未重启车端程序；只读确认核心 active、按需子模式 inactive。证据 `artifacts/demo-runtime-validation/document-call-review.log`。文档同步车端并推送 demo/showcase-20261016，main 不变。
+
+
+## 2026-10-20：恢复收音与核对开机自启动
+
+- 现场只读检查发现核心/底盘正常，但这次开机共享收音因 ALSA Device or resource busy 失败，采集线程退出后节点仍在线，实际 /voice/audio 连续 6 秒无帧。当前设备已无占用。按用户授权恢复：保持 IDLE/DISARMED，先重启核心恢复当前采集，再部署自动恢复修复；没有调用跟随、ROS 运动或录制。
+- offline_voice 新增单所有者 CaptureLoop：启动占用、短帧、录音子进程退出后关闭旧进程，按 1/2/4/5 秒重试；停止可打断等待，不会停止后另启录音。重连序号留出缺口，旧半句必须作废，不伪造 PCM/健康心跳，不清 KWS、ESTOP 或底盘故障锁存。ArecordCapture 新增可选读超时（共享采集启用 2 秒，其他调用默认兼容旧阻塞读取），关闭回收管道避免重复重试泄漏。
+- 完整纯 Python CI 通过；新增 8 项测试覆盖占用恢复、断流序号、短帧丢弃、停止/重试竞争，以及真实子进程管道的超时、拼接、退出和旧默认兼容。Jetson Humble 实际构建 xfyun_speech/offline_voice 通过。
+- 车端真人麦克风/ALSA 实测（不保存录音）：停在 IDLE 后暂时独占配置麦克风并启动服务，确认错误期间零音频帧，释放后 2.078 秒恢复，连续收到 75 帧；精确核对 audio_node 的唯一 arecord 子 PID 后仅终止此子进程，随后新 PID 自动接续，核心 PID 不变，序号缺口有效。/voice/say 返回 completed，播报期间收到 100 个真实音频帧。最终 1 音频发布者、1 录音进程、1 /cmd_vel、0 相机发布者，非零速度命令=0，IDLE/DISARMED，无锁存故障。
+- 自启动核对：roscar-robot.service enabled/active，Linger=yes，指向当前 demo，旧整车/旧拍照服务未启用；Restart=no 保留，避免进程故障自动恢复运动授权。验证了启动时麦克风占用及服务启动恢复，没有断电或整机重启，不宣称完成断电开机验收。
+- 最小审查核对单录音所有者、真实帧时效、序号失效、资源关闭和 shutdown/start 互斥；保留凭据与原始录制，未创建新环境或大文件。证据在本机及车端 artifacts/audio-recovery-20261020/，文档补充收音状态检查。仅 demo 分支，不改 main。

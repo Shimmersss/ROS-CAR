@@ -1,0 +1,1201 @@
+{
+  "source": "NAS mid360导航 (pb2025_sentry_nav 837f4bd + submodules; thirdparty small_gicp fa0cfc9)",
+  "upstream": {
+    "livox_ros_driver2": "SMBU-PolarBear-Robotics-Team/livox_ros_driver2 524e14a1ec714e427bde729a8f869bb7acd8507d (MIT; bundled prebuilt Livox-SDK2 shared libraries)",
+    "point_lio": "SMBU-PolarBear-Robotics-Team/point_lio e85e79558cf746f6699888a54285fe48b3b0ac71 (BSD per package.xml)",
+    "small_gicp_relocalization": "SMBU-PolarBear-Robotics-Team/small_gicp_relocalization 1df063ee6f67b592e1da47e2a21ded00321c0906 (Apache-2.0)",
+    "thirdparty/small_gicp": "koide3/small_gicp fa0cfc9 (MIT); data/, docs/, .github/ omitted"
+  },
+  "items": [
+    {
+      "path": "livox_ros_driver2/.clang-format",
+      "sha256": "39d316067e73187125a7f222d954478052f55cd25e2831c3a44578f5f173d5c3"
+    },
+    {
+      "path": "livox_ros_driver2/.clang-tidy",
+      "sha256": "dd6960f5e4722bfbe1087c0c7c8fd6f4929a2684f693e64724675686bc306f2f"
+    },
+    {
+      "path": "livox_ros_driver2/.gitignore",
+      "sha256": "0722becabef5c682384b5cff460a0fce3efe2363b6dfaec1d9639743c7010c87"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/allocators.h",
+      "sha256": "49b554ebfc2369438fd9365b28f0453485d936437847de31a7bb770001abca55"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/cursorstreamwrapper.h",
+      "sha256": "de1a52b674c998a7581f9cb69c9310757f825595c3fef985d5d153f7ac1b6aaf"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/document.h",
+      "sha256": "6afae6a8825b03b4c6baa42a513e5a5242ac96b4c95968c07ee8bda8163eb3ff"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/encodedstream.h",
+      "sha256": "4bb5e4853943d5ead467e46b5313d95aa23645018cda93e7907a934a06cfbb26"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/encodings.h",
+      "sha256": "0201c664e471c615b5cd27d2e981cf8b21ac9c210bdf108062fb2fd9d493a501"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/error/en.h",
+      "sha256": "484dcd32c0b35b7a81561740fad970402c0ffcec44311381a2fb265cfe5e273c"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/error/error.h",
+      "sha256": "aa9b40b61754b227248b4b092331dbd5721ef6565d962e4c225c6c1e7974817e"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/filereadstream.h",
+      "sha256": "8c7d282eb32897969430f5a94178cab238433e25fa139ee74eda87eb1d42690a"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/filewritestream.h",
+      "sha256": "1db49a4cd9038f2670667e5900f346d231a0eece06ac1817f33feb63f33545b9"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/fwd.h",
+      "sha256": "2a0e024b8b6b87d1d3f50d1d0dd4656124c161fea88406265d097d613498854e"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/biginteger.h",
+      "sha256": "0be8375c2d39bc1f8f57b755a26569db9ed35c86d066b294911690513786afb3"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/clzll.h",
+      "sha256": "93d71c879a805a8c17cfd8913cf1add4d2f25407bbf668abe1dcca6e40ebc746"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/diyfp.h",
+      "sha256": "f2c45af9e73a451e5472e5dd10a7672085e9a3504d1f3ab864a5b9cc7445c1eb"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/dtoa.h",
+      "sha256": "965deca8d1382c30db9e0a1d51200a4934bfe032eda3dcde10d4bdb39817c05a"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/ieee754.h",
+      "sha256": "a1b4a88d5e0f633e99c7d68a34fdebc6289e6be0f0cfba452a7793166d7ea970"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/itoa.h",
+      "sha256": "45c96bab2327aee5ff999167fac8f768a3a9e1003142fa68e3aee50b54d93e12"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/meta.h",
+      "sha256": "a20dad578c7d714ff04029f04719df19be5835c30bf9c7028d226e67d065bf0b"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/pow10.h",
+      "sha256": "7a7693969c936ddb6d036467a0f6b53def076922bb838d250eb40f12b2e2ce0e"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/regex.h",
+      "sha256": "624cf078b8179a198374eebe94331aa2d8b70b08997f4e270ccfaccc90fd09b2"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/stack.h",
+      "sha256": "46c4f98ff2acce64d1280458dd1224aaee9a9035eebd3462cdf31ee25a13702e"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/strfunc.h",
+      "sha256": "e083b68f7bf3570653fce1e3ea0a573a75745a096dd80194e1a2fde4d7695bb8"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/strtod.h",
+      "sha256": "2134c15ad40b9584ecb8e1a7f6163277a6d783574b3fb08574f88ab769b91751"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/internal/swap.h",
+      "sha256": "48ecb57c3b2ca955ad3cccdfff03835be495a56c9c5da07ab9c02f488b7d7fe1"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/istreamwrapper.h",
+      "sha256": "b3c03a5826b8d8c9dfcef64eb09d8ec4a955e0c6edd38d9c3a127dbca53ec2dc"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/license.txt",
+      "sha256": "a140e5d46fe734a1c78f1a3c3ef207871dd75648be71fdda8e309b23ab8b1f32"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/memorybuffer.h",
+      "sha256": "cf661606aa41bee3466cee20174bc7454210e8aabac929b1d8e9e189fef601ab"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/memorystream.h",
+      "sha256": "8dd07eb66381de95a69c9cadce537d76c0349f913cfe183ab6243c54863c4dcf"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/msinttypes/inttypes.h",
+      "sha256": "92f53d3ba0cdebaeb20a52893f89d0c29aae5111a3a8bb555eabdd8c96e3244f"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/msinttypes/stdint.h",
+      "sha256": "515ff5e244372892293c20bbfe6a5b3dcca7265442941df31dcebdfbe2a828fe"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/ostreamwrapper.h",
+      "sha256": "366d953184777b0de0a102ef38cf56f9fc766422246f16be9af2dad8ad787054"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/pointer.h",
+      "sha256": "d74ab63c76a99a5a92418d2420cc733c22767b6d9e9a6f989689940de4f7c478"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/prettywriter.h",
+      "sha256": "e8495e521c5d726c7e2ff59b1f7eb6f08a1e0298055d1fbbc4f29f08d736360d"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/rapidjson.h",
+      "sha256": "22ffbcb054cecc5180bdb72478ab32598c9aa40421322f17923809acdcf99629"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/reader.h",
+      "sha256": "291f6d315a3617c9bd83d8b2836f9dc1e45a2a9770dcb0745f9eaaa603b715a6"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/schema.h",
+      "sha256": "473b44fcb9f88d2fa7439e1c9f86899deae44205323a7ba7709e6b4b513f01fa"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/stream.h",
+      "sha256": "58e37336dafded31177eb2381f0d553de8a5fd33c8580873de32b0e467d85677"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/stringbuffer.h",
+      "sha256": "8434f52ca786bf876b3d3d693ce8e2d399325ddf891e0437becd41ed590806e9"
+    },
+    {
+      "path": "livox_ros_driver2/3rdparty/rapidjson/writer.h",
+      "sha256": "b42eca28a42d7b3806aaf691ee921accabcf911be6728c35fa04e14162a72bdf"
+    },
+    {
+      "path": "livox_ros_driver2/CHANGELOG.md",
+      "sha256": "b5abf4f88cd797a9f1cdf22c3cc0a162f7a56d60e3493fe26b944e69bf31e98c"
+    },
+    {
+      "path": "livox_ros_driver2/CMakeLists.txt",
+      "sha256": "b0eafd309d2bf15d9ff308f056fdd6c786d72531e99b138f6f04744937081784"
+    },
+    {
+      "path": "livox_ros_driver2/LICENSE.txt",
+      "sha256": "5d965fd1439196751d5ccad8064a51dafdb2d88548174bb5516d393c7a4c0717"
+    },
+    {
+      "path": "livox_ros_driver2/Livox-SDK2/include/livox_lidar_api.h",
+      "sha256": "c11acd639acddea99cc1b29ce748374356652ced7133f7460fd6d2ad24632e5f"
+    },
+    {
+      "path": "livox_ros_driver2/Livox-SDK2/include/livox_lidar_cfg.h",
+      "sha256": "fbeb3b91897fad5b71b169e4e4f88bfb3b4b716cecb07e45aa08569cf159e9a5"
+    },
+    {
+      "path": "livox_ros_driver2/Livox-SDK2/include/livox_lidar_def.h",
+      "sha256": "19f29a1bff6f7d117893645f6266bf72a9cae97d673089bb4ce7411593e81f12"
+    },
+    {
+      "path": "livox_ros_driver2/Livox-SDK2/lib/amd64/liblivox_lidar_sdk_shared.so",
+      "sha256": "44e4a3d3e9e11c91f2f32c9e075c5743a5abaaf039a3a72b1594ef389abbdf78"
+    },
+    {
+      "path": "livox_ros_driver2/Livox-SDK2/lib/arm64/liblivox_lidar_sdk_shared.so",
+      "sha256": "0e5771174b3723e6ff3c6e370c993ad4f228e065f2e7f5d60580eb6b1bf42b28"
+    },
+    {
+      "path": "livox_ros_driver2/README.md",
+      "sha256": "913650e76be102204d1d6fe6abf5ee015d07f38c8673fb709a569b3a3d49f2d1"
+    },
+    {
+      "path": "livox_ros_driver2/cmake/version.cmake",
+      "sha256": "698b065d680a20695f2163ca5bbe601792b24069357919bee3136768d75f8f7f"
+    },
+    {
+      "path": "livox_ros_driver2/config/HAP_config.json",
+      "sha256": "956414d48bf17af2427e2b8f3dbbeff92345f93fe81e97422f22117ea0ef3f35"
+    },
+    {
+      "path": "livox_ros_driver2/config/MID360_config.json",
+      "sha256": "bbdcc2be470e2b5cf94af3024ce8295a87e5a9a8d7d400434bc18ec8e69fcfb6"
+    },
+    {
+      "path": "livox_ros_driver2/config/display_point_cloud.rviz",
+      "sha256": "ae7cea85c28bcb532f3504994aa287ad14100048cd53b30821b73df0a1f94e61"
+    },
+    {
+      "path": "livox_ros_driver2/config/mixed_HAP_MID360_config.json",
+      "sha256": "99895013db7bfc1d58fef1abb2d25461624ab468bce5f5c4381172f3b7d235cf"
+    },
+    {
+      "path": "livox_ros_driver2/launch/msg_HAP_launch.py",
+      "sha256": "bb58699d0b6d344f579f5b2991db54561621ddb395e6ade8c94425c563cd9ef6"
+    },
+    {
+      "path": "livox_ros_driver2/launch/msg_MID360_launch.py",
+      "sha256": "92fb57bce306f9c4441e22eb8bc0d7c0952829c03b5d104db76b3fa194b9f8c9"
+    },
+    {
+      "path": "livox_ros_driver2/launch/rviz_HAP_launch.py",
+      "sha256": "8830a8ae44da8581a3698daf340ae69391ca611fdfc52b961b692adf1ad04cb9"
+    },
+    {
+      "path": "livox_ros_driver2/launch/rviz_MID360_launch.py",
+      "sha256": "db9cd1f0dc0caf3099bf84c1c39761a5a24609b47ba928208ae4f8670b069b8e"
+    },
+    {
+      "path": "livox_ros_driver2/launch/rviz_mixed.py",
+      "sha256": "e4065cc13be96921da560ecf6143fc515510a063fd85c9387ecb472942c01477"
+    },
+    {
+      "path": "livox_ros_driver2/msg/CustomMsg.msg",
+      "sha256": "f42d6709db951b1fa307e929e742c0593cbf0d1b0ff977d2ed63ad8d7cee0a96"
+    },
+    {
+      "path": "livox_ros_driver2/msg/CustomPoint.msg",
+      "sha256": "b64b31a8edc8c8b3765d82b5d3ccd2d2e1f217b9525ef7007ab918674c619c59"
+    },
+    {
+      "path": "livox_ros_driver2/package.xml",
+      "sha256": "9476d45a6722f2e05355282d7f7843ca4cbc31948fe3216db3525d622ac4a9fa"
+    },
+    {
+      "path": "livox_ros_driver2/src/call_back/lidar_common_callback.cpp",
+      "sha256": "065272757d9a7fd478d39da6cbb7e1fe603cf0bbc2ae5be0fb48ef924b0eb9af"
+    },
+    {
+      "path": "livox_ros_driver2/src/call_back/lidar_common_callback.h",
+      "sha256": "031c9853bdbcedb2618706d59a4e57d4e8405cd0050074f53f749592a480cd0e"
+    },
+    {
+      "path": "livox_ros_driver2/src/call_back/livox_lidar_callback.cpp",
+      "sha256": "fc0d73490e83f5a16b964079a8fd839306a57baf7651651f57bf09721b5b6e71"
+    },
+    {
+      "path": "livox_ros_driver2/src/call_back/livox_lidar_callback.h",
+      "sha256": "3653fd4fe992d175ac3560bf5dd80a63e9bef882a43cbc809f39c39552978423"
+    },
+    {
+      "path": "livox_ros_driver2/src/comm/cache_index.cpp",
+      "sha256": "16ab51eeddd59b685b102ce27a4873307948357875f8382835f3f1d2c6fd3db4"
+    },
+    {
+      "path": "livox_ros_driver2/src/comm/cache_index.h",
+      "sha256": "df507b0f35a774a39b04d6a0903994ee62b5e98e3128ced2a15af0c97f0cb165"
+    },
+    {
+      "path": "livox_ros_driver2/src/comm/comm.cpp",
+      "sha256": "f26fa12d24413b3ecc073267f1e1ec2f8915c9764639d85b72c51c69046c59df"
+    },
+    {
+      "path": "livox_ros_driver2/src/comm/comm.h",
+      "sha256": "41f169346098eb3b816a7afaf2784de2dfa06a1eeecb875a992225526cf8ebf2"
+    },
+    {
+      "path": "livox_ros_driver2/src/comm/ldq.cpp",
+      "sha256": "f667936ff72830477a58359161f7c362e80a69e93346ad1b797b01adae34c4c0"
+    },
+    {
+      "path": "livox_ros_driver2/src/comm/ldq.h",
+      "sha256": "e97c61fc8c50363a8f4eba45663226973ba75551d47dd65391777339ff29cce6"
+    },
+    {
+      "path": "livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp",
+      "sha256": "8f1bd56f2dcf1387929cabcfcb457feb7bef689c7b7bf1944cdb5104a36a2330"
+    },
+    {
+      "path": "livox_ros_driver2/src/comm/lidar_imu_data_queue.h",
+      "sha256": "d7c7bb22361a8a879267a2b44e54af7200ef6aab4e583fa3c1fd872c777242f5"
+    },
+    {
+      "path": "livox_ros_driver2/src/comm/pub_handler.cpp",
+      "sha256": "0fbc3727b83330da18b9b26d1e0b007ab064245b518ee5009780185366934a45"
+    },
+    {
+      "path": "livox_ros_driver2/src/comm/pub_handler.h",
+      "sha256": "172bdd17cb443e8d1623e8c89a6014a55365e18ecf16439ee3c7fd785e5d4059"
+    },
+    {
+      "path": "livox_ros_driver2/src/comm/semaphore.cpp",
+      "sha256": "cccfadcf2942ed0495c7b54ffd6b40bd4fd599e32874ec09ae36ecdf02faa97e"
+    },
+    {
+      "path": "livox_ros_driver2/src/comm/semaphore.h",
+      "sha256": "c1c2d2d79d1737f48fa46916f27186031246b1b46d3589379d18a49b2d397090"
+    },
+    {
+      "path": "livox_ros_driver2/src/driver_node.cpp",
+      "sha256": "2c7f77b57326a103cbfa579d4b3f802b568bd4a72ade42113829afac14c24928"
+    },
+    {
+      "path": "livox_ros_driver2/src/driver_node.h",
+      "sha256": "306838f34f7e1da2ef9505696e382b1ca887b6e6c16d41b5bf91d4ceef8f761e"
+    },
+    {
+      "path": "livox_ros_driver2/src/include/livox_ros_driver2.h",
+      "sha256": "bcc74748cacc9e334757533d145d0e7671c2f1a8030b236faf1d9818c44be05f"
+    },
+    {
+      "path": "livox_ros_driver2/src/include/ros2_headers.h",
+      "sha256": "1d49450ea9f4d5a284c94db86e8a76a72ce118d5e3cebcbdd30d07cad12b756e"
+    },
+    {
+      "path": "livox_ros_driver2/src/include/ros_headers.h",
+      "sha256": "32bac903c4da5e620529bae8d5e536c3a1eb746ca84018abc5904b1ba860d2f5"
+    },
+    {
+      "path": "livox_ros_driver2/src/lddc.cpp",
+      "sha256": "18766fd3b6e2007f7f7a324acff40d0044a8f5a6a827c468314027405b445b04"
+    },
+    {
+      "path": "livox_ros_driver2/src/lddc.h",
+      "sha256": "c0520192263b37a306c68d83171721956911cc50d53fee9ed8a1ecadbc97e634"
+    },
+    {
+      "path": "livox_ros_driver2/src/lds.cpp",
+      "sha256": "d0fcd831d7172edfbf60228db4eea8aa4c77df2afe9cbf01ed2b46f698dba4bf"
+    },
+    {
+      "path": "livox_ros_driver2/src/lds.h",
+      "sha256": "0e0afe350f8fd355ced5c1475d77285acc3bf09930918e401d413582f37bee9a"
+    },
+    {
+      "path": "livox_ros_driver2/src/lds_lidar.cpp",
+      "sha256": "2c9fb65e52491092220931e46103c22f5e1679db99463fcc9a7ef7be7be9e051"
+    },
+    {
+      "path": "livox_ros_driver2/src/lds_lidar.h",
+      "sha256": "3e2e92ee60c52872541463c46c336e1658b784a8d71d15386ea9e813e66fa6b7"
+    },
+    {
+      "path": "livox_ros_driver2/src/livox_ros_driver2.cpp",
+      "sha256": "5d5279a8c3f1400773411c18fffc65482b9462e32f454948570b0637a281fe4e"
+    },
+    {
+      "path": "livox_ros_driver2/src/parse_cfg_file/parse_cfg_file.cpp",
+      "sha256": "8b7ca99f4028486df5f1494ea96ad65bb887f6a447df469a245b6c3bccd6edce"
+    },
+    {
+      "path": "livox_ros_driver2/src/parse_cfg_file/parse_cfg_file.h",
+      "sha256": "85929db878329413e859adec6bd975ea0f5c4d65e99d111a566add18af7ef715"
+    },
+    {
+      "path": "livox_ros_driver2/src/parse_cfg_file/parse_livox_lidar_cfg.cpp",
+      "sha256": "7047860de017ef78e0559a0cb2171aa9665505ed9ebe7123b3eb914adf60207a"
+    },
+    {
+      "path": "livox_ros_driver2/src/parse_cfg_file/parse_livox_lidar_cfg.h",
+      "sha256": "05596def5ef278090a3092ab7725355027f6fc065fd8f15d22492d625f2de268"
+    },
+    {
+      "path": "point_lio/CMakeLists.txt",
+      "sha256": "4bf23880bbef94662f8cf69cc62d2966f8a39c7f2df7ba74317aec78ca4b1b5a"
+    },
+    {
+      "path": "point_lio/LICENSE",
+      "sha256": "baf732b4dd36cdb1fcb6a2fe0c343cebe78a0f95adc3068f75844053a686447e"
+    },
+    {
+      "path": "point_lio/Log/guide.md",
+      "sha256": "fed25e6327cf40ebfa87a960acc717eabb16a78890516c6934cb9ad1bc44ce14"
+    },
+    {
+      "path": "point_lio/Log/imu_pbp.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "point_lio/Log/mat_out.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "point_lio/Log/pos_log.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "point_lio/PCD/readme.md",
+      "sha256": "82376917790d2f7aac929baf30e1bb9009b545cffc1b14b2250cf45a447068c2"
+    },
+    {
+      "path": "point_lio/README.md",
+      "sha256": "908cff3a76d06e47fae49cc5433b1f16bbaa32d3ff2e2e1ffbbf3b2cc985548c"
+    },
+    {
+      "path": "point_lio/config/avia.yaml",
+      "sha256": "b27ef25e894b816b13a2a71aa4818e677c7a560ab030ff7bae34084d12d93c6f"
+    },
+    {
+      "path": "point_lio/config/horizon.yaml",
+      "sha256": "ec46ab1d49481c4cbaa7ecc2e9d6e1c2d23a73f46d23142f71d4b39704e33cd0"
+    },
+    {
+      "path": "point_lio/config/mid360.yaml",
+      "sha256": "2de667a2ce9cf697e3191f804ee448c101166cd8d5e443e91299a258de0f9e23"
+    },
+    {
+      "path": "point_lio/config/ouster64.yaml",
+      "sha256": "81d00fa5fab64c1536806f8d0d89794fe4ad023fa38496b719e10a4635e817ab"
+    },
+    {
+      "path": "point_lio/config/velody16.yaml",
+      "sha256": "72d1a428725e508b67a1c0d769c788b317e0d17b8c64aa310618c2f6a351d552"
+    },
+    {
+      "path": "point_lio/include/.vscode/c_cpp_properties.json",
+      "sha256": "fd626ae5d6930e394af64f76a8bdf2c526aee72fe38460d10bf6a1e4cee99d23"
+    },
+    {
+      "path": "point_lio/include/.vscode/settings.json",
+      "sha256": "6a1b8c832a3ed5b4ba3cc2777ab9b1bd032c178d9a3c5a43b0b81ae02aeb9355"
+    },
+    {
+      "path": "point_lio/include/IKFoM/.gitignore",
+      "sha256": "3ba2020da55f76620d61950cb88f0d6cc0d5852eae7b2c03f8487a64c87da959"
+    },
+    {
+      "path": "point_lio/include/IKFoM/.vscode/settings.json",
+      "sha256": "cf633ef45225201b1ccc48581af7fd2b719d3a487f46c2db45025c865696b940"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/.vscode/settings.json",
+      "sha256": "4fc9b077141d17cf3d636541e3a769ea8483458cbeee37db23703da8b3bbdc7f"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/esekfom/.vscode/settings.json",
+      "sha256": "6f906a12d2630fd82015a39fc4d2580f4e762032cb8d3ff40d34d29bd7528398"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp",
+      "sha256": "f30e55220a06cd465bb49b9c8d83d788b66b61be9e1510d6637c9c468ab56d97"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/esekfom/util.hpp",
+      "sha256": "3c4265d25ea3f8c7f586d1e34bc352e981e09e30555e42011cd23a0a147d6918"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp",
+      "sha256": "fe018230140bfab649b7acdf43f2f063a64d2805a64b93438f22b676b7e23959"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/mtk/src/SubManifold.hpp",
+      "sha256": "96709f0f453a0c8776b1969064275ebf14dc5234b7024e68eb1cfc51a513864f"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/mtk/src/mtkmath.hpp",
+      "sha256": "d28e5f44f521ea7e953f35e8a974d8e4c8aa7e699c4339cb924f3efe91acbe49"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/mtk/src/vectview.hpp",
+      "sha256": "7855408124ea65df4423bae5f97d5104af5552318796bc6324bdbf98a45101f3"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/mtk/startIdx.hpp",
+      "sha256": "79cdc368bb4e083f5fda7549094c0aba8b599aee1f88e9f2a8b7fa785bf1f757"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/S2.hpp",
+      "sha256": "38aca2b8b1474fe1d1c3b71839558bddbab198bb7fd2656471202983fc47a1d3"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/SEn.hpp",
+      "sha256": "c1c5f90e42df2bf8f34697994fc5c5297a577063b9217759c6dfe7d244de36f7"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/SOn.hpp",
+      "sha256": "eaa27590fd68fcfc0b5b056b131cc6a70f9092ecf967889d157e78e475a0e0cd"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp",
+      "sha256": "8053fd1eedd5ee26e1eb1d0da88354174550ab01269383b07640dd911a7e6b99"
+    },
+    {
+      "path": "point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/wrapped_cv_mat.hpp",
+      "sha256": "3040f43fcb4195a2572a8819be012ebd2c4b59a38cfae86fcac3e01d7039a589"
+    },
+    {
+      "path": "point_lio/include/IKFoM/LICENSE",
+      "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+    },
+    {
+      "path": "point_lio/include/IKFoM/README.md",
+      "sha256": "69f46f94d72f19eb1ddeb50f2515fbc3654720e12d127df6f1bfe9545f4e8e0d"
+    },
+    {
+      "path": "point_lio/include/common_lib.h",
+      "sha256": "b60ab7ffa402e0eb7dc72cfaf4c5e5efe988e88883ce253f4c40fc8056f4f230"
+    },
+    {
+      "path": "point_lio/include/ivox/eigen_types.h",
+      "sha256": "3b8a19e5c2979295383ff21160ec08bbb853c9b70d73745fb87a80cfc32ceec2"
+    },
+    {
+      "path": "point_lio/include/ivox/hilbert.hpp",
+      "sha256": "e145216d1d894f04c1a53201e206ef725e75a238a32c26f9fd8b34582f25c68a"
+    },
+    {
+      "path": "point_lio/include/ivox/ivox3d.h",
+      "sha256": "476fab14fe0f42f4328364cbb1d61d186ec45adcadcb173260c6160572479069"
+    },
+    {
+      "path": "point_lio/include/ivox/ivox3d_node.hpp",
+      "sha256": "bfa403d43c1dfd0ee66e5789e9638a16290c3d021f1f7a834fdfe2bdd944f179"
+    },
+    {
+      "path": "point_lio/include/matplotlibcpp.h",
+      "sha256": "4d83ec8713ad33b279a4bccc68b4b8e5dff3fb3e06737ac70f41e07df2ee1c50"
+    },
+    {
+      "path": "point_lio/include/so3_math.h",
+      "sha256": "23bf1d4ad542a7c8808a0109fcfc787a2cbf8a60e4bc23cc6daead511b3ea9ec"
+    },
+    {
+      "path": "point_lio/launch/point_lio.launch.py",
+      "sha256": "23533ac2983cf952b083c0b9f837116ebb3cb5db9a78fc443ad1d9436db7118e"
+    },
+    {
+      "path": "point_lio/msg/LocalSensorExternalTrigger.msg",
+      "sha256": "10d0b69feef2b5bbc49b3ea1aa2caf95f09ac5e76f68ffce3c88028f34c202a5"
+    },
+    {
+      "path": "point_lio/package.xml",
+      "sha256": "b0ee7790647660655a295bf9e379ca85018f745ad55085a1199d32b96e51e4dd"
+    },
+    {
+      "path": "point_lio/rviz_cfg/.gitignore",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "point_lio/rviz_cfg/loam_livox.rviz",
+      "sha256": "b0cac10f21cdb5453b92d89d57e8a69307bc158fe2cc8e9a90fbe6d568e8a583"
+    },
+    {
+      "path": "point_lio/src/Estimator.cpp",
+      "sha256": "ad89c28616161ec0553ce76ee8911c19f67f0669730fc4e8d6609114e58f1ddf"
+    },
+    {
+      "path": "point_lio/src/Estimator.h",
+      "sha256": "a7cecceebb98b346bfc722aedf2ee054babff4af4c32ea278a280abcca46b9c0"
+    },
+    {
+      "path": "point_lio/src/IMU_Processing.cpp",
+      "sha256": "bb666f1cb23f5d4c4d6e6397db889bacd38f5f1a85a3688c42f5e9c43433dc71"
+    },
+    {
+      "path": "point_lio/src/IMU_Processing.h",
+      "sha256": "3423aa11f8d7a83903d9fe6fedfdc6242ffc76729122505fde1d0c7622d0a844"
+    },
+    {
+      "path": "point_lio/src/laserMapping.cpp",
+      "sha256": "411240dda869824b0e3cfcde8f7e2c7b7995835f0f72eff2e4ac1499ef789139"
+    },
+    {
+      "path": "point_lio/src/li_initialization.cpp",
+      "sha256": "422fd636b9417b0f705803e3cef4818a024ccb72eaa8bd4ffeb2cd53b39c5398"
+    },
+    {
+      "path": "point_lio/src/li_initialization.h",
+      "sha256": "7bd6129ceb9a0d2b3da176d02fd3ee811a7fbe12b1be54d9c1ea57bc09a2c6fe"
+    },
+    {
+      "path": "point_lio/src/parameters.cpp",
+      "sha256": "10a2e6ae543a3bf933151f29cbc281e7670c6a326028037588dcb373b41a6bae"
+    },
+    {
+      "path": "point_lio/src/parameters.h",
+      "sha256": "0ad665f6d676956496b655a6cd872099d3b44b9746380c1ba2b41baeabf9edd6"
+    },
+    {
+      "path": "point_lio/src/preprocess.cpp",
+      "sha256": "49e622b2c337fe19391053db35d7115c8611170b1f40c5ff39946a2f5aac27b9"
+    },
+    {
+      "path": "point_lio/src/preprocess.h",
+      "sha256": "7982b72f764aff37966dab58b4b67f98a23e2145d1f9bd159c296408088519e5"
+    },
+    {
+      "path": "small_gicp_relocalization/.clang-format",
+      "sha256": "39d316067e73187125a7f222d954478052f55cd25e2831c3a44578f5f173d5c3"
+    },
+    {
+      "path": "small_gicp_relocalization/.clang-tidy",
+      "sha256": "dd6960f5e4722bfbe1087c0c7c8fd6f4929a2684f693e64724675686bc306f2f"
+    },
+    {
+      "path": "small_gicp_relocalization/.github/dependabot.yml",
+      "sha256": "eb1e4538873d0e2f9ad45cf0ff677e8a45163f88f0dc58c2893ee844b42c6eb3"
+    },
+    {
+      "path": "small_gicp_relocalization/.github/mergify.yml",
+      "sha256": "13c429af91734d5a9c84335fa0221db2ea2ccbef2ae8c05d585c3b380a6db65c"
+    },
+    {
+      "path": "small_gicp_relocalization/.github/workflows/build_and_test.yml",
+      "sha256": "d3b834b45a5464629d8437c17ef051178729d7c686df1faa6db1f6c80de7b3c9"
+    },
+    {
+      "path": "small_gicp_relocalization/.gitignore",
+      "sha256": "2655d13d77df97cbf61f400d9af18da1f7e618d6c8f825b3175176793d406ea3"
+    },
+    {
+      "path": "small_gicp_relocalization/.pre-commit-config.yaml",
+      "sha256": "7e370122a71728743bae060dbe9377773db7a96a307d7bbc37067e2a618127ab"
+    },
+    {
+      "path": "small_gicp_relocalization/CMakeLists.txt",
+      "sha256": "c184a96b01dec4d21026917479573253d38dc0b7c06321652e4017897864f18c"
+    },
+    {
+      "path": "small_gicp_relocalization/CONTRIBUTING.md",
+      "sha256": "a12f05a2deffbd0692fe206bb0b325d7b8eeac37c6aa0cb763550978a2706dbc"
+    },
+    {
+      "path": "small_gicp_relocalization/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "small_gicp_relocalization/README.md",
+      "sha256": "ee47afc69de97eca30191a926a3f911f3acb5352e1c1db6c0b0725c06c7e293c"
+    },
+    {
+      "path": "small_gicp_relocalization/include/small_gicp_relocalization/small_gicp_relocalization.hpp",
+      "sha256": "c9871ed66128a0166093ab91284f6303bbfb511973dc2276ebaada101d5afda9"
+    },
+    {
+      "path": "small_gicp_relocalization/launch/small_gicp_relocalization_launch.py",
+      "sha256": "670dc69cd1d478fc37b20527519d8fcbccc5a1091e4f9a29896fe80a7da4b07e"
+    },
+    {
+      "path": "small_gicp_relocalization/package.xml",
+      "sha256": "7534777bb1ffb219fca751cf8838a8a0f4a6e1c448cdd46f03a0a38bc189adc8"
+    },
+    {
+      "path": "small_gicp_relocalization/src/small_gicp_relocalization.cpp",
+      "sha256": "37232b441e85b6b1e71642aa0a7b416994a1903a76f792f9d72ae475cc3290f3"
+    },
+    {
+      "path": "thirdparty/small_gicp/.clang-format",
+      "sha256": "58717048224863bf917d395d5222fbb6ea3e9b4a86f316cfbe81f810d33347da"
+    },
+    {
+      "path": "thirdparty/small_gicp/.gitignore",
+      "sha256": "d5df5ab0478dd6b6dc038d0dc6735d3ffd33bf5bba114b521e1fc7b433f83f4a"
+    },
+    {
+      "path": "thirdparty/small_gicp/BENCHMARK.md",
+      "sha256": "338163b4a94f6ecbca4c54ba5513d86d71deebf64bb56eaff3d5137c658f145e"
+    },
+    {
+      "path": "thirdparty/small_gicp/CITATION.cff",
+      "sha256": "54686af2a9dd4476f3e748feac380f473ce66461b9fdd32d29ebb7ec8e9f00cb"
+    },
+    {
+      "path": "thirdparty/small_gicp/CMakeLists.txt",
+      "sha256": "2579fb7e257c52270ff4b3bd7704412ccf7ba12745bdfa6ac2052ae1af57f41d"
+    },
+    {
+      "path": "thirdparty/small_gicp/CODE_OF_CONDUCT.md",
+      "sha256": "1cace9a04b46af5578a34e5ca4381d748fcbd83b8d089535cf99f9f5a07d5e8c"
+    },
+    {
+      "path": "thirdparty/small_gicp/CONTRIBUTING.md",
+      "sha256": "0726a4d7b719d827d781ea16f9793a16ddc301f33ce88b54f27ff4cd5124aa34"
+    },
+    {
+      "path": "thirdparty/small_gicp/LICENSE",
+      "sha256": "c1a3ab7ff9bf54e320aa78c653acca70f0b4f955d9d129c91a70866059e8d8d0"
+    },
+    {
+      "path": "thirdparty/small_gicp/README.md",
+      "sha256": "aa812fee69b528ddd51668ae6fa2d82fe4e70c4cd9fd907bf17b2dd2f0e81c6e"
+    },
+    {
+      "path": "thirdparty/small_gicp/cmake/small_gicp-config.cmake.in",
+      "sha256": "94daef88bb5bd434bb6c6c9559fae41673f412de58d6501c82fe6d7c2b960e38"
+    },
+    {
+      "path": "thirdparty/small_gicp/codecov.yml",
+      "sha256": "2943e5fb9d1450d2c9bc98b5c0d438154fb07327f1f5d18cdf80a282db188dc3"
+    },
+    {
+      "path": "thirdparty/small_gicp/docker/Dockerfile.pytest.gcc",
+      "sha256": "f6b9904f5cf4090e18c24241c0009733f4acb2aa8cb688e4c20712fdcccf017b"
+    },
+    {
+      "path": "thirdparty/small_gicp/docker/Dockerfile.pytest.llvm",
+      "sha256": "1560c0da0cd226b9434a23ea8a3c0e6384c768a30756062bf8af87106ae50954"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ann/flat_container.hpp",
+      "sha256": "d4f59bc6b87c5a38d9acd3272f2f0de069039b11d3b2d22f3d2e5030049d5dc6"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ann/gaussian_voxelmap.hpp",
+      "sha256": "9c44a30c2130723aab555ea9fa06b69258dddc8bf0212578422801c13ea7b38b"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ann/incremental_voxelmap.hpp",
+      "sha256": "345ac42d9b7cf1d1881f2e1b8a5e13598b932b91a65511c30e5600e706ea34d4"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ann/kdtree.hpp",
+      "sha256": "7431ace5e8f5fda44633f28c8d0c05fac99cace4ae4a333ebe4f29e0a5675543"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ann/kdtree_omp.hpp",
+      "sha256": "42f28f02ab4b963219e4ad6d141eca665bf790735b768945dc4232b09179ad8a"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ann/kdtree_tbb.hpp",
+      "sha256": "80e2b09bc984cae81d0f86c20e865a6a0fc29d6c225a1d6782ae4390c4dcdf52"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ann/knn_result.hpp",
+      "sha256": "2349eb268515b415aa544f4738f86d46ae638d740abd9bd58f06f61b18de0b9a"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ann/projection.hpp",
+      "sha256": "0cfa97fb145d416a5a2ae04f4df18d148f2fc21eabed400f50894a8fcd2535ce"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ann/projective_search.hpp",
+      "sha256": "02449a31c9eccb2b8d7ff9671a46a0c441106cdfbbb6ad5c92e40f5b4a49f09b"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ann/sequential_voxelmap_accessor.hpp",
+      "sha256": "5e395efd5c6355bba19aa68e2b49ec55e0038958b02668ce70135bffbe260826"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ann/traits.hpp",
+      "sha256": "5b8e2b4d13d0e061bee3cdb9b6fde5b0a543c5e2aa0dd8e49d37a57c0cfcbe12"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/benchmark/benchmark.hpp",
+      "sha256": "287c5fdb99724050584f3c41871945e26e0ff0ac23d9f00d9166686d75325763"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/benchmark/benchmark_odom.hpp",
+      "sha256": "80c2ab3673b36709fa25f8bd7751b67923a47fe3a2404f59185615867350fc0d"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/benchmark/read_points.hpp",
+      "sha256": "830e97f6761e62d63c87e2be4cd296421177f9a1081769c78b8680129bf3ce08"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/factors/colored_icp_factor.hpp",
+      "sha256": "cfb3bf3d760980d11faba4169909cbc8f10804a21c43e603718c8fb80368d517"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/factors/general_factor.hpp",
+      "sha256": "68d1a259d627dc38582bd689276def0e1e4af7dd5ed6c2d36adde953f2051dd7"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/factors/gicp_factor.hpp",
+      "sha256": "1525d04b26c2dc6c90b8c78d091890dfd7669018b4262ca350fcdc626a79b366"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/factors/icp_factor.hpp",
+      "sha256": "24a5f4b7aea4006874d445ba31197d0327a0cb1bc2b7b95b6c120aa76191166c"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/factors/plane_icp_factor.hpp",
+      "sha256": "f9baeae0309d714e6bc890391d561a5760d05972b1f1115670fe6f33f09137ae"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/factors/robust_kernel.hpp",
+      "sha256": "c5c96788158e78028c1a7bc9af2180b4ed00a666045f056f4b441641db82aba7"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/pcl/pcl_point.hpp",
+      "sha256": "9e221a10b697efe92fbabf76abd819a55db0ac5758467d2ff741f400853352d0"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/pcl/pcl_point_traits.hpp",
+      "sha256": "5163bb94a127eec42c6034bb3f6fdf584199a1d298da39b4daf98c72c9302a32"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/pcl/pcl_proxy.hpp",
+      "sha256": "0059222c6f7d64dab46a218ba550d92798313b9e0450ea701eea7d90146c663f"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/pcl/pcl_registration.hpp",
+      "sha256": "f39847867b0b3d42e594cb289c4473423ec1f70a501c9259944821f698e06ade"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/pcl/pcl_registration_impl.hpp",
+      "sha256": "73984f0c7c0aa91a69d414bc2e359c76f1082807975a5a63dfb44ba9ae4ae600"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/points/eigen.hpp",
+      "sha256": "77c83adb00ec4d3c6eb1fdede2fdb85871bc519b15e6afa6a4cb116cd17d20d3"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/points/point_cloud.hpp",
+      "sha256": "93e3372dcee6057df06a1e162fff69e62e548eb50f3036dc94cd48545209ec42"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/points/traits.hpp",
+      "sha256": "722b0befb1a2450331c86d66c5b02dda81486539e751b149355a9ec26d505723"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/registration/optimizer.hpp",
+      "sha256": "c7be058a6ec7293dcf28fa3697eed221b0f073b0f1a7ddf6d29059db81a078ae"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/registration/reduction.hpp",
+      "sha256": "cfc8ccb0239bd21d39e242df1ac3bb0c69cac1115c96aeb5e48189f2637cddab"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/registration/reduction_omp.hpp",
+      "sha256": "f8dca4648fbe35d5f9a019effef47010a982b31b5258535f31962d25ad71f69f"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/registration/reduction_tbb.hpp",
+      "sha256": "3bc27ca7c93520373082d32a97e9f9bb8e1c60a7e40d5c3b53042f79ba6f95ba"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/registration/registration.hpp",
+      "sha256": "8c90a01d860fa50e3c308e31f491393a18137324b03d65fca3148bb914335724"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/registration/registration_helper.hpp",
+      "sha256": "9e70810c5dd941f47a794b0076fd9d8cabb1828db74ac550cd79d11066a3cdac"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/registration/registration_result.hpp",
+      "sha256": "b4a42e7b810c95fc9515d1728c9b421bb1ea83352f37cd2ef0248960e25d52d9"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/registration/rejector.hpp",
+      "sha256": "f313dec71bd7ede1538d72be0a3bfa6c76b3e0d69cf0567b2b6018e56f2d5f91"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/registration/termination_criteria.hpp",
+      "sha256": "8136b46e54c81a3782f2b1117b74a6bf1e9c5bf48568b596578ae12508aebfe5"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ros/ros1.hpp",
+      "sha256": "ddcae363669afc273c8ae4c07c398f10ee725189cca6a7456115fd189bb06fce"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ros/ros2.hpp",
+      "sha256": "13e1ca022e2ea34004c25f7cc24f1f63b050c9ec87ea7f6ba98a5d2c26197635"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/ros/ros_impl.hpp",
+      "sha256": "c813bd3c4e70407713398ec8c49d9222c508d54de00c8595f352089453db162f"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/color_gradient.hpp",
+      "sha256": "3d55b3936c05a00bc47f1a0c0c78bfd1d340b3e4273d86ea812279727cff495a"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/color_gradient_omp.hpp",
+      "sha256": "06e5cc438e308dbb9972f677122a7fa34ec3559530b97baf206c3a5393e2ef16"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/color_gradient_tbb.hpp",
+      "sha256": "894db6913ffa4e107d278bd4dcb553a5bc6cee8dccbac005beb1a685406e885f"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/downsampling.hpp",
+      "sha256": "55ba4b575aa3e5d6083ca1fb8c3733e4ef637df0ecefff7dfe44a2c6223af161"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/downsampling_omp.hpp",
+      "sha256": "2e1a02202f96759f5b938a8c6b68a28f261f2829589faff78209063b49e72637"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/downsampling_tbb.hpp",
+      "sha256": "2f84f76122964e02b94b6a8f4764b65410ce9b6f507904880d54f93d1bafc802"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/fast_floor.hpp",
+      "sha256": "36502739ca921b76ec830b178064e2109c4883760169983b045b33c556e7c25a"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/lie.hpp",
+      "sha256": "26e9b3f0e06e2223e371857375820d880a64daea026c8cfdb37740629d9d8b25"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/normal_estimation.hpp",
+      "sha256": "fee9294eb42944f5804d26e3d4298fa516aa8159f4f4cc7fccb1fb68ecfc5cd3"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/normal_estimation_omp.hpp",
+      "sha256": "f6432bd65c38e8016cd27ad547339122a182f62f5951342f262887ad2166a2cb"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/normal_estimation_tbb.hpp",
+      "sha256": "677044410efa0ef5ac3bc8536f340559c9ddc4250c0f2d761107ef2971c80f81"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/sort_omp.hpp",
+      "sha256": "a007515e9dfceec80dd7d6831115233fae0fd4084616e642ff493b748f7e1e72"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/sort_tbb.hpp",
+      "sha256": "1d31a0ce2672b7a236d219b916d64942c1e62fa9d88d281da06cc9976d927e65"
+    },
+    {
+      "path": "thirdparty/small_gicp/include/small_gicp/util/vector3i_hash.hpp",
+      "sha256": "c71a661b5e739d9e475fa5512d0a6390a9265aa3be0464f3b8eedbb402c76f6c"
+    },
+    {
+      "path": "thirdparty/small_gicp/mkdocs.yml",
+      "sha256": "9875dda2c5271a46fda898a04d594834326bb8b41fe1a23981afa24e4e34b928"
+    },
+    {
+      "path": "thirdparty/small_gicp/package.xml",
+      "sha256": "cc6cc4624964f937c91f4680de55aa57062fa13582b872bb37c299adfdafcb58"
+    },
+    {
+      "path": "thirdparty/small_gicp/pyproject.toml",
+      "sha256": "fbdc31d82bad103ac723787c468707b05f158322fa56e95288487c01ecb32daa"
+    },
+    {
+      "path": "thirdparty/small_gicp/scripts/plot_downsampling.py",
+      "sha256": "7b9ee979d364925e5c5db72cff57de80de5525f5cdc62395983d916160619b2b"
+    },
+    {
+      "path": "thirdparty/small_gicp/scripts/plot_kdtree.py",
+      "sha256": "244997ebb87a8574714286bceb956f8b09b9a835c0db68e8ecf62a6b91b2373e"
+    },
+    {
+      "path": "thirdparty/small_gicp/scripts/plot_odometry.py",
+      "sha256": "0c16ac6be7eaecbcfd45b4a15859036ba09e03964bc9d6700f17bb0b3bd1a34c"
+    },
+    {
+      "path": "thirdparty/small_gicp/scripts/plot_odometry_accuracy.py",
+      "sha256": "4e6c828bd5efa853759dbf8c4eb3e65cd07e2d30a0f9f887c489a8a86fe79069"
+    },
+    {
+      "path": "thirdparty/small_gicp/scripts/plot_odometry_native.py",
+      "sha256": "8f401db0d6740fc556e67a7a24291219762b1b6f2ca4f61abe3785633d2c90d9"
+    },
+    {
+      "path": "thirdparty/small_gicp/scripts/run_downsampling_benchmark.sh",
+      "sha256": "bee51bd038d37d5f3173be909bc754d99f02baca2788e62619588e688817daf9"
+    },
+    {
+      "path": "thirdparty/small_gicp/scripts/run_kdtree_benchmark.sh",
+      "sha256": "6b29f797f0a87004cfb16104ec4e6ceab991e3f0928dae8f3ae7e7cb48c06a5c"
+    },
+    {
+      "path": "thirdparty/small_gicp/scripts/run_odometry_benchmark.sh",
+      "sha256": "fb90635c0503e3360242998a82d4ca13ffa4da4bb6fe49e9948ea3c0f2f8379c"
+    },
+    {
+      "path": "thirdparty/small_gicp/scripts/run_odometry_benchmark_native.sh",
+      "sha256": "ef8c881cd6aeed6150b0f761f63dcc4e8453a85861542e8ab9abfd1a4f37f811"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/downsampling_benchmark.cpp",
+      "sha256": "d571d5517fc66d1c63e2132fbce3c20d01a736aa7928f0133a98db927f30bdc0"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/kdtree_benchmark.cpp",
+      "sha256": "a4c0423c7e833710aa4c909c0451d26f4b39824e193654559a305fc173254d8b"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark.cpp",
+      "sha256": "3d2875d82e24d0afe217ccc0918c6ea82d1643715db0946b9ccb814551c88876"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_fast_gicp.cpp",
+      "sha256": "843e5bbd70947d96128f6de69490be46cf97b06d2946f7789327fb305700d484"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_fast_vgicp.cpp",
+      "sha256": "e825aa93d5d1ab8075d8fc5013c1a93de59f7c0fa227d72c97ce36fff7a85fab"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_pcl.cpp",
+      "sha256": "98396eb4f4b80a70c1030fac1f6071c2bafa8d2d679c6ff2f7ebb83f21dda83c"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_small_gicp.cpp",
+      "sha256": "ebe7aaf6f4cabbc4c848aefa06024499637c50f5abfb785242234eea5ba79001"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_small_gicp_model_omp.cpp",
+      "sha256": "c35b1ac57cee20311888a3dd1cf4461faa9452a22180e927ff33b1ec92b34141"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_small_gicp_model_tbb.cpp",
+      "sha256": "2b871e136d47d510849b7b7731633065be6e5888f61f778757f7825f4ee553b4"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_small_gicp_omp.cpp",
+      "sha256": "4f16afbea8b283443070061dfc232cca4f546e480c823a500ef8b9c41bb78862"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_small_gicp_pcl.cpp",
+      "sha256": "0aefb5e7e0ef71ef4ab91b5150c69b6ddce49061f485ba501c543c1a85f1645d"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_small_gicp_tbb.cpp",
+      "sha256": "e42e111fe1d1e3f2103cfe17b53e52f6cd8258ff1e1f0520a88684a15fb388b4"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_small_gicp_tbb_flow.cpp",
+      "sha256": "76de0111cb2f9bdc2c29335bc7fa08f42c663df212c9f7de8477ac3e1bf9585c"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_small_vgicp_model_omp.cpp",
+      "sha256": "de8a85a23cd0aa8dd025eb2c9c8afefd1be8a96c2b378187daba15c515f91f58"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_small_vgicp_model_tbb.cpp",
+      "sha256": "ceea1496afa18167ad61255e65fec82c24832ea4863f2fcc0cce78102348e73d"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_small_vgicp_omp.cpp",
+      "sha256": "7921835a55d849477b8fc4ba421d01d6aa36ac180967ec9c69ff62c311426728"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/benchmark/odometry_benchmark_small_vgicp_tbb.cpp",
+      "sha256": "6ee0754a35f7e189c758eab45386f33e41da50f2ac61a2712248e2b31908fcbd"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/example/01_basic_registration.cpp",
+      "sha256": "7b8ac9570ca33428aa8e45660b153e8006ed849375d22bc405af025c9d9ef658"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/example/02_basic_registration_pcl.cpp",
+      "sha256": "4b7342ac47de1f8851268ebdb3c434790569aa6baef7b8f68a732dfdfec2ffc8"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/example/03_registration_template.cpp",
+      "sha256": "157c10b594462a0d2efc1f9ec956b45bc9d92c6f9c3cbfadd3e91faa4d2c758d"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/example/04_colored_icp.cpp",
+      "sha256": "0cfae86d1709f3eedb53cc074485ad48d656b8b4c35eee15e28648a5c5f9d487"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/example/basic_registration.py",
+      "sha256": "fc5a9aaa12bf805b8f94cef4674de9e46dee9cc76de59b0a2005a6adfd8afb9b"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/example/kitti_odometry.py",
+      "sha256": "1dcf51dc0111f25a455e0943ba7696d89d084dc2ea9456f689694bfd54daac68"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/python/align.cpp",
+      "sha256": "eb1735ab93647e0100ee20c8623bc37a05a466d1a0f2be67fc2401f12416f976"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/python/factors.cpp",
+      "sha256": "96d70b431f375f3f1d7e36e47bddcaf69e6230fd255e6e70b6d7a8c649b5f64a"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/python/kdtree.cpp",
+      "sha256": "7e4e1a5ebc386c80dd1172333eb0f9ab47b422959f6fee113e2f8883b5a381c9"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/python/misc.cpp",
+      "sha256": "dccd4dfa4461895219fc456bc8a55eba01ab7765715a268392ef593b4cbef165"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/python/pointcloud.cpp",
+      "sha256": "53102560a45f8faea5c3857de9bbee4b98c45a6a58f1ee94f7a2b2381eb30a93"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/python/preprocess.cpp",
+      "sha256": "ad69624b76211d265798dfd19d7796cecdfb480ece6367b8706d4488825b4384"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/python/python.cpp",
+      "sha256": "097f5e86a43bd999991e94bddd4a6bc6e44bd944498a0548100731a0ab6b05b6"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/python/result.cpp",
+      "sha256": "7b8d026d0b1d83dec72b44509660a26a6adbb8a5fcc9e6692fa65c4a2aa7d4c5"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/python/voxelmap.cpp",
+      "sha256": "b7cd204677e0edd1c675f3a80be8a27c2799f7559f69b8ff8a776208ad31625d"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/small_gicp/benchmark/benchmark_odom.cpp",
+      "sha256": "47e9575a5cfb54b237a67ca86d03a2e5fe4cb7be85eecbf4c646a169c4f5b744"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/small_gicp/registration/registration.cpp",
+      "sha256": "a68a2802344ea73edb53c6185dabccc40f14fcbd08af20e188bf1bf745998144"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/small_gicp/registration/registration_helper.cpp",
+      "sha256": "9f48978b0ea9091b424a4f0a3601d838a81d3c9bf0937ff6ee9743fc86bb3cf8"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/test/colored_icp_test.cpp",
+      "sha256": "af5806bdaeca25ffaa815f73b1838da8c3c57568fb6249aa2e1de6138371ec60"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/test/downsampling_test.cpp",
+      "sha256": "fa4d7e7e1c4e46a3373daf213a0fa4ee942e20a16d55fb596f1ee259c55019c1"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/test/helper_test.cpp",
+      "sha256": "2ac2aec6cdfc2a7d46694d88a024147882ae29c35f92ed852bbbb5fb037b9193"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/test/kdtree_synthetic_test.cpp",
+      "sha256": "caf5f5ad0d21997c21af21adb9beab9d54b182d1f4727faf462f3f29aab837eb"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/test/kdtree_test.cpp",
+      "sha256": "cb9354defcc83321a8eaceb4bbd3e9e760b48c374abc8c2ad1eb2b821d8b96c3"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/test/normal_estimation_test.cpp",
+      "sha256": "0040da5e075ef8c29838b6d00ca5940920e6cc68454aacdaa37ad0a75ec71a63"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/test/points_test.cpp",
+      "sha256": "abc8278ebbf71b03ade0c65a2fa798b68b35b3da8193a81248d527ebaa2a0459"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/test/python_test.py",
+      "sha256": "f8c30f074078bc9dff54da2c082b0c70c38a1c988210ad8aa7ada180034e7573"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/test/registration_test.cpp",
+      "sha256": "b38cbd905582d999eeb6751c645319630c82eb49f45b764b5a72870e8967f052"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/test/sort_omp_test.cpp",
+      "sha256": "d5fed160ad44f749ba0f323ece0d4f0bcf58eff3860f1c3454b3641e99cb920f"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/test/sort_tbb_test.cpp",
+      "sha256": "7bad943b792fd6aa091fb4f7a3502de70a57c1a4d90a5b723187a0800fb5669a"
+    },
+    {
+      "path": "thirdparty/small_gicp/src/test/vector_test.cpp",
+      "sha256": "a2f5d2d4a0782da8523e968379cbe86562e731dbea254de9e6785f95bfba9c40"
+    }
+  ],
+  "local_modifications": [
+    {
+      "path": "small_gicp_relocalization/CMakeLists.txt",
+      "change": "Removed ament_auto_package USE_SCOPED_HEADER_INSTALL_DIR (not supported by Humble ament_cmake_auto); install layout otherwise unchanged."
+    },
+    {
+      "path": "livox_ros_driver2/CMakeLists.txt",
+      "change": "Install the bundled Livox-SDK2 shared library into the overlay lib/ so the node loads without a system-wide SDK install."
+    },
+    {
+      "path": "small_gicp_relocalization/src/small_gicp_relocalization.cpp",
+      "change": "Validate map and odom-frame sensor input; gate accepted GICP results by convergence, inlier count and ratio, residual, and age. Invalidate on failure, dropout, or reseed; publish independent evidence time for navigation."
+    },
+    {
+      "path": "small_gicp_relocalization/include/small_gicp_relocalization/small_gicp_relocalization.hpp",
+      "change": "Store quality limits, accepted observation times and localization health publisher."
+    },
+    {
+      "path": "small_gicp_relocalization/package.xml",
+      "change": "Declare the std_msgs dependency for localization health."
+    }
+  ]
+}

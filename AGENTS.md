@@ -5,10 +5,22 @@
 3. 当前主线为 C（Gemini Pro + YOLO26s-pose 骨架/跌倒）；项目默认入口仍为 B。A 骨架与红色目标路线已退役，资料在 `docs/archive/`。历史上下文见 `docs/archive/AGENTS历史上下文.md`，逐次记录见 WORKLOG.md。
 4. 文档新增或退役时同步维护 README.md 的文档索引；过时文档移入 `docs/archive/` 并在其 README 登记原因，不直接删除。
 
+## Demo 按需模式与 MID360 导航
+
+- Demo 显式开启 `FOLLOW_ACKERMANN=true`：1.3米内两轴停车，距离足够才以受曲率限制的前进弧线转向；通用模式默认仍关闭。`FOLLOW_MIN_TURN_RADIUS_M=0.4` 是暂定软件边界，未作机械半径验收。跟随请求用稳定时钟，测量/授权/跌倒时效保护不变。控制说明与验证边界见 `docs/demo/20261019阿克曼跟随与测距核对.md`，只读状态协议见 `docs/interfaces/README.md`。
+
+- 用户确认 Demo 与 MID360 导航一并通过 PR #34 提交至 main。文档入口 `docs/demo/README.md`，全栈调试入口 `scripts/run_demo.sh` 默认运动关闭。按需入口的 ROS 合成回归为 `scripts/test_demo_container.sh`，相对运动接口由 `demo_interfaces`、`demo_motion` 提供。
+
+- Demo 板端可显式用 `SOT_MODEL_PATH` 指向同机构建的 VitTrack FP32 TensorRT engine；构建入口 `scripts/build_vittrack_engine.sh`，保留相邻源 ONNX/清单并校验两者哈希及固定输入输出。engine 加载失败即报错，不回退CPU；未指定engine的通用入口仍用原ONNX策略。源码与验证见 `docs/方案C单目标跟踪联动.md`。
+
+- Demo 按需开机入口为 `scripts/run_demo_onboard.sh` → `run_demo_runtime.sh`；语音和唯一底盘驱动常驻，`/robot/set_mode` 与拍照门面互斥管理重型模块。唯一 guard 由 `roscar-demo-guard.service` 管理，默认 camera，导航切 lidar。换 guard 前确认旧速度和状态发布者消失，两配置共用急停锁存。异常退出进入 ERROR，FAULT 需显式复位后才可换 guard。开机 IDLE/DISARMED、不录制，禁止叠加旧整车或 capture 服务。接口见 `docs/interfaces/Demo按需模式ROS接口.md`。
+
+- Demo 手柄 LB+START 接管时保留感知或导航模块，LB+X / LB+Y 交还跟随 / 导航。B 停车保留导航，显式 IDLE 卸载全部模块。每次交接必须用新的 guard epoch 授权。导航使用估计的 MID360 外参与安全配置，实测后替换。更改 `ROSCAR-current`、重启 `roscar-robot.service`、实车运动或合并 PR 前须另行确认。切换服务时保留板端私有 `robot.env` 的 `DEMO_GAMEPAD`、`DEMO_GAMEPAD_HIGH_GEAR`、`CHASSIS_SERIAL_TX_TRACE`。
+
 ## 项目概况
 
 - 目标：室内人体跟随小车（含跌倒检测）。主控 Orin Nano Super 8GB：Ubuntu 22.04.5 aarch64、JetPack 6.2 / CUDA 12.6、ROS 2 Humble；Mac 上用 Foxglove 与 SSH 调试。
-- SSH：Wi-Fi `wheeltec@192.168.1.240`（别名 `roscar-wifi`）、网线 `wheeltec@192.168.100.2`（`roscar-ethernet`），端口 22。密码、代理订阅 URL、节点和登录凭据、讯飞/DeepSeek 凭据不得写入项目文件或日志；语音凭据只存板上权限 0600 的私有文件。小车上的 Codex CLI 与 Clash Verge 配置见 `deploy/README.md`。
+- SSH：Wi-Fi `wheeltec@192.168.2.172`（2026-11-30 起，DHCP 可能变化；Mac 别名 `roscar-wifi` 仍指旧 192.168.1.240）、网线 `wheeltec@192.168.100.2`（`roscar-ethernet`；网口现接 MID360，需交换机），端口 22。Foxglove `ws://192.168.2.172:8765`。密码、代理订阅 URL、节点和登录凭据、讯飞/DeepSeek 凭据不得写入项目文件或日志；语音凭据只存板上权限 0600 的私有文件。小车上的 Codex CLI 与 Clash Verge 配置见 `deploy/README.md`。
 - 相机：C 使用 Gemini Pro（序列号 AY2755200PW）；早期 Astra 实物为 ORBBEC ASTRA S（2bc5:0402），两者标定不能混用。底盘 OLED 显示 `Akm`，车型键按 `mini_akm`，不要用源码默认 `mini_mec`。底盘商品型号仍待核对。
 - 代码：主动工作区 `ros2_ws/src/`，构建只扫描此处。厂商原包 `JP6.2_wheeltec_ros2_src_20260903/` 保持原样并排除 Git 和同步。迁入的厂商包（chassis_vendor、radar_vendor、wheeltec_mic、wheeltec_mic_aiui、tts_make_ros2）保留 `COLCON_IGNORE`，由独立脚本构建；`SOURCE_MANIFEST.json` 保留原始哈希，本地补丁记 `local_modifications`。
 - Jetson 已有整机目录 `/home/wheeltec/ROSCAR-current`（实时服务状态须现场核对，语音舌苔试运行副本见下文），离线语音依赖在 `/home/wheeltec/ROSCAR-offline`。Mac 同步脚本默认 dry-run、按白名单，不传厂商包、权重、录像、构建产物或代理配置，不执行远端删除。旧 A 的 `roscar-route-a.service` 若在运行会占用相机，启动其他相机入口前先停止。
@@ -23,6 +35,11 @@
 - `scripts/start_robot.sh` 启动底盘、语音和受保护跟随器，默认 `MOTION_ENABLED=false`、`auto_arm:=false`，几何确认默认 false，不启 N10P。显式打开运动能力后仍须逐次授权；本轮仅本地合并，没有更新板端服务。
 - PR #19 已于 10-13 合并到 main（`3b40939`）。板端 `ROSCAR-c` 停在 `57a6fb7`，不含急停通道故障不被自动恢复的修复 `5dd75b1`；开运动跟随前必须先同步并重新构建。
 - 底盘串口已在 Jetson 收发里程计；N10P、motion_guard、导航和云台桥接有软件与本机测试，实车运动、避障和云台硬件均未验收。
+- 导航默认雷达为 MID360（`lidar:=mid360`，IP 192.168.1.102，板端网口另加 192.168.1.50/32），厂商包在 `mid360_vendor`（COLCON_IGNORE，`scripts/build_mid360.sh` 独立 overlay）；N10P 链保留为 `lidar:=n10p`。MID360 安装外参未确认前导航入口拒绝启动；+inf 扫描需显式 `allow_infinite_clear` 且有近处低矮盲区。见 `docs/MID360导航接入.md`。
+
+- 板端 `ROBOT_MODE=navigation` 选择 MID360 目标点导航，整机入口互斥，默认仍为 follow。导航目标绑定当前授权 epoch；MID360 定位需新鲜、通过质量门限的配准，失效后停车。Gemini 深度障碍默认关闭，guard 扫描停车包络不变。用户 12-03 要求导航入口默认用估计配置 `mid360_estimate.yaml` / `safety_estimate.yaml`（确认项与 `allow_infinite_clear` 打开、矩形规划轮廓开启，均非实测），实测后改指私有配置；包内 `mid360.yaml` 与 motion_guard `safety.yaml` 保持未确认。`NAV_GAMEPAD`（默认随 `DEMO_GAMEPAD`）启用 `nav_runtime` 作为唯一 `/chassis/cmd_vel` 发布者，手柄 ROS_CONTROL 与 NAVIGATION 互斥。
+
+- Demo 开机入口 `scripts/run_demo_onboard.sh` 默认按需模式；`ROBOT_MODE=navigation` 走独立导航整机、`NAV_MOTION_ENABLED=false` 默认运动关闭，`ROBOT_MODE=follow` 走固定跟随。三种开机入口互斥。选用 Demo 按需入口时可在同一进程内切换跟随与导航。
 
 ## 当前语音开发约定（2026-10-12，运动关闭试运行）
 
@@ -119,7 +136,7 @@
 
 ## 固定机位开机入口
 
-- 正式板端入口 `/home/wheeltec/ROSCAR-current` 当前指向 `/home/wheeltec/ROSCAR-matcha-20261014-d5f2096`，切换前 current 保留备份。10-14 语音试运行通过用户服务 drop-in 强制运动、自动授权和自动续跟关闭，私有 env 原值保留；以下开机跟随配置描述不代表当前已恢复运动。验证及回退见 `docs/2026-10-14Matcha语音部署与验证.md`。用户服务从 current 启动，底盘使用该部署独立重编译的 overlay。串口显式上限可至 0.5 m/s、默认仍 0.2；跟随器/guard/串口三层同限，角速度仍 0.5。速度和增益配置不放宽感知龄期、运动宽限或急停。
+- 2026-10-19 用户确认跟随/跌倒效果并授权按需 ROS 整合：`ROSCAR-current` 指向 `/home/wheeltec/ROSCAR-demo-20261016`，`roscar-robot.service` 使用 demo runtime 模板直接启动 `scripts/run_demo_onboard.sh`；底盘能力开启、开机 IDLE/DISARMED，只有显式 ROS 跟随/控制调用才授权。距离 1.3 m、上限 0.2 m/s、主人保留 20 秒、不录制；旧 drop-in 已备份移出，旧拍照常驻服务停用，由互斥模块按需替代。启动器不清急停、不自动重启授权。接口与面诊仅采集范围见 `docs/interfaces/Demo按需模式ROS接口.md`。
 
 - `scripts/run_robot_onboard.sh` / `deploy/systemd/roscar-robot.service` 是显式板端 C 入口，默认参数仍运动关闭。板端私有 env 按用户授权开机 FOLLOW 自动授权，并沿用 1.3 m、无避障；用户最新明确选择最高 0.5 m/s（私有 FOLLOW_MAX_LINEAR_MPS），距离/转向增益 1.0/1.6；三项确认仅表示本次临时授权，不作为正式标定验收。启动器不清 ESTOP，进程故障不自动重启授权。见 `docs/2026-10-13板端联调与开机跟随.md`。
 - 当前固定机位入口按用户最新确认重新开启 ReID 找回（REID_ENABLED / REID_REACQUIRE_ENABLED=true，锁定 false）：首次连续丢失 2 秒清轨迹/VitTrack，保留主人身份至同一次丢失 5 秒；期限内通过新鲜身份确认返回，5 秒到期清主人及该身份外观库并开放单人三帧新认领。通用默认仍十秒、连续性定时重置关闭；不改 0.6 秒运动宽限或非目标故障锁存。

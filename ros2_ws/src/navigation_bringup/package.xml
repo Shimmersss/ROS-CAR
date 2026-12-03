@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>navigation_bringup</name><version>0.1.0</version>
-  <description>SLAM, localization and guarded Nav2 person following.</description>
+  <description>SLAM, localization and guarded Nav2 person following (MID360 or N10P).</description>
   <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer><license>Proprietary</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend><exec_depend>rcl_interfaces</exec_depend>
@@ -12,6 +12,8 @@
   <exec_depend>person_interfaces</exec_depend><exec_depend>motion_guard</exec_depend>
   <exec_depend>astra_body_adapter</exec_depend><exec_depend>launch_ros</exec_depend>
   <exec_depend>ament_index_python</exec_depend><exec_depend>python3-yaml</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend><exec_depend>python3-numpy</exec_depend>
+  <!-- MID360 driver, Point-LIO and small_gicp come from ros2_ws/mid360_install (scripts/build_mid360.sh). -->
   <exec_depend>nav2_bringup</exec_depend><exec_depend>perception_bringup</exec_depend><exec_depend>slam_toolbox</exec_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

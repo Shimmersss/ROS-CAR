@@ -1,0 +1,2 @@
+# MID360 vendor packages are built only by scripts/build_mid360.sh in an isolated overlay.
+# Keep this file: the main colcon build must not pick up the vendor sources.
