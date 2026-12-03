@@ -71,11 +71,28 @@ class Module:
 
 def claim(req,res):res.success=True;return res
 params=lambda **kw:[Parameter(k,value=v) for k,v in kw.items()]
-guard=MotionGuard(parameter_overrides=params(motion_enabled=True,geometry_confirmed=True,mount_calibrated=True,
- stopping_model_confirmed=True,emergency_kws_required=False,radar_required=False,expected_source='yolo',
- target_frame='camera_color_optical_frame',command_mode='IDLE',estop_latch_path=tmp.name+'/latch.json'))
-executor.add_node(guard)
-with patch('demo_motion.runtime_node.ModuleOwner',Module):
+class InProcessGuard:
+    def __init__(self, root):
+        self.node = None
+
+    def start(self, profile):
+        global guard
+        assert profile == 'camera'
+        guard = MotionGuard(parameter_overrides=params(motion_enabled=True,geometry_confirmed=True,mount_calibrated=True,
+         stopping_model_confirmed=True,emergency_kws_required=False,radar_required=False,expected_source='yolo',
+         target_frame='camera_color_optical_frame',command_mode='IDLE',estop_latch_path=tmp.name+'/latch.json'))
+        self.node = guard
+        executor.add_node(guard)
+
+    def active(self):
+        return self.node is not None
+
+    def stop(self):
+        # Teardown is owned by the fixture's executor shutdown.
+        assert self.node is None or manager.closing
+
+
+with patch('demo_motion.runtime_node.ModuleOwner', Module), patch('demo_motion.runtime_node.GuardOwner', InProcessGuard):
  manager=RuntimeManager(parameter_overrides=params(project_root=str(Path(__file__).parents[1])))
 executor.add_node(manager)
 thread=threading.Thread(target=executor.spin,daemon=True);thread.start()

@@ -1,5 +1,6 @@
 """Demo mode policy and a systemd cgroup owner; no ROS or model imports."""
 import math
+import os
 from pathlib import Path
 import subprocess
 
@@ -40,17 +41,16 @@ def manual_command(values, age, frame, max_linear=.2, max_angular=.5, radius=.4,
     return v, max(-bound, min(bound, values[5]))
 
 
-class ModuleOwner:
+class UnitOwner:
     """All nested setsid children stay in one cgroup; stop waits for its removal.
 
     BindsTo also kills the module if the resident core exits unexpectedly.
     Script arguments are fixed mode names, never user-supplied shell text.
     """
-    unit = 'roscar-demo-module.service'
 
     def __init__(self, root):
         self.root = Path(root).resolve()
-        if not (self.root/'scripts/run_demo_module.sh').is_file():
+        if not (self.root/self.script).is_file():
             raise ValueError('runtime_root_missing')
 
     @staticmethod
@@ -67,18 +67,43 @@ class ModuleOwner:
         result = subprocess.run(['systemctl', '--user', 'stop', self.unit],
                                 capture_output=True, text=True, timeout=20)
         if result.returncode not in (0, 5):
-            raise RuntimeError('module_stop_failed')
+            raise RuntimeError(f'{self.kind}_stop_failed')
         if self.active():
-            raise RuntimeError('old_module_not_reaped')
+            raise RuntimeError(f'old_{self.kind}_not_reaped')
 
-    def start(self, mode):
-        validate_mode(mode)
+    def start_unit(self, profile):
         if self.active():
-            raise RuntimeError('module_busy')
+            raise RuntimeError(f'{self.kind}_busy')
+        # The transient user unit does not inherit the caller's environment.
+        # Forward paths and ROS isolation only; the child sources the same private env file.
+        environment = [f'--setenv={name}={os.environ[name]}'
+                       for name in ('ROSCAR_ROBOT_ENV', 'XDG_STATE_HOME', 'ROS_DOMAIN_ID', 'ROS_LOCALHOST_ONLY')
+                       if name in os.environ]
+        log = self.root/'artifacts/demo-runtime'/f'{self.kind}-{profile.lower()}.log'
         self.run(['systemd-run', '--user', '--quiet', '--collect', '--unit='+self.unit,
                   '--property=KillMode=control-group', '--property=KillSignal=SIGINT', '--property=TimeoutStopSec=12',
-                  '--property=StandardOutput=append:'+str(self.root/('artifacts/demo-runtime/module-'+mode.lower()+'.log')),
+                  '--property=StandardOutput=append:'+str(log),
                   '--property=StandardError=inherit',
                   '--property=BindsTo=roscar-robot.service', '--property=After=roscar-robot.service',
-                  '--working-directory='+str(self.root), '/bin/bash',
-                  str(self.root/'scripts/run_demo_module.sh'), mode])
+                  '--working-directory='+str(self.root), *environment, '/bin/bash',
+                  str(self.root/self.script), profile])
+
+
+class ModuleOwner(UnitOwner):
+    unit = 'roscar-demo-module.service'
+    kind = 'module'
+    script = 'scripts/run_demo_module.sh'
+
+    def start(self, mode):
+        self.start_unit(validate_mode(mode))
+
+
+class GuardOwner(UnitOwner):
+    unit = 'roscar-demo-guard.service'
+    kind = 'guard'
+    script = 'scripts/run_demo_guard.sh'
+
+    def start(self, profile):
+        if profile not in ('camera', 'lidar'):
+            raise ValueError('unknown_guard_profile')
+        self.start_unit(profile)

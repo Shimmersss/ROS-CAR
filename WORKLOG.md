@@ -1,3 +1,8 @@
+## 2026-12-03｜N1：独立管理 Demo guard
+
+- 按需运行时通过与整机服务绑定的临时用户单元 `roscar-demo-guard.service` 启动 camera guard。启动前核查 `/cmd_vel` 和 `/control/state` 无发布者，沿用 `XDG_STATE_HOME` 下的急停锁存，并保留原跟随及高速档参数。guard 异常退出、状态超时或发布者数量异常后关闭转发并进入 ERROR。lidar 配置随 N2 接入。
+- 最小审查：demo_motion 32 项纯 Python 测试、Bash 语法、Python 语法与 Git 空白检查通过。ROS 进程切换及跨 guard 急停凭据验证安排在 N4。
+
 ## 2026-12-03：导航 / 跟随双切换框架
 
 - 用户要求把导航并入主分支、做导航与跟随的双切换并让手柄随时接管，随后说明只搭框架、实现交给 Codex。用户选择 demo 分支连同导航一起并入 main，手柄接管时保留正在运行的感知或导航模块、之后可交还。

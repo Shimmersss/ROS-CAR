@@ -23,7 +23,7 @@ from capture_task_interfaces.srv import RunCapture, RunInspection, CancelCapture
 from capture_task.api_logic import request_goal, service_timeout
 from capture_task.catalog import Catalog
 from ament_index_python.packages import get_package_share_directory
-from .runtime import ModuleOwner, CAPTURE_MODES, validate_mode, manual_command
+from .runtime import GuardOwner, ModuleOwner, CAPTURE_MODES, validate_mode, manual_command
 
 
 class RuntimeManager(Node):
@@ -37,6 +37,9 @@ class RuntimeManager(Node):
                    for limit in (self.manual_max_linear, self.manual_max_reverse)):
             raise ValueError('Manual speed limits must be finite and within (0, 0.5] m/s')
         self.module = ModuleOwner(self.root)
+        self.guard = GuardOwner(self.root)
+        self.guard_profile = None
+        self.guard_failed = False
         self.mode, self.phase, self.detail = 'IDLE', 'BOOTING', ''
         self.control, self.control_at = {}, 0.
         self.capture_state, self.capture_at = {}, 0.
@@ -232,8 +235,7 @@ class RuntimeManager(Node):
 
     def transition(self, mode, target_id=''):
         validate_mode(mode, target_id)
-        if self.phase == 'BOOTING':
-            raise RuntimeError('booting')
+        self.require_operational()
         ticket = self.ticket()
         if not self.operation.acquire(timeout=20.):
             raise RuntimeError('previous_operation_still_stopping')
@@ -363,12 +365,26 @@ class RuntimeManager(Node):
         self.state_pub.publish(String(data=json.dumps(dict(mode=self.mode, phase=self.phase,
                                     detail=self.detail, generation=self.sequence, recording=False))))
 
+    def require_operational(self):
+        if self.guard_failed or self.phase == 'BOOTING':
+            raise RuntimeError(self.detail if self.guard_failed else 'booting')
+
     def watch(self):
-        if self.phase == 'ACTIVE':
-            if self.mode != 'ROS_CONTROL' and not self.module.active():
-                self.request_stop('module_exited')
-            elif time.monotonic()-self.control_at > 1.:
-                self.request_stop('control_state_stale')
+        # The operation owner handles expected graph gaps while starting/stopping a guard.
+        if self.guard_profile is not None and self.operation.acquire(blocking=False):
+            try:
+                if (not self.guard.active() or time.monotonic()-self.control_at > 1.
+                        or self.count_publishers('/cmd_vel') != 1
+                        or self.count_publishers('/control/state') != 1):
+                    with self.gate:
+                        self.guard_failed = True
+                        self.mode, self.phase, self.detail = 'IDLE', 'ERROR', 'guard_lost_or_conflict'
+                        self.ticket()
+                    return
+            finally:
+                self.operation.release()
+        if self.phase == 'ACTIVE' and self.mode != 'ROS_CONTROL' and not self.module.active():
+            self.request_stop('module_exited')
 
     def capture_call(self, kind, request, response, inspection, collect=False):
         response.task_id = request.task_id
@@ -380,8 +396,8 @@ class RuntimeManager(Node):
         except ValueError as exc:
             response.status, response.detail = 'invalid', str(exc)
             return response
-        if self.phase == 'BOOTING':
-            response.status, response.detail = 'unavailable', 'booting'
+        if self.guard_failed or self.phase == 'BOOTING':
+            response.status, response.detail = 'unavailable', self.detail if self.guard_failed else 'booting'
             return response
         ticket = self.ticket()
         if not self.operation.acquire(timeout=20.):
@@ -458,20 +474,39 @@ class RuntimeManager(Node):
     def inspect(self, kind, request, response):
         return self.capture_call(kind, request, response, True)
 
+    def guard_publishers(self, count):
+        return (self.count_publishers('/cmd_vel') == count and
+                self.count_publishers('/control/state') == count)
+
+    def start_guard(self, profile, ticket):
+        self.until(lambda: self.guard_publishers(0), ticket, 8., 'old_guard_publishers_present')
+        self.control, self.control_at = {}, 0.
+        self.guard.start(profile)
+        self.until(lambda: self.guard_publishers(1) and self.stop_control.service_is_ready()
+                   and time.monotonic()-self.control_at < .5,
+                   ticket, 30., 'guard_unavailable')
+        self.guard_profile = profile
+
     def boot(self):
         ticket = self.ticket()
         with self.operation:
             try:
-                self.until(lambda: self.stop_control.service_is_ready(), ticket, 30., 'guard_unavailable')
+                self.module.stop()
+                self.guard.stop()
+                self.start_guard('camera', ticket)
                 self.clean(ticket)
             except Exception as exc:
+                self.guard_failed = True
                 self.phase, self.detail = 'ERROR', str(exc)
 
     def close(self):
         self.closing = True
         self.ticket()
         # systemd BindsTo provides the final cgroup cleanup even after process failure.
-        self.module.stop()
+        try:
+            self.module.stop()
+        finally:
+            self.guard.stop()
 
 
 def main(args=None):
