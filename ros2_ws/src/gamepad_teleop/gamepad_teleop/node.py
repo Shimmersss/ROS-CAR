@@ -6,7 +6,8 @@ touches /cmd_vel or /chassis/cmd_vel. Operator combos:
   deadman+START : /robot/set_mode ROS_CONTROL (the runtime selects EXTERNAL and authorizes)
   B             : /robot/stop (also stops FOLLOW or any other demo mode)
   BACK          : /control/estop (latched; reset is deliberately not on the gamepad)
-  deadman+follow_button (optional) : /robot/set_mode FOLLOW
+  deadman+follow_button (optional) : /robot/set_mode <follow_mode> (FOLLOW in the demo runtime,
+                                     NAVIGATION in the navigation entry's runtime)
 The /robot/cmd_vel publisher exists only while the gamepad owns ROS_CONTROL, so it never
 counts as a duplicate producer for another /robot/cmd_vel client. Lost or malformed /joy
 while owning -> zero and /robot/stop.
@@ -43,8 +44,11 @@ class GamepadTeleop(Node):
         for field in fields(GamepadConfig):
             self.declare_parameter(field.name, getattr(GamepadConfig(), field.name), read_only)
         for name, value in (('request_topic', '/robot/cmd_vel'), ('joy_topic', '/joy'),
-                            ('base_frame', 'base_link')):
+                            ('base_frame', 'base_link'), ('follow_mode', 'FOLLOW')):
             self.declare_parameter(name, value, read_only)
+        self.follow_mode = self.get_parameter('follow_mode').value
+        if self.follow_mode not in ('FOLLOW', 'NAVIGATION'):
+            raise ValueError('follow_mode must be FOLLOW or NAVIGATION')
         self.cfg = GamepadConfig.from_mapping({f.name: self.get_parameter(f.name).value
                                                for f in fields(GamepadConfig)})
         self.logic = TeleopLogic(self.cfg)
@@ -69,7 +73,7 @@ class GamepadTeleop(Node):
         self.get_logger().info(
             f'Gamepad ready: hold button {cfg.deadman_button} + press {cfg.arm_button} for ROS_CONTROL; '
             f'button {cfg.stop_button} stop, {cfg.estop_button} ESTOP'
-            + (f', {cfg.deadman_button}+{cfg.follow_button} FOLLOW' if cfg.follow_button >= 0 else ''))
+            + (f', {cfg.deadman_button}+{cfg.follow_button} {self.follow_mode}' if cfg.follow_button >= 0 else ''))
 
     # --- inputs -------------------------------------------------------------------------
     def on_state(self, message):
@@ -92,8 +96,8 @@ class GamepadTeleop(Node):
             elif event == 'ARM':
                 self.request_mode('ROS_CONTROL')
             elif event == 'FOLLOW':
-                self.release('FOLLOW')
-                self.request_mode('FOLLOW')
+                self.release(self.follow_mode)
+                self.request_mode(self.follow_mode)
 
     # --- runtime state ----------------------------------------------------------------------
     def runtime(self, now):

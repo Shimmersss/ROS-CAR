@@ -6,6 +6,16 @@ import subprocess
 MODES = frozenset(('IDLE', 'FOLLOW', 'PERCEPTION', 'ROS_CONTROL', 'RELATIVE',
                    'FACE', 'FACE_UPLOAD', 'PCB', 'HELMET', 'TONGUE'))
 CAPTURE_MODES = frozenset(('FACE', 'FACE_UPLOAD', 'PCB', 'HELMET', 'TONGUE'))
+# The navigation entry has no camera modules: gamepad driving or map-goal navigation only.
+NAV_MODES = frozenset(('IDLE', 'ROS_CONTROL', 'NAVIGATION'))
+
+
+def validate_nav_mode(mode, target_id=''):
+    if mode not in NAV_MODES:
+        raise ValueError('unknown_mode')
+    if target_id:
+        raise ValueError('invalid_target_id')
+    return mode
 
 
 def validate_mode(mode, target_id=''):

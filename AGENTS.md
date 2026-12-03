@@ -35,7 +35,7 @@
 - 底盘串口已在 Jetson 收发里程计；N10P、motion_guard、导航和云台桥接有软件与本机测试，实车运动、避障和云台硬件均未验收。
 - 导航默认雷达为 MID360（`lidar:=mid360`，IP 192.168.1.102，板端网口另加 192.168.1.50/32），厂商包在 `mid360_vendor`（COLCON_IGNORE，`scripts/build_mid360.sh` 独立 overlay）；N10P 链保留为 `lidar:=n10p`。MID360 安装外参未确认前导航入口拒绝启动；+inf 扫描需显式 `allow_infinite_clear` 且有近处低矮盲区。见 `docs/MID360导航接入.md`。
 
-- 板端 `ROBOT_MODE=navigation` 选择 MID360 目标点导航，整机入口互斥，默认仍为 follow。导航目标绑定当前授权 epoch；MID360 定位需新鲜、通过质量门限的配准，失效后停车。Gemini 深度障碍和矩形规划轮廓默认关闭，guard 扫描停车包络不变。
+- 板端 `ROBOT_MODE=navigation` 选择 MID360 目标点导航，整机入口互斥，默认仍为 follow。导航目标绑定当前授权 epoch；MID360 定位需新鲜、通过质量门限的配准，失效后停车。Gemini 深度障碍默认关闭，guard 扫描停车包络不变。用户 12-03 要求导航入口默认用估计配置 `mid360_estimate.yaml` / `safety_estimate.yaml`（确认项与 `allow_infinite_clear` 打开、矩形规划轮廓开启，均非实测），实测后改指私有配置；包内 `mid360.yaml` 与 motion_guard `safety.yaml` 保持未确认。`NAV_GAMEPAD`（默认随 `DEMO_GAMEPAD`）启用 `nav_runtime` 作为唯一 `/chassis/cmd_vel` 发布者，手柄 ROS_CONTROL 与 NAVIGATION 互斥。
 
 - Demo 开机入口 `scripts/run_demo_onboard.sh` 默认按需模式；`ROBOT_MODE=navigation` 走独立导航整机、`NAV_MOTION_ENABLED=false` 默认运动关闭，`ROBOT_MODE=follow` 走固定跟随。开机模式互斥，切换须重启服务。
 

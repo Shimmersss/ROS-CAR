@@ -13,6 +13,7 @@ docker run --rm --platform linux/arm64 -e ROS_LOCALHOST_ONLY=1 -e ROS_DOMAIN_ID=
     colcon build --base-paths src --event-handlers console_direct+
     source install/setup.bash
     python3 -m unittest discover -s src/navigation_bringup/test -v
+    python3 /workspace/tests/test_nav_estimate_launch.py
     python3 /workspace/tests/test_navigation_stack.py || { cat /tmp/slam-test.log /tmp/nav2-test.log /tmp/goal-test.log /tmp/amcl-test.log; exit 1; }
     ROS_DOMAIN_ID=172 python3 /workspace/tests/test_navigation_bridges.py
   ' 2>&1 | tee "$ROOT/artifacts/navigation-test.log"

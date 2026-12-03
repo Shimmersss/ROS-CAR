@@ -30,6 +30,7 @@ def start(context):
                              'copy of mid360.yaml and pass mid360_config:=...; use mid360_sensor.launch.py for bring-up')
     odom_tf=(odom_tf=='true') if odom_tf!='auto' else not mid360
     task=get('task')  # follow: guarded person following (FOLLOW); goal: map goals via EXTERNAL
+    if get('runtime_gateway')=='true' and task!='goal':raise ValueError('runtime_gateway needs task:=goal')
     turn_radius=float(get('min_turn_radius_m'))
     if not math.isfinite(turn_radius) or not .1<=turn_radius<=5.:
         raise ValueError('min_turn_radius_m must be within [0.1, 5] m for the car-like chassis')
@@ -165,12 +166,16 @@ def start(context):
         # authorize), requests on /chassis/cmd_vel in base_link. The chassis driver publishes
         # no TF, so base_link is pinned to base_footprint here (planar, identity).
         guard_base='base_link'
-        adapter.update(output_topic='/chassis/cmd_vel',base_frame='base_link')
+        # runtime_gateway: demo_motion nav_runtime owns /chassis/cmd_vel (gamepad or navigation).
+        gateway=get('runtime_gateway')=='true'
+        adapter.update(output_topic='/navigation/cmd_vel_request' if gateway else '/chassis/cmd_vel',
+                       base_frame='base_link')
+        runtime_gate={'runtime_state_topic':'/robot/state'} if gateway else {}
         nodes.extend([
             Node(package='tf2_ros',executable='static_transform_publisher',name='base_link_on_footprint',
                  arguments=['--frame-id','base_footprint','--child-frame-id','base_link'],output='screen'),
             Node(package='navigation_bringup',executable='goal_navigator',
-                 parameters=[{'odom_topic':odom_topic,'odom_timeout_s':float(follow.get('odom_timeout_s',.5)), **localization}],
+                 parameters=[{'odom_topic':odom_topic,'odom_timeout_s':float(follow.get('odom_timeout_s',.5)), **localization, **runtime_gate}],
                  output='screen')])
     else:
         guard_base='base_footprint'
@@ -202,6 +207,8 @@ def generate_launch_description():
           DeclareLaunchArgument('emergency_kws_required',default_value='true',choices=['true','false']),
           DeclareLaunchArgument('gemini_obstacles',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('rectangular_footprint',default_value='false',choices=['true','false']),
+          # task:=goal only: an external navigation runtime forwards the adapter output (see run_navigation_robot.sh).
+          DeclareLaunchArgument('runtime_gateway',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('cloud_map',default_value=''),
           DeclareLaunchArgument('start_lidar_driver',default_value='true',choices=['true','false']),
           # auto: wheel-odom TF only for n10p; MID360 LIO bridge owns odom->base_footprint.

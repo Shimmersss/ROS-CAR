@@ -1,11 +1,20 @@
-"""joy_node + gamepad_teleop. Needs the running demo runtime (/robot/*); never starts the chassis."""
+"""joy_node + gamepad_teleop. Needs a running /robot/* runtime (demo or navigation); never starts the chassis."""
 from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+
+
+def teleop(context):
+    overrides = {'follow_mode': LaunchConfiguration('follow_mode').perform(context)}
+    button = LaunchConfiguration('follow_button').perform(context)
+    if button:  # empty keeps the config file's follow_button
+        overrides['follow_button'] = int(button)
+    return [Node(package='gamepad_teleop', executable='gamepad_teleop', name='gamepad_teleop',
+                 output='screen', parameters=[LaunchConfiguration('config'), overrides])]
 
 
 def generate_launch_description():
@@ -14,12 +23,15 @@ def generate_launch_description():
         DeclareLaunchArgument('config', default_value=config),
         DeclareLaunchArgument('with_joy_driver', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('device_id', default_value='0'),
+        # Navigation entry: follow_button:=3 follow_mode:=NAVIGATION makes deadman+Y ask the
+        # navigation runtime for NAVIGATION instead of the demo's FOLLOW.
+        DeclareLaunchArgument('follow_button', default_value=''),
+        DeclareLaunchArgument('follow_mode', default_value='FOLLOW', choices=['FOLLOW', 'NAVIGATION']),
         # joy_node republishes the current state at this rate, so a silent pad still looks fresh
         # while connected; unplugging stops /joy and the teleop node stops TELEOP.
         Node(package='joy', executable='joy_node', name='joy_node', output='screen',
              condition=IfCondition(LaunchConfiguration('with_joy_driver')),
              parameters=[{'device_id': LaunchConfiguration('device_id'), 'deadzone': 0.05,
                           'autorepeat_rate': 20.0}]),
-        Node(package='gamepad_teleop', executable='gamepad_teleop', name='gamepad_teleop',
-             output='screen', parameters=[LaunchConfiguration('config')]),
+        OpaqueFunction(function=teleop),
     ])

@@ -2,7 +2,7 @@ import math
 from pathlib import Path
 from unittest.mock import patch, Mock
 import pytest
-from demo_motion.runtime import manual_command, validate_mode, ModuleOwner
+from demo_motion.runtime import manual_command, validate_mode, validate_nav_mode, ModuleOwner
 
 
 def test_manual_watchdog_and_ackermann():
@@ -35,3 +35,12 @@ def test_cgroup_must_stop_before_another_start(tmp_path):
         runner.assert_not_called()
     with patch('demo_motion.runtime.subprocess.run',return_value=Mock(returncode=0)),patch.object(owner,'active',return_value=True):
         with pytest.raises(RuntimeError):owner.stop()
+
+
+def test_navigation_runtime_modes_and_custom_limits():
+    for mode in ('IDLE','ROS_CONTROL','NAVIGATION'):
+        assert validate_nav_mode(mode) == mode
+    for mode,target in [('FOLLOW',''),('FACE',''),('NAVIGATION','3:19'),('navigation','')]:
+        with pytest.raises(ValueError):validate_nav_mode(mode,target)
+    # The navigation runtime passes its own turn radius; |w| <= |v| / radius still holds.
+    assert manual_command((.2,0,0,0,0,1.),.1,'base_link',max_linear=.2,max_angular=.5,radius=.5) == (.2,.4)

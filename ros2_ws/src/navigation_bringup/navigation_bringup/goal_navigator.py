@@ -5,6 +5,9 @@ the guard reports ARMED_MANUAL/EXTERNAL (explicit /control/set_mode + /control/a
 Stale odometry or localization, or the guard leaving that state, cancels the goal and
 latches a fault (zero output; the velocity adapter then lets the guard latch FAULT too).
 /navigation/cancel_goal stops and clears the navigator fault.
+With runtime_state_topic set (navigation entry with the gamepad runtime), the runtime must also
+report NAVIGATION/ACTIVE for that same epoch: an EXTERNAL epoch armed for gamepad driving
+(ROS_CONTROL) never accepts or keeps a map goal.
 """
 import json
 import math
@@ -37,7 +40,7 @@ class GoalNavigator(Node):
         super().__init__('navigation_goal_navigator', **kwargs)
         defaults = dict(goal_topic='/navigation/goal_pose', odom_topic='/odom', map_frame='map',
                         odom_frame='odom', base_frame='base_footprint', odom_timeout_s=.5,
-                        localization_health_timeout_s=0.)
+                        localization_health_timeout_s=0., runtime_state_topic='')
         for key, value in defaults.items():
             self.declare_parameter(key, value, ParameterDescriptor(read_only=True))
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -50,8 +53,8 @@ class GoalNavigator(Node):
         self.client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.pub = self.create_publisher(String, '/navigation/state', 10)
         self.goal_pub = self.create_publisher(PoseStamped, '/navigation/active_goal', 10)
-        self.odom = self.guard = None
-        self.odom_at = self.guard_at = -math.inf
+        self.odom = self.guard = self.runtime = None
+        self.odom_at = self.guard_at = self.runtime_at = -math.inf
         self.requested = self.current = None
         self.goal_epoch = None
         self.goal_handle = self.pending = None
@@ -62,6 +65,8 @@ class GoalNavigator(Node):
         self.create_subscription(PoseStamped, self.cfg['goal_topic'], self.on_goal, 1)
         self.create_subscription(Odometry, self.cfg['odom_topic'], self.on_odom, 1)
         self.create_subscription(String, '/control/state', self.on_guard, 1)
+        if self.cfg['runtime_state_topic']:
+            self.create_subscription(String, self.cfg['runtime_state_topic'], self.on_runtime, 1)
         self.create_service(Trigger, '/navigation/cancel_goal', self.cancel_service)
         self.create_timer(.05, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
 
@@ -78,12 +83,31 @@ class GoalNavigator(Node):
 
         self.check_goal_authority()
 
+    def on_runtime(self, msg):
+        try:
+            data = json.loads(msg.data)
+        except ValueError:
+            data = None
+        self.runtime = data if isinstance(data, dict) else None
+        self.runtime_at = time.monotonic()
+        self.check_goal_authority()
+
+    def runtime_allows(self, epoch):
+        topic = self.cfg['runtime_state_topic']
+        if not topic:
+            return True
+        r = self.runtime
+        return (r is not None and time.monotonic()-self.runtime_at <= .3
+                and r.get('mode') == 'NAVIGATION' and r.get('phase') == 'ACTIVE'
+                and r.get('authority_epoch') == epoch and self.count_publishers(topic) == 1)
+
     def armed_epoch(self):
         g = self.guard
         if (g is not None and time.monotonic()-self.guard_at <= .3
                 and g.get('authority_state') == 'ARMED_MANUAL' and g.get('command_mode') == 'EXTERNAL'
                 and type(g.get('authority_epoch')) is int and g['authority_epoch'] >= 0
-                and self.count_publishers('/control/state') == 1):
+                and self.count_publishers('/control/state') == 1
+                and self.runtime_allows(g['authority_epoch'])):
             return g['authority_epoch']
         return None
 
@@ -121,7 +145,8 @@ class GoalNavigator(Node):
                 raise ValueError('navigator_fault_call_cancel_goal_first')
             epoch = self.armed_epoch()
             if epoch is None:
-                raise ValueError('authorize_motion_guard_external_first')
+                raise ValueError('authorize_motion_guard_external_first' if not self.cfg['runtime_state_topic']
+                                 else 'select_navigation_mode_first')
             self.check_inputs()
         except ValueError as exc:
             self.reason = 'goal_rejected:'+str(exc)

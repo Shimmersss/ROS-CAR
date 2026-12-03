@@ -1,3 +1,12 @@
+## 2026-12-03：导航入口接手柄，估计配置打开限制
+
+- 用户要求把手柄接进导航入口、打开 `allow_infinite_clear`，外参、车体尺寸、转弯半径、刹车距离先用占位并打开限制，按 URDF 估计，以后再补实测。新增包内 `mid360_estimate.yaml`、`safety_estimate.yaml`（标注“估计，非实测”），导航入口默认改用它们并默认开启矩形规划轮廓；原 `mid360.yaml` 与 motion_guard `safety.yaml` 仍全部未确认。URDF 推得轴距约 0.143 m、转向限位 0.39 rad、后轴最小转弯半径约 0.35 m（软件仍用 0.4 m）；车身框没有照搬 URDF 裸底盘（约 ±0.095 m），而是按点云中雷达左侧约 0.25 m 内的自车回波取 0.5×0.5 m，与扫描裁剪一致。反应时间 0.86 s、减速度 0.5 m/s² 为猜测；guard 停车圆盘约 0.64 m，规划轮廓约 1.1 m 见方。
+- 新增 `demo_motion nav_runtime`：导航入口在 `NAV_GAMEPAD=true`（默认随 `DEMO_GAMEPAD`）时作为唯一 `/chassis/cmd_vel` 发布者，提供 `/robot/*`，模式 IDLE / ROS_CONTROL / NAVIGATION，各自显式申请 EXTERNAL 并绑定新 epoch；速度适配器改发 `/navigation/cmd_vel_request`，只在 NAVIGATION 原样转发；目标点导航节点按 `runtime_state_topic` 只在 NAVIGATION/ACTIVE 且 epoch 一致时接受目标。手柄新增 `follow_mode` 参数，导航入口映射 LB+Y 为 NAVIGATION。运动仍需 `MOTION_ENABLED=true`，不自动授权。
+- 验证：纯 Python CI 除推理网关一次 socket 超时外全部通过，该测试单独重跑两次通过（未改动）；新增估计配置单测（含 guard 盲区规则、0.234 m 自车回波被裁剪），首轮发现 `reaction_s: 0.85` 因浮点小于 0.3+0.55 会让 guard 拒绝启动，改为 0.86。Humble 容器中新回归 `tests/test_nav_gamepad_runtime.py`（真实 guard、nav_runtime、手柄、目标点导航节点，合成 `/joy` 与模拟适配器）连续 3 次通过，原 Demo 手柄回归通过；Nav2 镜像按估计配置展开 `navigation.launch.py` 通过。日志在本机 `artifacts/nav-gamepad/`。估计值不能当作标定或制动验收。
+- 板端隔离部署（用户要求“同步到车上”）：按白名单同步到 `/home/wheeltec/ROSCAR-nav-gamepad-20261203`（`DEPLOYED_COMMIT` 记源提交 874f3c4 + 未提交差异摘要），底包沿用 `ROSCAR-demo-20261016/install`，MID360 overlay 链接已有导航隔离目录的构建；Jetson 上单任务构建 navigation_bringup、demo_motion、gamepad_teleop、offline_voice 成功。没有改 `ROSCAR-current` 或 `roscar-robot.service`（current 仍指向 demo 部署，其 robot.env 含手柄高速档等不在本分支的改动）。
+- 板端运动关闭验证（域 190、无底盘、无语音、无 Foxglove、`NAV_GAMEPAD=true`）：全部节点启动；guard 实际参数为估计值（三项确认与 `allow_infinite_clear` 为 true、motion_enabled false、0.5×0.5 m、反应 0.86 s、base_link）；适配器输出 `/navigation/cmd_vel_request`、R=0.4，目标点导航节点读 `/robot/state`；`/chassis/cmd_vel` 唯一发布者为 `nav_runtime_manager`；`/robot/state` 起始 IDLE，申请 ROS_CONTROL/NAVIGATION 均因 `motion_not_ready:scan_timeout` 被拒，FOLLOW 不触发切换，`/cmd_vel` 为零。当时 MID360 驱动 bind 失败（雷达未接通），`/dev/input/js0` 不存在（手柄未插）。这只是启动与参数验证，不是导航、手柄或实车验收。
+- 验证中发现：Ctrl-C 与监督进程各发一次 INT 时，第二个信号会打断入口的清理，留下 nav_runtime、手柄、点云记录和 MID360 扫描进程（已手动清掉）。清理改为期间忽略 INT/TERM；板上复测连续两次 INT 后 1 秒内无残留，`roscar-robot.service` 全程保持运行。
+
 ## 2026-12-02｜车载手柄 ROS_CONTROL 试运行与正式接入
 
 - 用户要求检查车上手柄并接入 ROS。板端（Wi-Fi 192.168.2.172）识别 Xbox 360 兼容手柄 413d:2104（xpad 8 轴/11 键，`/dev/input/js0`），`ros-humble-joy` 已装；只读读取 js0 静止值，未启动任何节点或运动。试运行前核对开机服务运行本 demo 运行时，guard IDLE/DISARMED，`/chassis/cmd_vel` 唯一发布者为调度器。

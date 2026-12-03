@@ -2,7 +2,8 @@
 
 Commands are projected onto the car-like chassis (min_turn_radius_m > 0): no rotation
 in place and no curve tighter than the steering allows. Output goes to the guard's
-follow request topic, or to /chassis/cmd_vel (frame base_link) for EXTERNAL goal navigation."""
+follow request topic, or to /chassis/cmd_vel (frame base_link) for EXTERNAL goal navigation, or
+to /navigation/cmd_vel_request when the navigation runtime owns /chassis/cmd_vel."""
 import copy
 import json
 import time
@@ -23,8 +24,11 @@ class VelocityAdapter(Node):
         for key,value in dict(base_frame='base_footprint',output_topic='/control/cmd_vel_request',
                               min_turn_radius_m=0.,max_angular_rps=.5).items():
             self.declare_parameter(key,value,ParameterDescriptor(read_only=True))
-        if self.get_parameter('output_topic').value not in ('/control/cmd_vel_request','/chassis/cmd_vel'):
-            raise ValueError('output_topic must be a motion_guard request topic')
+        # /navigation/cmd_vel_request: the navigation runtime forwards it to /chassis/cmd_vel
+        # only in NAVIGATION mode (the gamepad shares that guard input in ROS_CONTROL).
+        if self.get_parameter('output_topic').value not in ('/control/cmd_vel_request','/chassis/cmd_vel',
+                                                            '/navigation/cmd_vel_request'):
+            raise ValueError('output_topic must be a motion_guard request topic or the navigation runtime input')
         ackermann_limit(0.,0.,self.get_parameter('min_turn_radius_m').value,self.get_parameter('max_angular_rps').value)
         self.command=None;self.command_at=-float('inf');self.status=None;self.status_at=-float('inf')
         self.allowed_since=None

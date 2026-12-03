@@ -1,0 +1,39 @@
+# ESTIMATE, NOT MEASURED. Navigation-entry guard profile the user asked for on 2026-12-03:
+# placeholders with the confirmations switched on, to be replaced by measured values later.
+# motion_enabled is still taken from the launch argument (default false) and every motion
+# still needs the explicit EXTERNAL epoch authorization.
+#
+# Sources:
+# - Vendor URDF mini_akm_robot.urdf: wheelbase 0.143 m, steering limit 0.39 rad (min turn
+#   radius ~0.35 m, software keeps 0.4 m), bare chassis about x -0.10..0.17 m, y +-0.095 m.
+# - The car carries more than the URDF chassis (Orin, MID360, Gemini mast): MID360 point clouds
+#   on 2026-11-30/12-02 showed self returns up to ~0.25 m left of the LiDAR (up to 0.33 m high).
+#   The body box below therefore covers +-0.25 m around the LiDAR, matching the scan crop in
+#   mid360_estimate.yaml, instead of the bare URDF size.
+# - Stopping: reaction_s sits just above the guard minimum (scan age 0.3 + 0.55); deceleration is a guess.
+/**:
+  ros__parameters:
+    motion_enabled: false
+    geometry_confirmed: true          # ESTIMATE
+    stopping_model_confirmed: true    # ESTIMATE
+    mount_calibrated: true            # ESTIMATE (MID360 mount from mid360_estimate.yaml)
+    expected_source: astra
+    target_frame: astra_depth_optical_frame
+    base_frame: base_link
+    scan_frame: laser
+    length_m: 0.5                     # ESTIMATE, see header
+    width_m: 0.5                      # ESTIMATE, see header
+    margin_m: 0.05                    # ESTIMATE
+    max_linear_mps: 0.2
+    max_reverse_mps: 0.1              # gamepad reverse ceiling; navigation never reverses
+    max_angular_rps: 0.5
+    reaction_s: 0.86                  # just above the guard minimum 0.3+0.55; ESTIMATE
+    deceleration_mps2: 0.5            # ESTIMATE, not a braking test
+    scan_timeout_s: 0.3
+    request_timeout_s: 0.2
+    target_timeout_s: 0.5
+    sampling_margin_m: 0.02
+    # MID360 bins without a return are +inf. True treats them as free space: the guard then
+    # cannot see low obstacles near the car (MID360 sees the floor only beyond ~0.66 m).
+    # User decision 2026-12-03; re-evaluate after measuring the mount.
+    allow_infinite_clear: true

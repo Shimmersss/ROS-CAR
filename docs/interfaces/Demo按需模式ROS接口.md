@@ -115,6 +115,8 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 
 **板端已正式接入（2026-12-02）。** 临时手柄节点已停止，`gamepad_teleop` 已装入 `/home/wheeltec/ROSCAR-current/install`，私有 `~/.config/roscar/robot.env` 已启用 `DEMO_GAMEPAD=true`。重启 `roscar-robot` 后确认只有一组 `joy_node` 和 `gamepad_teleop`，`/joy` 收到真实手柄输入，guard 为 IDLE/DISARMED，最终速度为零。转向实车复核沿用上段的现场待办。
 
+导航入口（`ROBOT_MODE=navigation`）在 `NAV_GAMEPAD=true`（默认随 `DEMO_GAMEPAD`）时使用同一手柄，由 `nav_runtime` 提供 `/robot/*`：模式只有 `IDLE`、`ROS_CONTROL`、`NAVIGATION`，LB+Y 进入 `NAVIGATION`，详见 [MID360 导航接入](../MID360导航接入.md)。
+
 其他 demo 部署默认关闭手柄。完成安装并停止任何临时手柄节点后，可在私有 `robot.env` 显式设置 `DEMO_GAMEPAD=true`（可选 `GAMEPAD_DEVICE_ID`）并重启服务。重启会短暂中断语音、底盘和调度器。手柄由 `run_demo_runtime.sh` 作为可选模块启动，日志在 `artifacts/demo-runtime/gamepad.log`，手柄进程退出不会重启底盘或语音。
 
 在核心已运行、工作区已安装该包且没有其他手柄实例时，也可单独启动：
