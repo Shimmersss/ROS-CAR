@@ -353,6 +353,24 @@ class Scenario:
         self.mode('IDLE')
         self.state('IDLE', None, 'camera', 'none')
 
+        # A write error leaves ESTOP latched in the current guard. Replacing that
+        # process would lose the latch unless the persistent record exists.
+        blocked_latch = self.guard.state/'roscar/estop.tmp'
+        blocked_latch.mkdir(parents=True)
+        guard_count = len(self.guard.starts)
+        try:
+            response = self.call('/robot/estop', Trigger, Trigger.Request())
+            assert not response.success, response.message
+            self.state('IDLE', None, 'camera', 'none')
+            self.mode('NAVIGATION', success=False)
+            assert len(self.guard.starts) == guard_count
+            assert self.runtime.control['authority_state'] == 'ESTOP'
+            assert self.runtime.detail == 'guard_estop_latch_not_persisted'
+        finally:
+            blocked_latch.rmdir()
+        assert self.call('/control/reset_estop', Trigger, Trigger.Request()).success
+        self.until(lambda: self.runtime.control.get('authority_state') == 'DISARMED')
+
         # BACK during the intentional gap must be delivered after guard discovery,
         # with the pending NAVIGATION request canceled before it can arm.
         self.guard.delay_lidar_start = True

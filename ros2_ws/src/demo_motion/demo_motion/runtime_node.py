@@ -268,6 +268,7 @@ class RuntimeManager(Node):
         validate_mode(mode, target_id)
         switch = plan(self.module_name, mode, stop=stop, current_guard=self.guard_profile)
         epoch = None
+        preserve_estop = False
         for step in switch.steps:
             action, _, argument = step.partition(':')
             # Complete the disarmed guard replacement before honoring a queued STOP/ESTOP.
@@ -280,12 +281,22 @@ class RuntimeManager(Node):
             elif action == 'stop_module':
                 self.stop_module(ticket)
             elif action == 'stop_guard':
-                if not self.fresh_control() or self.control.get('authority_state') not in ('DISARMED', 'ESTOP'):
+                control = self.control
+                if not self.fresh_control() or control.get('authority_state') not in ('DISARMED', 'ESTOP'):
                     raise RuntimeError('guard_fault_requires_explicit_reset')
+                preserve_estop = control['authority_state'] == 'ESTOP'
+                if preserve_estop and control.get('authority_reason') == 'estop_persistence_error':
+                    raise RuntimeError('guard_estop_latch_not_persisted')
                 self.guard.stop()
                 self.guard_profile = None
             elif action == 'start_guard':
                 self.start_guard(argument, None)
+                if preserve_estop and self.control.get('authority_state') != 'ESTOP':
+                    with self.gate:
+                        self.guard_failed = True
+                        self.mode, self.phase = 'IDLE', 'ERROR'
+                        self.detail = 'estop_latch_missing_after_guard_switch'
+                    raise RuntimeError(self.detail)
             elif action == 'start_module':
                 self.capture_state, self.capture_at = {}, 0.
                 self.module.start(argument)
@@ -327,7 +338,7 @@ class RuntimeManager(Node):
 
     def fail_cleanup(self, ticket):
         # A superseded transition leaves cleanup to the holder of the new ticket.
-        if self.closing or ticket != self.sequence:
+        if self.closing or self.guard_failed or ticket != self.sequence:
             return
         try:
             self.clean(ticket, stop=True)

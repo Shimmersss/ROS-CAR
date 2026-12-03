@@ -1,3 +1,9 @@
+## 2026-12-03｜审查补充：guard 替换时复核急停锁存
+
+- ESTOP 文件写入失败时禁止卸载仍持有急停的 guard。已锁存时更换 guard 后复核新进程的 ESTOP 状态，复核失败进入 ERROR。新增真实 guard 进程回归，通过占用隔离锁存临时路径复现写入失败。
+- 最终代码的 Humble 双切换及急停专项通过。全量 Demo 回归曾通过，后续复跑既有的 guard 请求调度测试间歇性失败。同一镜像对照 `f831c3e` 原 guard 已复现相同的 `request_timeout` 与时间戳问题，记录到注入阻塞期间虚拟机内合成请求发送间隔超过 200 ms。保留失败日志及诊断时序，未调整时效阈值或跳过测试。
+- Jetson 在同一隔离域重新单任务构建 demo_motion。验证写入失败时保持原 camera guard 的 ESTOP，随后正常锁存并跨 camera → lidar → camera 保持。全程运动关闭，858 条最终指令均为零。已撤掉临时测试单元、测试锁存文件和构建目录，保留证据，确认正式服务主进程和 current 指向。
+
 ## 2026-12-03｜N5：准备 PR #34 审查及 Jetson 隔离验证
 
 - 更新 README、AGENTS.md、Demo 文档与 ROS 接口说明，记录 Demo 和 MID360 导航一起提交至 main、按需切换的入口及现行按键。历史验证记录保留。审查 Markdown 新链接、ROS 包清单和 Git 差异。
