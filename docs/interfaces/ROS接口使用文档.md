@@ -1,13 +1,14 @@
 # ROS-CAR 接口使用手册
 
-更新日期：2026-10-13。本文按当前工作区的消息定义、服务实现和启动入口核对，覆盖感知、跌倒、主人认领、语音、控制、舌苔及拍照上传。接口契约与现场验收范围分别说明；实际启用的接口以运行图为准。
+更新日期：2026-10-16。本文按当前工作区的消息定义、服务实现和启动入口核对，覆盖感知、跌倒、主人认领、语音、控制、舌苔及拍照上传；从其他电脑远程调用见 [2.5 远程连接小车](#25-远程连接小车)。接口契约与现场验收范围分别说明；实际启用的接口以运行图为准。
 
 ## 1. 先选你需要的接口
 
 | 你想做的事 | 应调用的接口 | 返回什么 |
 |---|---|---|
 | 拍面部、舌体、安全帽场景或电路板并上传 | `/capture/face`、`/capture/tongue`、`/capture/helmet`、`/capture/pcb` | 等任务结束，返回上传成功或失败及回执 |
-| 取消自己通过上述服务发起的拍照 | `/capture/cancel` | 是否已请求取消；最终结果由原拍照调用返回 |
+| 拍照后在 5060 分析并取回标注图（显式 infer） | `/inspect/face`、`/inspect/tongue`、`/inspect/helmet`、`/inspect/pcb` | JSON 分析结果与 CompressedImage JPEG；面诊暂无模型 |
+| 取消自己通过上述服务发起的拍照 | upload用`/capture/cancel`，infer用`/inspect/cancel` | 是否已请求取消；最终结果由原拍照调用返回 |
 | 让小车读出一段文字 | `/voice/say` | 等合成与播放结束，返回完成或失败 |
 | 订阅检测框、锁定目标的位置 | `/perception/detections`、`/perception/target_state` | 持续发布的 ROS 消息 |
 | 读取跌倒告警和每人的骨架、姿态 | `/perception/fall_alarm`、`/perception/person_states` | 告警汇总 / 逐人状态；不是运动命令 |
@@ -22,7 +23,9 @@
 - **ROS 接口**给本机或局域网内的 ROS 2 程序使用，本文说明它们的调用方法。
 - **HTTP 接口**给云端服务使用。云端下发任务、小车上传 JPEG 的协议见[云端拍照任务接口协议](云端拍照任务接口协议.md)。服务器上提供的文档下载链接只是静态文件地址，不是拍照业务接口。
 
-拍照接口只负责“播报、准备、拍照、上传”。`/capture/tongue` 不返回舌苔分类或诊断；语音口令“舌苔检测”走另一套 `tongue_mode` 流程，两者共享相机和播报资源并互斥。
+当前小车常驻启用的是 `/inspect/*`，运动关闭，语音已恢复；`/capture/*` 仅在明确切回upload时提供。模型与小车地址迁移见[云端推理部署与迁移](../云端推理部署与迁移.md)，三类真实返回样例见[拍照推理接口返回值](../拍照推理接口返回值.md)。
+
+源码默认 `/capture/*` 接口只负责“播报、准备、拍照、上传”；显式 infer 使用独立 `/inspect/*`（见第 3 节增补），不会改变 `/capture/*` 的含义。`/capture/tongue` 不返回舌苔分类或诊断；语音口令“舌苔检测”走另一套 `tongue_mode` 流程，两者共享相机和播报资源并互斥。
 
 ## 2. 调用前先准备环境
 
@@ -49,7 +52,7 @@ export ROS_LOCALHOST_ONLY=1
 export FASTRTPS_DEFAULT_PROFILES_FILE=/absolute/path/fastdds-profile.xml
 ```
 
-Foxglove 的 WebSocket 连接只负责展示，不能替代 `rclpy` 或 `ros2 service call`。Windows 没有 ROS 环境时，可以通过 SSH 在已经安装 ROS 的小车终端调用。
+Foxglove 的 WebSocket 连接只负责展示，不能替代 `rclpy` 或 `ros2 service call`。Windows 没有 ROS 环境时，可以通过 SSH 在已经安装 ROS 的小车终端调用。从另一台电脑远程调用小车接口的完整步骤见 [2.5 远程连接小车](#25-远程连接小车)。
 
 ### 2.2 服务不会因构建完成而自动启动
 
@@ -98,6 +101,7 @@ ros2 interface show roscar_interfaces/srv/SayText
 | `with_radar`、`radar_required` | false、false | 启动雷达、让 guard 要求扫描/TF/包络保护；两个开关含义不同 |
 | `with_chassis`、`serial_port`、`car_mode` | false、空、空 | 启动底盘必须明确串口与车型；本车使用 mini_akm |
 | `with_voice`、`voice_config` | false、offline_voice/config/offline_voice.yaml | 启动共享录音、常开 KWS、固定规则、ASR、唯一 TTS，同时开放播报 API |
+| `asr_enabled` | true | `with_voice=true` 时的识别启动初值；运行中用 `/voice/set_asr_enabled` 切换 |
 | `enable_wake_driver`、`use_xfyun_asr` | true、false | 仅 with_voice 时生效；讯飞只替换识别，不引入 LLM 运动控制 |
 | `with_speech`、`speech_with_tts`、`with_announcements` | false、false、true | 仅播报桥、额外启动 TTS、阶段播报；已有 TTS 必须保持 speech_with_tts=false；与 with_voice 重复所有者组合会拒绝启动 |
 | `with_tongue`、`tongue_safety_profile` | false、robot | 模式管理器及舌苔；robot 要新鲜静止里程计，bench 必须运动关闭 |
@@ -115,6 +119,96 @@ ros2 launch roscar_api speech_api.launch.py with_announcements:=true
 # 没有其他整车入口时，显式启动语音和舌苔；其依赖、模型、录音设备须先就绪
 ros2 launch roscar_api api.launch.py with_voice:=true with_tongue:=true
 ```
+
+### 2.5 远程连接小车
+
+本节给"在另一台电脑上调用小车 ROS 接口"的使用者。
+
+| 项 | 值 |
+|---|---|
+| 小车地址 | `192.168.31.145`（当前局域网，地址变化以现场为准） |
+| SSH 用户 | `wheeltec`，端口 22；密码向项目负责人单独索取，不写入仓库 |
+| ROS 版本 | ROS 2 Humble（Ubuntu 22.04） |
+| ROS 域号 | `ROS_DOMAIN_ID=182` |
+| 本机限制 | 小车入口设置 `ROS_LOCALHOST_ONLY=0`，允许局域网发现 |
+| DDS | Fast DDS（Humble 默认 RMW）；小车加载 `perception_bringup/config/fastdds_robot.xml`，启用共享内存 + UDPv4，不限制网卡或地址 |
+| 运行目录 | `/home/wheeltec/ROSCAR-current`，由用户服务 `roscar-robot.service` 开机启动固定机位主链 |
+
+接口能否远程访问，取决于小车上**实际启动了哪些节点**，不是代码里有就一定在运行。部分功能可能尚未部署到小车或默认关闭。连上后请先按下面的"第 0 步"查看实际运行的接口，再调用。
+
+**2026-10-16 小车部署状态**（固定机位主链与独立infer适配；之后改启动参数会变化）：
+
+| 类别 | 当前可用 |
+|---|---|
+| 控制服务 | `/control/set_mode`、`/control/authorize`、`/control/arm`、`/control/disarm`、`/control/stop`、`/control/estop`、`/control/reset_estop`、`/control/reset_fault`、`/control/task_hold` |
+| 感知服务 | `/perception/claim_owner`、`/perception/lock_target`、`/perception/release_target` |
+| 语音 | 服务 `/voice/say`、`/voice/set_asr_enabled`、`/voice/start_listening`、`/voice/cancel_listening`、`/voice/cancel_speech`；action `/voice/speak`；ASR 状态 `/voice/asr_enabled`、`/voice/asr_status` |
+| 常用话题 | `/perception/target_state`、`/perception/detections`、`/perception/person_states`、`/perception/fall_alarm`、`/perception/owner_state`、`/control/state`、`/system/phase`、`/odom`、`/imu/data_raw`、`/PowerVoltage`、`/camera/color/image_raw`、`/perception/detections_preview/compressed` |
+| 拍照推理 | `/inspect/face`、`/inspect/tongue`、`/inspect/helmet`、`/inspect/pcb`、`/inspect/cancel`及Action `/capture_task/run`；独立 `roscar-capture-inference.service` enabled/active，face无模型；旧upload适配已停用 |
+
+当前主链运动总开关关闭（`motion_enabled=false`），状态IDLE/DISARMED。语音已解除静音并由用户确认正常。整车脚本仍固定 `WITH_CAPTURE_TASKS=false`，拍照由独立用户服务提供，不要再按3.1叠加执行器。远程调用控制类服务前请先读第5节。
+
+#### 方式 A：SSH 登录小车，在小车终端调用（最简单，推荐先用）
+
+不需要在自己电脑上装 ROS，Windows 也可以用。
+
+```bash
+ssh wheeltec@192.168.31.145
+# 登录后在小车上：
+source /opt/ros/humble/setup.bash
+source ~/ROSCAR-current/install/setup.bash
+# 调用当前/inspect与新版CaptureTask时必须再加载：
+source ~/ROSCAR-capture-infer-2b27f36/install/setup.bash
+export FASTRTPS_DEFAULT_PROFILES_FILE=~/ROSCAR-current/ros2_ws/src/perception_bringup/config/fastdds_robot.xml
+export ROS_DOMAIN_ID=182 ROS_LOCALHOST_ONLY=0
+```
+
+之后本文中的所有 `ros2 service call`、`ros2 topic echo` 示例都可以直接在这个终端运行。
+
+#### 方式 B：自己的电脑装 ROS 2 Humble，通过局域网直接通信
+
+适合要在自己电脑上运行 Python 客户端或长时间订阅数据的情况。
+
+1. **网络**：电脑必须**直接**接入小车所在的 `192.168.31.x` 网段，双方能互相 ping 通。经过另一台路由器或 NAT（例如电脑在 `10.0.0.x` 子网、只能单向 ping 到小车）时 DDS 无法通信：小车回不到电脑。2026-10-14 实测从 NAT 后的电脑能 SSH 但发现不到任何节点，这种情况请用方式 A。DDS 依赖 UDP 组播，部分路由器或访客 Wi-Fi 会隔离客户端或拦截组播，也请改用方式 A 或网线直连。关闭电脑防火墙对 UDP 的拦截（Ubuntu 可先 `sudo ufw status` 检查）。
+2. **系统**：Ubuntu 22.04 + ROS 2 Humble，与小车一致。Windows 下的 WSL2 默认 NAT 网络收不到组播；需要用 WSL 的 mirrored 网络模式，否则请用方式 A。
+3. **消息定义**：电脑上必须有与小车**同一版本**的自定义接口包。克隆本仓库并切换到与小车部署一致的提交，然后只编译接口包：
+
+   ```bash
+   source /opt/ros/humble/setup.bash
+   sudo apt install -y ros-humble-vision-msgs
+   colcon build --base-paths ros2_ws/src --packages-select \
+     roscar_interfaces capture_task_interfaces execution_mode_interfaces person_interfaces gimbal_interfaces
+   source install/setup.bash
+   ```
+
+4. **环境变量**（每个终端都要设置）：
+
+   ```bash
+   export ROS_DOMAIN_ID=182
+   export ROS_LOCALHOST_ONLY=0
+   ```
+
+   小车未设置 `RMW_IMPLEMENTATION`，即 Humble 默认的 Fast DDS；电脑端也保持默认即可，不需要复制小车的 XML。
+   图像话题（如 `/camera/color/image_raw`）数据量大，经 Wi-Fi 订阅会占满带宽，远程查看画面优先订阅 `/perception/detections_preview/compressed`。
+
+#### 第 0 步：确认能看到哪些接口
+
+```bash
+ros2 node list
+ros2 service list -t
+ros2 topic list -t
+ros2 action list -t
+```
+
+- 方式 B 下 `ros2 node list` 为空：多半是网络/组播或域号问题，先排查网络，不要反复调用业务服务。
+- 当前应查 `/inspect/*`；看不到 `/capture/*` 是infer配置的正常表现。其他接口缺失先核对运行服务与overlay，不要额外启动第二个拍照执行器。
+
+#### 远程调用注意事项
+
+- **同一时间只让一个人控制小车**。远程客户端也能发送 `/chassis/cmd_vel`、调用 `/control/authorize`，运动仍受 motion_guard 授权和运动开关约束，但多人同时操作容易互相干扰。随时可以调用 `/control/stop` 停车。
+- 拍照服务会等到任务结束才返回：默认TTL60秒时门面预算约95秒，显式timeout_sec=180时约215秒；不要因暂未返回而重复调用，重复调用会得到 `busy`。
+- 时间相关的新鲜度检查都在小车端完成，电脑与小车不需要精确对时；但长时间订阅时建议两端时间大致一致，便于看日志。
+- 不要在命令行、脚本或日志中写入 SSH 密码和云端 token。
 
 
 ## 3. 拍照并上传：最常用的新增接口
@@ -169,7 +263,9 @@ robot 下任务结束会释放自己的租约，但不会恢复运动授权或�
 | `/capture/face` | 面部 | 3 秒 | 3 | 640 像素 |
 | `/capture/tongue` | 舌体 | 2 秒 | 3 | 640 像素 |
 | `/capture/helmet` | 安全帽场景 | 1 秒 | 1 | 640 像素 |
-| `/capture/pcb` | 电路板 | 3 秒 | 5 | 1280 像素 |
+| `/capture/pcb` | 电路板 | 3 秒 | 5 | 640 像素 |
+
+PCB 缺陷检测模型默认输入为 **640×480**，当前 Gemini 原始 RGB 正好匹配，最小宽度为 640；仍按原始尺寸上传，不为拍照切换相机分辨率或放大图像。
 
 当前目录默认挑选最佳帧上传、JPEG 质量 95、任务时限 60 秒。宽度、亮度、清晰度等质量不足默认按 `warn` 上传并记录指标；目录改为 `quality_policy: fail` 时才因质检不足而失败。程序不放大图像冒充原始分辨率。
 
@@ -305,6 +401,50 @@ ros2 topic echo /capture_task/result
 Action 请求为 `task_id / task_type / source / params_json / ttl_sec`；反馈为 `phase / detail`；结果为 `status / detail / capture_id / upload_json`。`source` 只接受 `cloud / ros_api / local_test`。直接 Action 拒绝时没有 action result，原因另发到 `/capture_task/result`。
 
 直接 Action 的发起方须保存 goal handle，以它取消自己的任务；`/capture/cancel` 不拥有该 goal。相机、TTS 和 robot 租约仍由同一个执行器管理，换用 Action 不会绕过互斥条件。
+
+### 3.8 拍照推理闭环：/inspect/*（当前车端已启用）
+
+当前车端常驻服务已经启用本节接口，不要再次运行下方启动示例叠加节点。ROS返回契约和三类实车记录逐字段见[拍照推理接口返回值](../拍照推理接口返回值.md)。
+
+这是新增接口版本，服务端与调用端都须重新编译 `capture_task_interfaces` 并加载同一 overlay。默认 upload 不启动这些服务。infer 时只注册 `/inspect/*`，不注册 `/capture/*`。两种模式的执行器都沿用原相机、TTS、停车租约与互斥条件。
+
+```bash
+# 相机和唯一 TTS 已存在；有底盘时选择 robot 并复用唯一 guard
+ros2 launch capture_task capture_task.launch.py \
+  pipeline_mode:=infer inference_url:=http://127.0.0.1:18200 \
+  inference_token_file:=/absolute/private/gateway.token \
+  with_ros_api:=true with_bridge:=false safety_profile:=bench
+ros2 service call /inspect/pcb capture_task_interfaces/srv/RunInspection \
+  "{task_id: 'pcb-001', announce: '', prepare_sec: -1.0, timeout_sec: 180.0}"
+```
+
+当前车端18200是到WSL网关8200的loopback SSH转发端口；其他部署可更改。地址、token和上传端口的更新步骤见[部署迁移说明](../云端推理部署与迁移.md)。bench 要求 `/cmd_vel` 零发布者；不能与已有 guard 简单并开。
+
+`RunInspection` 请求和 `RunCapture` 一致：空 task_id 自动生成；空 announce 用目录文本；prepare_sec < 0 用目录值；timeout_sec=0 用 60 秒默认，最多 600 秒。舌诊建议调用方显式给 180 秒，单次模型请求还受目录 inference.timeout_sec 的 120 秒限制。
+
+| 响应字段 | 含义 |
+|---|---|
+| success | 只有 status=analyzed 为 true |
+| status | analyzed / retake / failed / cancelled / rejected / busy / unavailable / invalid / timeout |
+| detail | 固定原因码，例如 inference_model_unavailable、inference_busy、task_timeout |
+| task_id / capture_id | 本次任务与选中帧 ID |
+| result_json | 网关响应的 JSON 字符串，去掉 annotated_image.data_b64；含模型/结构化结果/摘要/耗时/图片哈希 |
+| annotated_image | sensor_msgs/CompressedImage；analyzed时format=jpeg，data为标注JPEG；失败或重拍为空；header当前默认stamp=0、frame_id空 |
+
+网关 ok/uncertain 均返回 analyzed；retake 表示需要重拍。PCB 保留原始 640×480 画面，模型 imgsz=640；标注尺寸不变，只有大图最长边超过 1280 才缩小。面诊无模型会失败，不能当成识别人脸已通过。
+
+推荐用脚本保存返回值，避免在终端打印大段 JPEG 数组：
+
+```bash
+python3 scripts/inspect_client.py pcb --timeout 180 --output artifacts/inspection
+ros2 service call /inspect/cancel capture_task_interfaces/srv/CancelCapture "{task_id: 'pcb-001'}"
+```
+
+取消只影响本门面拥有的匹配任务，不会取消云端或直接 Action 的任务。客户端调用超时不等于服务器任务已取消，应调用上述取消服务或使用脚本的超时清理。
+
+`CaptureTask.action` 的原 Result 字段不变，末尾追加 `result_json` 与 `sensor_msgs/CompressedImage annotated_image`；upload 模式两者为空。`/capture_task/state` 增加 pipeline_mode。机器人总入口通过 `CAPTURE_PIPELINE_MODE`、`CAPTURE_INFERENCE_URL`、`CAPTURE_INFERENCE_TOKEN_FILE` 传入。infer 缺少 URL 会启动失败。
+
+结果播报只用本地模板：PCB 疑似缺陷数量、安全帽未佩戴数量、舌象特征数量；不播放模型自由文本，不作医疗诊断。原有语音“舌苔检测”仍走独立 tongue_mode，不被本接口替换。部署证据与边界见 [闭环验收记录](../拍照推理闭环实现与验收.md)。
 
 ## 4. 文字播报
 
@@ -442,7 +582,7 @@ publisher.publish(msg)  # 放在周期回调中，每次生成新时戳
 
 ### 5.5 语音与这些接口的关系
 
-正式语音入口使用共享录音、Qwen3-ASR、Silero VAD、固定语义规则、常开 KWS 和唯一 MeloTTS。固定规则经 `MotionRequest` 和车辆能力适配后提交请求；`motion_guard` 是最终授权和速度出口。方向口令不会自动授权，不允许 LLM 生成底盘运动控制。
+源码语音入口使用共享录音、Qwen3-ASR、Silero VAD、固定语义规则、常开 KWS 和唯一 Matcha 中文女声（Vocos）播报器。2026-10-14 此次模型替换尚未部署，小车此前运行的仍是 Melo；模型准备见 [文字播报接口](文字播报ROS接口.md)。固定规则经 `MotionRequest` 和车辆能力适配后提交请求；`motion_guard` 是最终授权和速度出口。方向口令不会自动授权，不允许 LLM 生成底盘运动控制。
 
 `/voice/command` 与 `/voice/command_result` 是结构化控制/结果接口，不是文字播报服务，也不是任意自然语言的聊天接口。日常语音操作见[语音控制说明书](../语音控制使用说明书.md)，开发边界见[语音优化无车实施与验收](../语音优化无车实施与验收.md)。
 
@@ -696,6 +836,8 @@ ros2 topic echo /perception/owner_state
 | `/voice/speak` | execution_mode_interfaces/action/SpeakText | text + 唯一 utterance_id；反馈 phase；result.status=completed 表示完成；可取消自己的 goal |
 | `/voice/tts_text` | std_msgs/msg/String | 兼容无需完成回执的文字播报输入 |
 | `/voice/start_listening`、`/voice/cancel_listening` | std_srvs/srv/Trigger | 触发一次识别 / 取消正在监听的会话 |
+| `/voice/set_asr_enabled` | std_srvs/srv/SetBool | `data=false` 退出识别进程并释放模型内存；`data=true` 重新加载，返回 success/message |
+| `/voice/asr_enabled`、`/voice/asr_status` | std_msgs/msg/Bool、std_msgs/msg/String JSON | 当前识别可用状态 / 模型与进程状态；可靠、transient_local，并周期更新 |
 | `/voice/cancel_speech` | std_srvs/srv/Trigger | 全局取消播报；普通调用超时应用自己的 action goal 取消，避免干扰检测 |
 | `/voice/asr_text`、`/voice/asr_state` | std_msgs/msg/String | 识别结果 / 状态；固定规则入口使用完整结果，讯飞无最终包或截断不发布临时文本 |
 | `/voice/speaking`、`/voice/tts_state` | std_msgs/msg/Bool、std_msgs/msg/String | 播放中 / 播放状态 |
@@ -719,6 +861,40 @@ ros2 topic echo /voice/command_result
 文字不进入意图解析。300 字上限，空白拒绝；服务忙/不可用/失败/超时必须检查 status，见 [文字播报接口](文字播报ROS接口.md)。底层始终复用唯一 TTS 队列，不靠新建播放器实现阶段播报。
 
 B/C 整机入口开启语音及 TTS 时自动启动阶段观察器，通过 `/voice/say` 播报：等待认领、认领成功、开始跟随、主人丢失、主人返回、10 秒到期重新认领、主动释放。相同阶段心跳不重复播，目标故障恢复不重复“开始跟随”。播报忙时短暂重试并合并同来源未发送状态；当前阶段心跳持续时等待语音就绪，心跳中断超过 4 秒的过时内容丢弃，接口不可用不阻塞感知/控制。故障可查看播报节点日志和 `/system/phase`。
+
+#### ASR 开关与内存释放（2026-10-14 已部署验证）
+
+小车 `/home/wheeltec/ROSCAR-current` 已更新并原生构建新版语音入口，`roscar-robot.service` 正在提供此接口，ROS 域号仍为 182。其他部署需要先构建：
+
+```bash
+source /opt/ros/humble/setup.bash
+bash scripts/build_ros.sh --packages-select offline_voice voice_command_router roscar_api
+source install/setup.bash
+```
+
+随后使用原有完整语音/整机入口加载新版本。只启动旧 `asr_node` 不会提供新的开关，不能与 manager 管理的识别进程同时启动。
+
+板端两轮真实 Qwen3/Silero 加载占用约 1.2 GiB RSS，关闭约 0.68 秒后进程消失；重载后的数字音频回放识别到“停止。”。真实 MeloTTS/ALSA 在关闭 ASR 时完成正在播放的内容，关闭期间的新 `/voice/say` 请求也完成。正式主链另外验证了麦克风继续采集、重载后监听/取消服务及 CPU 亲和性 0、1，且语音/速度发布者各只有一份。测试结束 ASR 已开启，小车保持 IDLE/DISARMED；这不代表真人识别准确率或运动/制动验收。
+
+```bash
+# 关闭识别，等待识别进程退出并释放 ASR/VAD 模型内存
+ros2 service call /voice/set_asr_enabled std_srvs/srv/SetBool '{data: false}'
+
+# 恢复识别：模型加载成功后才返回 success=true
+ros2 service call /voice/set_asr_enabled std_srvs/srv/SetBool '{data: true}'
+
+ros2 topic echo /voice/asr_status --once
+```
+
+关闭后的状态为 `enabled=false/state=DISABLED/models_loaded=false/worker_pid=0/worker_rss_kib=0`。开启后为 `ENABLED`，带新进程 PID 与 RSS（KiB）。其他阶段为 `LOADING`、`DISABLING`、`ERROR`；程序应检查服务 `success/message`，不能只看请求已发出。重复设置同一状态可安全调用，已经开启时不重复加载模型。
+
+轻量 `asr_manager` 保持 ROS 开关和原 `/voice/start_listening`、`/voice/cancel_listening` 服务在线，模型在独立工作进程。关闭时先停止转发识别结果，再请求该进程退出；原生推理未响应时有界强制结束。只有进程确认退出才返回关闭成功，因此 Qwen3-ASR、Silero VAD、原生推理会话和该进程的中间缓冲一并释放，而不是仅暂停监听。Linux 可回收的文件页缓存可能仍保留，不代表模型仍驻留在识别进程。
+
+开启默认最多等待 60 秒加载，失败/超时返回 `success=false`、状态 ERROR，并清理失败进程。正在加载时的关闭请求会中止加载；其他并发开启请求可能返回正在切换状态，按 message 稍后重试。识别进程意外退出后不会自动反复加载，需显式重新开启。初始状态参数 `asr_enabled` 只用于启动，运行时使用上述服务。
+
+关闭会清理普通语音会话和待完成的语音授权，丢弃迟到识别结果；恢复后需要重新喊“小微小微”，不会恢复旧动作或旧会话。TTS、现有播报接口、共享录音以及独立 KWS 的原有配置保持不变；此开关不会取消正在播放的提示或检测任务，也不会关闭跟随主链或解除故障。已完成的驾驶授权仍由原保护逻辑管理，尚在等待的语音授权会按既有取消逻辑撤销。当前配置若原本关闭 KWS，此开关也不会自行启用它。
+
+ASR 关闭/加载时，`/voice/start_listening` 返回 `success=false`；取消空会话可成功返回。需要开机先不加载识别模型，可设置 `VOICE_ASR_ENABLED=false` 启动现有语音脚本，或在 launch 中传 `asr_enabled:=false`；默认仍开启。ASR 开关运行状态不写入私有配置，重启按启动参数决定。
 
 ### 9.2 舌苔执行模式
 
@@ -787,6 +963,7 @@ pub.publish(msg)
 
 | 现象 | 先检查什么 |
 |---|---|
+| 远程电脑 `ros2 node list` 为空 | 是否同网段能 ping 通、路由器是否隔离客户端或拦截组播、防火墙、两端 `ROS_DOMAIN_ID=182` 与 `ROS_LOCALHOST_ONLY=0`；不行就改用 SSH 登录小车调用（2.5 方式 A） |
 | 服务列表没有 `/capture/*` | `with_ros_api` 默认关闭；确认 api_node、overlay、域号与 DDS |
 | 拍照返回 busy | 是否已有 ROS、云端或直接 Action 任务占执行器；本接口不排队 |
 | rejected / voice_mode_active | 语音舌苔任务尚未退出；先等其清理完成 |
