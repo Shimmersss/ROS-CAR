@@ -1,3 +1,11 @@
+## 2026-12-03：整理车上家目录
+
+- 用户要求整理车上目录。先逐项核对正在运行的进程（工作目录、命令行、AMENT/PYTHON/LD 路径、打开的文件）、各部署 `install` 的底包链、目录内符号链接、私有 `robot.env` 和用户 systemd 单元，再按用户确认的方案处理。全程 `roscar-robot.service` 与 Codex 的 `roscar-switch-check*` 保持运行。
+- 归档：13 个无人引用的旧部署或临时目录（ROSCAR-C、ROSCAR-red、matcha、asr-switch、interface-update、voice-network、voice-validation、yolo-validation、pr33-review、gamepad-trial 及三个旧备份）、指向旧底包的 `ROSCAR-current-before-matcha-20261014` 链接、旧压缩包、雷达测试和 09-23 构建日志，共 863 MB，移到 `~/ROSCAR-archive/`（附 README），确认不需要后再整体删除。
+- 删除：按用户选择删除当前部署 `data/demo-trials` 中 7 段烟测、CPU 对比、guard 压力和就绪检查录制（7.7 GB，永久删除）；跟随、跌倒等 19 段（47 GB）保留在车上。硬盘从 88%（余 29 GB）降到 84%（余 37 GB）。
+- 保留：`ROSCAR-current`→`ROSCAR-demo-20261016`（运行中）；它通过 `robot.env` 和符号链接引用的 `ROSCAR-c`（YOLO Pose 引擎、`.venv-yolo`、Gemini 驱动）、`ROSCAR-integration-20261013-ca34985`（Gemini 标定、ReID 引擎与配置）、`ROSCAR`（Foxglove 工具）；integration 工具链接所指的 `ROSCAR-current-before-20261013-main-follow` 及其底包 `ROSCAR-priority-test`；`ROSCAR-offline`（语音模型）；导航链 `ROSCAR-mid360`→`ROSCAR-nav-101167a.N5EPhX`→`ROSCAR-nav-gamepad-20261203`；Codex 的 `ROSCAR-switch-20261203`；拍照推理与舌苔试运行服务各自的目录；`ROSCAR-backups`。家目录里厂商镜像自带的内容（autoware、anaconda、opencv、安装包等）未动。
+- 待办（用户选择随 Codex 下次部署一起做）：把模型、标定、Python 环境和工具收进新部署目录，改 `robot.env` 后只重启一次服务；验证通过后归档 ROSCAR-c、ROSCAR-integration、ROSCAR、before-main-follow、priority-test。
+
 ## 2026-12-03：整理本地工作区与远程分支
 
 - 用户要求把散乱的本地文件夹和分支规整成一个。本地四个文件夹 ROSCAR、ROSCAR-demo、ROSCAR-mid360、ROSCAR-mid360-demo 原是同一仓库的四个工作区。用户确认整体方案、未合并分支打存档标签、课程材料移出仓库。
