@@ -3,10 +3,9 @@ from demo_motion.runtime import validate_mode
 from demo_motion.switching import plan
 
 
-def test_navigation_is_planned_but_not_yet_accepted_by_the_runtime():
+def test_navigation_is_planned_and_accepted_by_the_runtime():
     assert plan(None, 'NAVIGATION').module == 'NAVIGATION'
-    with pytest.raises(ValueError):
-        validate_mode('NAVIGATION')  # runtime_node rejects it until the integration lands
+    assert validate_mode('NAVIGATION') == 'NAVIGATION'
 
 
 def test_follow_to_navigation_swaps_module_and_guard_in_order():

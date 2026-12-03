@@ -44,7 +44,8 @@ class GamepadTeleop(Node):
         for field in fields(GamepadConfig):
             self.declare_parameter(field.name, getattr(GamepadConfig(), field.name), read_only)
         for name, value in (('request_topic', '/robot/cmd_vel'), ('joy_topic', '/joy'),
-                            ('base_frame', 'base_link'), ('follow_mode', 'FOLLOW')):
+                            ('base_frame', 'base_link'), ('follow_mode', 'FOLLOW'),
+                            ('estop_service', '/control/estop')):
             self.declare_parameter(name, value, read_only)
         self.follow_mode = self.get_parameter('follow_mode').value
         if self.follow_mode not in ('FOLLOW', 'NAVIGATION'):
@@ -67,7 +68,7 @@ class GamepadTeleop(Node):
         self.create_subscription(String, '/robot/state', self.on_state, 10)
         self.mode_client = self.create_client(SetRuntimeMode, '/robot/set_mode', callback_group=group)
         self.stop_client = self.create_client(Trigger, '/robot/stop', callback_group=group)
-        self.estop_client = self.create_client(Trigger, '/control/estop', callback_group=group)
+        self.estop_client = self.create_client(Trigger, self.get_parameter('estop_service').value, callback_group=group)
         self.timer = self.create_timer(.05, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
         cfg = self.cfg
         self.get_logger().info(
@@ -120,16 +121,19 @@ class GamepadTeleop(Node):
     def request_mode(self, mode):
         now = time.monotonic()
         if self.mode_call is not None and now < self.mode_call[1]:
-            self.get_logger().info(f'{mode}: previous /robot/set_mode still running')
-            return
+            if mode != 'ROS_CONTROL' or self.mode_call[0] == 'ROS_CONTROL':
+                self.get_logger().info(f'{mode}: previous /robot/set_mode still running')
+                return
         if mode == 'ROS_CONTROL':
             if self.owning and self.active(now):
                 self.get_logger().info('ROS_CONTROL already active')
                 return
             # Publisher first: the runtime counts /robot/cmd_vel producers once ACTIVE.
             self.take()
-        self.mode_call = (mode, now + MODE_CALL_TIMEOUT_S)
+        pending = self.mode_call = (mode, now + MODE_CALL_TIMEOUT_S)
         def done(result):
+            if self.mode_call is not pending:
+                return
             self.mode_call = None
             self.settle_until = time.monotonic() + STATE_SETTLE_S
             if mode == 'ROS_CONTROL' and (result is None or not result.success):

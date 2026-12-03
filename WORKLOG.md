@@ -1,3 +1,9 @@
+## 2026-12-03｜N3：运行时执行双切换与手柄交接
+
+- 接通 `switching.plan()`，用同一个速度门面管理 FOLLOW、NAVIGATION、ROS_CONTROL 和普通停车。切换先切断转发并确认 STOP，必要时卸载模块和替换 guard，再用新 epoch 显式授权。FOLLOW 交还可沿用仍在保留期的主人，导航交接取消旧目标。导航速度原样转发，多发布者停车。
+- `/robot/state` 新增 module、guard、source、authority_epoch。手柄入口启用 LB+X / LB+Y。B 保留导航，显式 IDLE 卸载并回 camera。BACK 由常驻门面转交 guard，覆盖 guard 替换的服务空窗。现有 FAULT 在显式复位前阻止换 guard，避免通过替换进程清除故障。
+- 手柄上限取当前 guard 公布的 EXTERNAL 上限及当前转弯半径。保留模块异常退出时，ROS_CONTROL 也停车。最小审查包含纯 Python CI、Bash 与 Python 语法、差异检查。真实 ROS 进程的切换回归见 N4。
+
 ## 2026-12-03｜N2：接入独立导航模块与 lidar guard
 
 - `navigation.launch.py` 增加默认开启的 `with_guard`。关闭后仍校验外参与安全配置。Demo 导航模块独立启动 MID360、定位或建图、Nav2 和速度适配器，速度进入运行时门面。拆分后的 lidar guard 与独立导航入口调用同一参数函数。估计外参、停车参数和 `allow_infinite_clear` 沿用用户指定配置。

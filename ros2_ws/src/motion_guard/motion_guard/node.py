@@ -444,6 +444,13 @@ class MotionGuard(Node):
             authority_epoch=self.authority.epoch, command_mode=self.command_mode,
             ready=ready, reason=reason, last_fault=self.last_fault, fall_paused=fall_blocked,
             motion_enabled=self.cfg['motion_enabled'], emergency_healthy=self.emergency_healthy(),
+            target_recovery_pending=(follow and self.cfg['target_auto_recover']
+                                     and self.authority.state == 'FAULT'
+                                     and self.authority.reason in TARGET_REASONS),
+            authority_reason=self.authority.reason,
+            external_limits=dict(max_linear=self.external_safety.max_linear_mps,
+                                 max_reverse=self.external_safety.max_reverse_mps,
+                                 max_angular=self.external_safety.max_angular_rps),
             task_hold=dict(active=self.task_hold.active(time.monotonic()), owner=self.task_hold.owner,
                            session_id=self.task_hold.session_id)))))
 

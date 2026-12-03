@@ -11,9 +11,11 @@ from launch_ros.actions import Node
 def teleop(context):
     overrides = {'follow_mode': LaunchConfiguration('follow_mode').perform(context),
                  'high_gear_enabled': LaunchConfiguration('high_gear_enabled').perform(context) == 'true'}
-    button = LaunchConfiguration('follow_button').perform(context)
-    if button:  # empty keeps the config file's follow_button
-        overrides['follow_button'] = int(button)
+    overrides['estop_service'] = LaunchConfiguration('estop_service').perform(context)
+    for name in ('follow_button', 'navigation_button'):
+        button = LaunchConfiguration(name).perform(context)
+        if button:  # empty keeps the config file's button mapping
+            overrides[name] = int(button)
     return [Node(package='gamepad_teleop', executable='gamepad_teleop', name='gamepad_teleop',
                  output='screen', parameters=[LaunchConfiguration('config'), overrides])]
 
@@ -27,6 +29,8 @@ def generate_launch_description():
         # Navigation entry: follow_button:=3 follow_mode:=NAVIGATION makes deadman+Y ask the
         # navigation runtime for NAVIGATION instead of the demo's FOLLOW.
         DeclareLaunchArgument('follow_button', default_value=''),
+        DeclareLaunchArgument('navigation_button', default_value=''),
+        DeclareLaunchArgument('estop_service', default_value='/control/estop'),
         DeclareLaunchArgument('follow_mode', default_value='FOLLOW', choices=['FOLLOW', 'NAVIGATION']),
         DeclareLaunchArgument('high_gear_enabled', default_value='false', choices=['true', 'false']),
         # joy_node republishes the current state at this rate, so a silent pad still looks fresh

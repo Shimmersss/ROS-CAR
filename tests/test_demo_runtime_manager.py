@@ -123,7 +123,7 @@ try:
  old=TwistStamped();old.header.stamp=probe.get_clock().now().to_msg();old.header.frame_id='base_link';old.twist.linear.x=.2
  result=call('/robot/set_mode',SetRuntimeMode,SetRuntimeMode.Request(mode='ROS_CONTROL'))
  assert result.success,result.detail
- assert not Module.current.active()
+ assert Module.current.active() and manager.module_name == 'PERCEPTION'
  manual.publish(old);time.sleep(.1);assert vel[-1].linear.x==0.,'pre-authorization input must not be replayed'
  m=TwistStamped();m.header.stamp=probe.get_clock().now().to_msg();m.header.frame_id='base_link';m.twist.linear.x=.1;m.twist.angular.z=1.
  manual.publish(m);until(lambda:vel[-1].linear.x>0)

@@ -15,13 +15,9 @@ DEMO_GAMEPAD="${DEMO_GAMEPAD:-false}"
 [[ "$DEMO_GAMEPAD" == true || "$DEMO_GAMEPAD" == false ]] || { echo 'DEMO_GAMEPAD must be true/false' >&2; exit 2; }
 DEMO_GAMEPAD_HIGH_GEAR="${DEMO_GAMEPAD_HIGH_GEAR:-false}"
 [[ "$DEMO_GAMEPAD_HIGH_GEAR" == true || "$DEMO_GAMEPAD_HIGH_GEAR" == false ]] || { echo 'DEMO_GAMEPAD_HIGH_GEAR must be true/false' >&2; exit 2; }
-manual_forward=0.2
-manual_reverse=0.2
 if [[ "$DEMO_GAMEPAD_HIGH_GEAR" == true ]]; then
   [[ "$DEMO_GAMEPAD" == true ]] || { echo 'High gear requires DEMO_GAMEPAD=true' >&2; exit 2; }
-  manual_forward=0.50
-  manual_reverse=0.30
-  export CHASSIS_MAX_LINEAR_MPS="$manual_forward"
+  export CHASSIS_MAX_LINEAR_MPS=0.50
 fi
 [[ "${GAMEPAD_DEVICE_ID:-0}" =~ ^[0-9]+$ ]] || { echo 'GAMEPAD_DEVICE_ID must be a non-negative integer' >&2; exit 2; }
 PIDS=()
@@ -49,10 +45,11 @@ start chassis bash "$ROOT/scripts/run_chassis_io.sh"
 start voice bash "$ROOT/scripts/run_voice_assistant.sh" with_motion_adapter:=false voice_estop_enabled:=false enable_speech_action:=true
 start speech ros2 launch roscar_api speech_api.launch.py with_announcements:=true
 start manager ros2 run demo_motion runtime_manager --ros-args -p project_root:="$ROOT" \
-  -p manual_max_linear_mps:="$manual_forward" -p manual_max_reverse_mps:="$manual_reverse"
+  -p nav_min_turn_radius_m:="${NAV_MIN_TURN_RADIUS_M:-0.4}"
 if [[ "$DEMO_GAMEPAD" == true ]]; then
   # Gamepad -> /robot/set_mode ROS_CONTROL + /robot/cmd_vel; LB+START to drive, B stop, BACK ESTOP.
   setsid ros2 launch gamepad_teleop gamepad.launch.py device_id:="${GAMEPAD_DEVICE_ID:-0}" \
+    follow_button:=2 navigation_button:=3 estop_service:=/robot/estop \
     high_gear_enabled:="$DEMO_GAMEPAD_HIGH_GEAR" \
     >"$ROOT/artifacts/demo-runtime/gamepad.log" 2>&1 &
   OPTIONAL+=("$!")

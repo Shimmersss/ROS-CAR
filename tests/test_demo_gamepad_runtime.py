@@ -68,8 +68,7 @@ class InProcessGuard:
 
 
 with patch('demo_motion.runtime_node.ModuleOwner', Module), patch('demo_motion.runtime_node.GuardOwner', InProcessGuard):
-    manager = RuntimeManager(parameter_overrides=params(project_root=str(Path(__file__).parents[1]),
-        manual_max_linear_mps=.5, manual_max_reverse_mps=.3))
+    manager = RuntimeManager(parameter_overrides=params(project_root=str(Path(__file__).parents[1])))
 executor.add_node(manager)
 pad = GamepadTeleop(parameter_overrides=params(high_gear_enabled=True)); executor.add_node(pad)
 spin_thread = threading.Thread(target=executor.spin, daemon=True)

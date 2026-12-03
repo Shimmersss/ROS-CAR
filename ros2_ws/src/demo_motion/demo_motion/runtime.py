@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 
 MODES = frozenset(('IDLE', 'FOLLOW', 'PERCEPTION', 'ROS_CONTROL', 'RELATIVE',
-                   'FACE', 'FACE_UPLOAD', 'PCB', 'HELMET', 'TONGUE'))
+                   'NAVIGATION', 'FACE', 'FACE_UPLOAD', 'PCB', 'HELMET', 'TONGUE'))
 CAPTURE_MODES = frozenset(('FACE', 'FACE_UPLOAD', 'PCB', 'HELMET', 'TONGUE'))
 # The navigation entry has no camera modules: gamepad driving or map-goal navigation only.
 NAV_MODES = frozenset(('IDLE', 'ROS_CONTROL', 'NAVIGATION'))

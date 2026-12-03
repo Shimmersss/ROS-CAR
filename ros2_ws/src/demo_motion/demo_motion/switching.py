@@ -1,14 +1,13 @@
-"""Follow/navigation switching policy for the demo runtime (FRAMEWORK, not yet wired in).
+"""Follow/navigation switching policy for the demo runtime .
 
 Pure planning only: no ROS, systemd or process calls. The runtime manager is expected to
-execute the returned steps in order (see docs/demo/导航跟随双切换设计.md). Until that
-integration lands, runtime_node keeps rejecting NAVIGATION through validate_mode().
+execute the returned steps in order (see docs/demo/导航跟随双切换设计.md).
 
 Model
 - module: the single on-demand heavy process group (one systemd unit, as today).
   PERCEPTION = camera + Pose/ReID (FOLLOW and PERCEPTION modes), NAVIGATION = MID360 +
   Point-LIO + Nav2 (no camera), plus the existing RELATIVE and capture modules.
-- guard profile: the one motion_guard process. 'camera' is today's resident follow guard
+- guard profile: the one motion_guard process. 'camera' is the follow guard
   (no scan); 'lidar' is the navigation guard (MID360 scan envelope, navigation safety profile).
   Exactly one guard runs; changing the profile means stopping one guard and starting the other.
 - source: who may feed the velocity gateway: follow / navigation / manual / relative / none.
@@ -20,7 +19,6 @@ and owner tracking survive, and LB+X / LB+Y hand back to FOLLOW / NAVIGATION.
 from dataclasses import dataclass
 from .runtime import MODES, CAPTURE_MODES
 
-SWITCH_MODES = MODES | {'NAVIGATION'}
 MODULE_FOR_MODE = {'FOLLOW': 'PERCEPTION', 'PERCEPTION': 'PERCEPTION', 'NAVIGATION': 'NAVIGATION',
                    'RELATIVE': 'RELATIVE', **{m: m for m in CAPTURE_MODES}}
 # Modules a gamepad takeover leaves running. Capture and RELATIVE hold task leases or their
@@ -46,7 +44,7 @@ class Plan:
     steps: tuple
 
 
-def plan(current_module, target_mode, *, stop=False):
+def plan(current_module, target_mode, *, stop=False, current_guard=None):
     """Steps from the running module to target_mode.
 
     current_module: the module now running (None when none). stop=True plans a plain stop:
@@ -55,7 +53,7 @@ def plan(current_module, target_mode, *, stop=False):
     'stop_guard' always precedes 'start_guard', and the module that needs the new guard starts
     after it, so two guards never run together.
     """
-    if target_mode not in SWITCH_MODES:
+    if target_mode not in MODES:
         raise ValueError('unknown_mode')
     if current_module is not None and current_module not in set(MODULE_FOR_MODE.values()):
         raise ValueError('unknown_module')
@@ -70,7 +68,10 @@ def plan(current_module, target_mode, *, stop=False):
     steps = ['zero_and_stop']
     if module != current_module and current_module is not None:
         steps.append('stop_module')
-    old_guard, new_guard = guard_profile(current_module), guard_profile(module)
+    if current_guard not in (None, 'camera', 'lidar'):
+        raise ValueError('unknown_guard_profile')
+    old_guard = current_guard or guard_profile(current_module)
+    new_guard = guard_profile(module)
     if new_guard != old_guard:
         steps += ['stop_guard', 'start_guard:'+new_guard]
     if module != current_module and module is not None:
