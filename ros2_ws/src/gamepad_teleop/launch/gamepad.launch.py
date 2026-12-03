@@ -9,7 +9,8 @@ from launch_ros.actions import Node
 
 
 def teleop(context):
-    overrides = {'follow_mode': LaunchConfiguration('follow_mode').perform(context)}
+    overrides = {'follow_mode': LaunchConfiguration('follow_mode').perform(context),
+                 'high_gear_enabled': LaunchConfiguration('high_gear_enabled').perform(context) == 'true'}
     button = LaunchConfiguration('follow_button').perform(context)
     if button:  # empty keeps the config file's follow_button
         overrides['follow_button'] = int(button)
@@ -27,6 +28,7 @@ def generate_launch_description():
         # navigation runtime for NAVIGATION instead of the demo's FOLLOW.
         DeclareLaunchArgument('follow_button', default_value=''),
         DeclareLaunchArgument('follow_mode', default_value='FOLLOW', choices=['FOLLOW', 'NAVIGATION']),
+        DeclareLaunchArgument('high_gear_enabled', default_value='false', choices=['true', 'false']),
         # joy_node republishes the current state at this rate, so a silent pad still looks fresh
         # while connected; unplugging stops /joy and the teleop node stops TELEOP.
         Node(package='joy', executable='joy_node', name='joy_node', output='screen',

@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import time
 import threading
-from dataclasses import fields
+from dataclasses import fields, replace
 import signal
 import rclpy
 from rclpy.signals import SignalHandlerOptions
@@ -57,6 +57,7 @@ class MotionGuard(Node):
                         radar_required=False, auto_arm=False, target_grace_s=0., target_auto_recover=False,
                         pause_on_fall=False, fall_resume_s=3., fall_alarm_timeout_s=.5,
                         emergency_kws_required=True,
+                        external_max_linear_mps=0., external_max_reverse_mps=0.,
                         emergency_health_timeout_s=0.5, allow_legacy_arm=False, estop_latch_path=str(Path(
                             os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'roscar/estop.json'))
         defaults.update(vars(SafetyConfig()))
@@ -64,6 +65,11 @@ class MotionGuard(Node):
             self.declare_parameter(key, value, ParameterDescriptor(read_only=True))
         self.cfg = {key:self.get_parameter(key).value for key in defaults}
         self.safety = SafetyConfig(**{f.name:self.cfg[f.name] for f in fields(SafetyConfig)})
+        external_linear = self.cfg['external_max_linear_mps']
+        external_reverse = self.cfg['external_max_reverse_mps']
+        self.external_safety = replace(
+            self.safety, max_linear_mps=external_linear or self.safety.max_linear_mps,
+            max_reverse_mps=external_reverse or self.safety.max_reverse_mps)
         if self.cfg['expected_source'] not in ('astra','yolo','red_object'):
             raise ValueError('Select a real supported target source')
         if not all(self.cfg[k] for k in ('base_frame','scan_frame','target_frame')):
@@ -289,11 +295,12 @@ class MotionGuard(Node):
                     self.safety.target_timeout_s,target.source,self.cfg['expected_source'])):
             return False,'target_invalid',0.,0.
         t=request.twist
+        safety = self.external_safety if self.command_mode == 'EXTERNAL' else self.safety
         values=(t.linear.x,t.linear.y,t.linear.z,t.angular.x,t.angular.y,t.angular.z)
         if (request.header.frame_id != self.cfg['base_frame'] or not all(map(math.isfinite,values))
                 or any(x!=0 for x in (t.linear.y,t.linear.z,t.angular.x,t.angular.y))
-                or not -self.safety.max_reverse_mps <= t.linear.x <= self.safety.max_linear_mps
-                or abs(t.angular.z)>self.safety.max_angular_rps):
+                or not -safety.max_reverse_mps <= t.linear.x <= safety.max_linear_mps
+                or abs(t.angular.z)>safety.max_angular_rps):
             return False,'invalid_velocity_request',0.,0.
         if not self.cfg['radar_required']:
             return True,'ready_without_radar',t.linear.x,t.angular.z
@@ -308,7 +315,7 @@ class MotionGuard(Node):
                     or abs(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w-1)>1e-4):
                 return False,'nonplanar_or_invalid_tf',0.,0.
             yaw=2*math.atan2(q.z,q.w)
-            clear,reason=clearance(self.scan,(xyz.x,xyz.y,yaw),t.linear.x,t.angular.z,self.safety)
+            clear,reason=clearance(self.scan,(xyz.x,xyz.y,yaw),t.linear.x,t.angular.z,safety)
             return clear,reason,t.linear.x,t.angular.z
         except TransformException:
             return False,'tf_unavailable_at_scan_time',0.,0.

@@ -13,6 +13,16 @@ for device in "$SERIAL_PORT" /dev/wheeltec_mic; do
 done
 DEMO_GAMEPAD="${DEMO_GAMEPAD:-false}"
 [[ "$DEMO_GAMEPAD" == true || "$DEMO_GAMEPAD" == false ]] || { echo 'DEMO_GAMEPAD must be true/false' >&2; exit 2; }
+DEMO_GAMEPAD_HIGH_GEAR="${DEMO_GAMEPAD_HIGH_GEAR:-false}"
+[[ "$DEMO_GAMEPAD_HIGH_GEAR" == true || "$DEMO_GAMEPAD_HIGH_GEAR" == false ]] || { echo 'DEMO_GAMEPAD_HIGH_GEAR must be true/false' >&2; exit 2; }
+manual_forward=0.2
+manual_reverse=0.2
+if [[ "$DEMO_GAMEPAD_HIGH_GEAR" == true ]]; then
+  [[ "$DEMO_GAMEPAD" == true ]] || { echo 'High gear requires DEMO_GAMEPAD=true' >&2; exit 2; }
+  manual_forward=0.50
+  manual_reverse=0.30
+  export CHASSIS_MAX_LINEAR_MPS="$manual_forward"
+fi
 [[ "${GAMEPAD_DEVICE_ID:-0}" =~ ^[0-9]+$ ]] || { echo 'GAMEPAD_DEVICE_ID must be a non-negative integer' >&2; exit 2; }
 PIDS=()
 OPTIONAL=()  # stopped with the core, but their exit does not restart it
@@ -41,13 +51,16 @@ start guard ros2 launch motion_guard follow.launch.py \
   pause_on_fall:=true fall_resume_s:=3.0 target_grace_s:=0.6 emergency_kws_required:=false \
   geometry_confirmed:="${FOLLOW_GEOMETRY_CONFIRMED:-false}" mount_calibrated:="${FOLLOW_MOUNT_CALIBRATED:-false}" \
   stopping_model_confirmed:="${FOLLOW_STOPPING_MODEL_CONFIRMED:-false}" \
+  external_max_linear_mps:="$manual_forward" external_max_reverse_mps:="$manual_reverse" \
   target_distance_m:=1.3 max_linear_mps:=0.2 distance_gain:=1.0 bearing_gain:=1.6 ackermann:=true min_turn_radius_m:=0.4
 start voice bash "$ROOT/scripts/run_voice_assistant.sh" with_motion_adapter:=false voice_estop_enabled:=false enable_speech_action:=true
 start speech ros2 launch roscar_api speech_api.launch.py with_announcements:=true
-start manager ros2 run demo_motion runtime_manager --ros-args -p project_root:="$ROOT"
+start manager ros2 run demo_motion runtime_manager --ros-args -p project_root:="$ROOT" \
+  -p manual_max_linear_mps:="$manual_forward" -p manual_max_reverse_mps:="$manual_reverse"
 if [[ "$DEMO_GAMEPAD" == true ]]; then
   # Gamepad -> /robot/set_mode ROS_CONTROL + /robot/cmd_vel; LB+START to drive, B stop, BACK ESTOP.
   setsid ros2 launch gamepad_teleop gamepad.launch.py device_id:="${GAMEPAD_DEVICE_ID:-0}" \
+    high_gear_enabled:="$DEMO_GAMEPAD_HIGH_GEAR" \
     >"$ROOT/artifacts/demo-runtime/gamepad.log" 2>&1 &
   OPTIONAL+=("$!")
 fi

@@ -1,5 +1,6 @@
 """Resident demo facade: one heavy mode, one velocity gateway, voice stays resident."""
 import json
+import math
 import threading
 import time
 from pathlib import Path
@@ -9,6 +10,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.clock import Clock, ClockType
+from rcl_interfaces.msg import ParameterDescriptor
 from geometry_msgs.msg import TwistStamped
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
@@ -28,6 +30,12 @@ class RuntimeManager(Node):
     def __init__(self, **kwargs):
         super().__init__('demo_runtime_manager', **kwargs)
         self.root = self.declare_parameter('project_root', '').value
+        readonly = ParameterDescriptor(read_only=True)
+        self.manual_max_linear = self.declare_parameter('manual_max_linear_mps', .2, readonly).value
+        self.manual_max_reverse = self.declare_parameter('manual_max_reverse_mps', .2, readonly).value
+        if not all(math.isfinite(limit) and 0. < limit <= .5
+                   for limit in (self.manual_max_linear, self.manual_max_reverse)):
+            raise ValueError('Manual speed limits must be finite and within (0, 0.5] m/s')
         self.module = ModuleOwner(self.root)
         self.mode, self.phase, self.detail = 'IDLE', 'BOOTING', ''
         self.control, self.control_at = {}, 0.
@@ -348,7 +356,9 @@ class RuntimeManager(Node):
                 t = message.twist
                 age = self.get_clock().now().nanoseconds*1e-9-(message.header.stamp.sec+message.header.stamp.nanosec*1e-9)
                 output.twist.linear.x, output.twist.angular.z = manual_command(
-                    (t.linear.x, t.linear.y, t.linear.z, t.angular.x, t.angular.y, t.angular.z), age, message.header.frame_id)
+                    (t.linear.x, t.linear.y, t.linear.z, t.angular.x, t.angular.y, t.angular.z),
+                    age, message.header.frame_id, max_linear=self.manual_max_linear,
+                    max_reverse=self.manual_max_reverse)
             self.external_pub.publish(output)
         self.state_pub.publish(String(data=json.dumps(dict(mode=self.mode, phase=self.phase,
                                     detail=self.detail, generation=self.sequence, recording=False))))

@@ -13,4 +13,5 @@ exec ros2 run turn_on_wheeltec_robot wheeltec_robot_node --ros-args \
   -p serial_baud_rate:="${SERIAL_BAUD_RATE:-115200}" \
   -p car_mode:="$CAR_MODE" \
   -p command_timeout_s:=0.5 -p feedback_timeout_s:=0.5 \
+  -p serial_tx_trace:="${CHASSIS_SERIAL_TX_TRACE:-false}" \
   -p max_linear_mps:="${CHASSIS_MAX_LINEAR_MPS:-0.2}" -p max_angular_rps:=0.5

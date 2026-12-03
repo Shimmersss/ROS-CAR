@@ -117,16 +117,32 @@ void turn_on_robot::SendVelocity(double x, double y, double yaw)
 {
   uint8_t frame[SEND_DATA_SIZE] = {FRAME_HEADER, 0, 0, 0, 0, 0, 0, 0, 0, 0, FRAME_TAIL};
   const double values[3] = {x, y, yaw};
+  int16_t wire_values[3];
   for (int i = 0; i < 3; ++i) {
     const double limit = i == 2 ? max_angular_ : max_linear_;
     const int16_t value = static_cast<int16_t>(std::round(
         std::max(-limit, std::min(limit, values[i])) * 1000.0));
+    wire_values[i] = value;
     frame[3+2*i] = (static_cast<uint16_t>(value) >> 8) & 0xff;
     frame[4+2*i] = static_cast<uint16_t>(value) & 0xff;
   }
   frame[9] = Calculate_BCC(frame, 9);
   if (Stm32_Serial.write(frame, sizeof(frame)) != sizeof(frame)) {
     throw std::runtime_error("Incomplete serial command write");
+  }
+  if (serial_tx_publisher_) {
+    try {
+      geometry_msgs::msg::TwistStamped trace;
+      trace.header.stamp = this->now();
+      trace.header.frame_id = robot_frame_id;
+      trace.twist.linear.x = wire_values[0] / 1000.0;
+      trace.twist.linear.y = wire_values[1] / 1000.0;
+      trace.twist.angular.z = wire_values[2] / 1000.0;
+      serial_tx_publisher_->publish(trace);
+    } catch (const std::exception &e) {
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000,
+                          "Serial write trace dropped: %s", e.what());
+    }
   }
 }
 
@@ -788,6 +804,10 @@ turn_on_robot::turn_on_robot():rclcpp::Node ("wheeltec_robot")
   feedback_timeout_s_ = declare_parameter<double>("feedback_timeout_s", 0.5);
   max_linear_ = declare_parameter<double>("max_linear_mps", 0.2);
   max_angular_ = declare_parameter<double>("max_angular_rps", 0.5);
+  if (declare_parameter<bool>("serial_tx_trace", false)) {
+    serial_tx_publisher_ = create_publisher<geometry_msgs::msg::TwistStamped>(
+        "/chassis/serial_tx", rclcpp::QoS(5).best_effort());
+  }
   if (car_mode.empty() || usart_port_name.empty() || serial_baud_rate <= 0)
     throw std::invalid_argument("Explicit car_mode and valid serial configuration required");
   for (auto value : {command_timeout_s_, feedback_timeout_s_, max_linear_, max_angular_})

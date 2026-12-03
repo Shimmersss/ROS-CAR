@@ -28,13 +28,14 @@ def validate_mode(mode, target_id=''):
     return mode
 
 
-def manual_command(values, age, frame, max_linear=.2, max_angular=.5, radius=.4):
+def manual_command(values, age, frame, max_linear=.2, max_angular=.5, radius=.4, *, max_reverse=None):
     """Reject unsupported axes, stale/NaN input; Ackermann yaw requires translation."""
     if (frame != 'base_link' or not math.isfinite(age) or not 0 <= age <= .2 or
             not all(math.isfinite(v) for v in values) or
             any(v != 0 for v in (values[1], values[2], values[3], values[4]))):
         return 0., 0.
-    v = max(-max_linear, min(max_linear, values[0]))
+    reverse = max_linear if max_reverse is None else max_reverse
+    v = max(-reverse, min(max_linear, values[0]))
     bound = min(max_angular, abs(v)/radius)
     return v, max(-bound, min(bound, values[5]))
 

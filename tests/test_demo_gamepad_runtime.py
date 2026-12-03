@@ -47,12 +47,14 @@ tmp = tempfile.TemporaryDirectory()
 params = lambda **kw: [Parameter(k, value=v) for k, v in kw.items()]
 guard = MotionGuard(parameter_overrides=params(motion_enabled=True, geometry_confirmed=True, mount_calibrated=True,
     stopping_model_confirmed=True, emergency_kws_required=False, radar_required=False, expected_source='yolo',
-    target_frame='camera_color_optical_frame', command_mode='IDLE', estop_latch_path=tmp.name + '/latch.json'))
+    target_frame='camera_color_optical_frame', command_mode='IDLE', estop_latch_path=tmp.name + '/latch.json',
+    external_max_linear_mps=.5, external_max_reverse_mps=.3))
 executor.add_node(guard)
 with patch('demo_motion.runtime_node.ModuleOwner', Module):
-    manager = RuntimeManager(parameter_overrides=params(project_root=str(Path(__file__).parents[1])))
+    manager = RuntimeManager(parameter_overrides=params(project_root=str(Path(__file__).parents[1]),
+        manual_max_linear_mps=.5, manual_max_reverse_mps=.3))
 executor.add_node(manager)
-pad = GamepadTeleop(); executor.add_node(pad)
+pad = GamepadTeleop(parameter_overrides=params(high_gear_enabled=True)); executor.add_node(pad)
 spin_thread = threading.Thread(target=executor.spin, daemon=True)
 spin_thread.start()
 vel = []; probe.create_subscription(Twist, '/cmd_vel', vel.append, 10)
@@ -71,7 +73,7 @@ def joy_loop():  # joy_node autorepeats at 20 Hz while the pad is connected
 
 joy_thread = threading.Thread(target=joy_loop, daemon=True)
 joy_thread.start()
-LB, START, B, BACK = 4, 7, 1, 6
+LB, RB, START, B, BACK = 4, 5, 7, 1, 6
 
 
 def press(*held, linear=0., steer=0.):
@@ -113,6 +115,16 @@ try:
     press(LB, linear=1., steer=1.)
     until(lambda: vel[-1].angular.z > .1)
     assert vel[-1].angular.z <= vel[-1].linear.x / .4 + 1e-6
+    press(LB, RB, linear=1.)
+    assert not pad.logic.high_gear
+    press(LB); press(LB, RB); press(LB)
+    assert pad.logic.high_gear
+    press(LB, linear=1.)
+    until(lambda: vel[-1].linear.x == .5)
+    press(LB)
+    until(lambda: vel[-1].linear.x == 0.)
+    press(LB, linear=-1.)
+    until(lambda: vel[-1].linear.x == -.3)
     press(linear=1., steer=1.)  # deadman released
     until(lambda: vel[-1].linear.x == 0. and vel[-1].angular.z == 0., 1.)
     assert manager.mode == 'ROS_CONTROL' and guard.authority.state == 'ARMED_MANUAL'
@@ -121,7 +133,9 @@ try:
     until(lambda: manager.phase == 'IDLE' and guard.authority.state == 'DISARMED')
     until(lambda: producers() == 0)
 
-    arm(); press(LB, linear=1.)
+    arm()
+    assert not pad.logic.high_gear and guard.safety.max_linear_mps == .2
+    press(LB, linear=1.)
     until(lambda: vel[-1].linear.x > 0)
     pad_state['on'] = False  # unplugged: /joy stops
     until(lambda: manager.phase == 'IDLE' and producers() == 0, 3.)

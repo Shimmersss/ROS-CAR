@@ -68,7 +68,7 @@ ros2 service call /robot/set_mode demo_interfaces/srv/SetRuntimeMode '{mode: ROS
 
 ## 3. ROS 前进、后退与转向
 
-`ROS_CONTROL` 下发布 `/robot/cmd_vel`，类型 `geometry_msgs/msg/TwistStamped`，`header.frame_id=base_link`，时间戳必须是当前 ROS 时间。推荐 20 Hz 持续发送；输入超过 0.2 秒未更新、未来/过期时间戳、不支持轴、NaN 均输出零。退出再进入不复用旧请求。正 linear.x 前进，负值后退；正 angular.z 左转，负值右转。仅支持 linear.x/angular.z，最大 ±0.2 m/s、±0.5 rad/s，并按 `|w| <= |v| / 0.4` 限制转弯；零车速不原地转向。
+`ROS_CONTROL` 下发布 `/robot/cmd_vel`，类型 `geometry_msgs/msg/TwistStamped`，`header.frame_id=base_link`，时间戳必须是当前 ROS 时间。推荐 20 Hz 持续发送；输入超过 0.2 秒未更新、未来/过期时间戳、不支持轴、NaN 均输出零。退出再进入不复用旧请求。正 linear.x 前进，负值后退，正 angular.z 左转，负值右转。仅支持 linear.x/angular.z，默认线速度上限 ±0.20 m/s，显式启用手柄高档配置时为 +0.50 / −0.30 m/s。角速度限 ±0.50 rad/s，并按 `|w| <= |v| / 0.4` 限制转弯，零车速不原地转向。
 
 ```bash
 # 在 ROS_CONTROL 成功后，示例：低速前进；Ctrl-C 停止发布后会制动
@@ -103,8 +103,9 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 | 操作（Xbox 布局） | 作用 |
 |---|---|
 | 按住 LB + 按 START（两摇杆回中） | `/robot/set_mode ROS_CONTROL`，成功后才可驾驶 |
-| 按住 LB + 左摇杆上下 | 前进/后退，手柄上限 0.15 / 0.10 m/s（调度器再限 0.2） |
-| 按住 LB + 右摇杆左右 | 按曲率转向，满舵对应 0.4 m 半径；车速为零时不转 |
+| 按住 LB + 左摇杆上下 | 前进/后退，低档 0.15 / 0.10 m/s，高档 0.50 / 0.30 m/s |
+| 按住 LB + 点按 RB（两摇杆回中） | 已接管且启用高档配置时切换低档/高档，每次接管从低档开始 |
+| 按住 LB + 右摇杆左右 | 按曲率转向，最小半径 0.4 m、角速度上限 0.50 rad/s，车速为零时不转 |
 | 松开 LB | 立即输出零，保持 ROS_CONTROL |
 | B | `/robot/stop`，可停任何模式（含 FOLLOW） |
 | BACK | `/control/estop` 锁存急停；手柄不提供复位，用 `/control/reset_estop` |
@@ -119,11 +120,19 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 
 其他 demo 部署默认关闭手柄。完成安装并停止任何临时手柄节点后，可在私有 `robot.env` 显式设置 `DEMO_GAMEPAD=true`（可选 `GAMEPAD_DEVICE_ID`）并重启服务。重启会短暂中断语音、底盘和调度器。手柄由 `run_demo_runtime.sh` 作为可选模块启动，日志在 `artifacts/demo-runtime/gamepad.log`，手柄进程退出不会重启底盘或语音。
 
+当前板端已显式开启 `DEMO_GAMEPAD_HIGH_GEAR=true`。此开关同时应用调度器与 guard 的手动限速和串口上限。FOLLOW 和相对运动各自仍限 0.20 m/s。档位变化记录到 `gamepad.log`，高档的实车速度、制动距离和换向表现需单独验收。
+
 在核心已运行、工作区已安装该包且没有其他手柄实例时，也可单独启动：
 
 ```bash
 ros2 launch gamepad_teleop gamepad.launch.py device_id:=0
 ```
+
+### 3.2 底盘串口写帧诊断
+
+板端入口可设置 `CHASSIS_SERIAL_TX_TRACE=true` 并重启服务，开启只读话题 `/chassis/serial_tx`。默认关闭。消息为 `geometry_msgs/msg/TwistStamped`，订阅使用 best-effort。时间戳在串口驱动返回整帧写成功后生成，速度为帧内经过限幅和量化的实际值，含看门狗发出的零速帧。该时间戳表示本机写入完成，下位机接收、执行和车轮起转仍需另外观测。
+
+排查遥控延迟时同步采集 `/joy`、`/cmd_vel`、`/chassis/serial_tx` 和 `/odom`。视频尽量同框拍到左摇杆和一个驱动轮，用摇杆开始拨动的画面对齐 ROS 的输入变化。静止起步和未停稳换向分开记录。
 
 ## 4. 按距离与角度执行动作
 

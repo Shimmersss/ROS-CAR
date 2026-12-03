@@ -14,9 +14,11 @@
     stop_button: 1          # B: /robot/stop (stops any demo mode, including FOLLOW)
     estop_button: 6         # BACK: /control/estop (latched; reset with /control/reset_estop)
     follow_button: -1       # e.g. 3 (Y) with LB held asks for FOLLOW; -1 = disabled
-    # Gamepad ceilings; the runtime still clamps to 0.2 m/s, 0.5 rad/s and |w| <= |v| / 0.4.
+    gear_button: 5          # RB with LB held and centered sticks, when explicitly enabled
     max_linear_mps: 0.15
     max_reverse_mps: 0.10
+    high_linear_mps: 0.50
+    high_reverse_mps: 0.30
     max_angular_rps: 0.5
     min_turn_radius_m: 0.4  # full right stick = tightest arc; no speed = no turn (Ackermann)
     linear_accel_mps2: 0.4

@@ -86,7 +86,8 @@ class GamepadTeleop(Node):
             self.state, self.state_at = {}, -math.inf
 
     def on_joy(self, message):
-        for event in self.logic.update(message.axes, message.buttons, time.monotonic()):
+        now = time.monotonic()
+        for event in self.logic.update(message.axes, message.buttons, now):
             if event == 'ESTOP':
                 self.release('ESTOP')
                 self.call(self.estop_client, Trigger.Request(), 'ESTOP')
@@ -98,6 +99,9 @@ class GamepadTeleop(Node):
             elif event == 'FOLLOW':
                 self.release(self.follow_mode)
                 self.request_mode(self.follow_mode)
+            elif event == 'GEAR' and self.owning and self.active(now):
+                self.logic.high_gear = not self.logic.high_gear
+                self.get_logger().info('Gamepad gear: ' + ('high' if self.logic.high_gear else 'low'))
 
     # --- runtime state ----------------------------------------------------------------------
     def runtime(self, now):
@@ -135,6 +139,7 @@ class GamepadTeleop(Node):
                 self.release('set_mode unavailable')
 
     def take(self):
+        self.logic.high_gear = False
         self.logic.reset_output()
         if self.pub is None:
             self.pub = self.create_publisher(TwistStamped, self.topic, 1)
@@ -147,6 +152,7 @@ class GamepadTeleop(Node):
             self.pub = None
             self.get_logger().info(f'Released {self.topic} ({reason})')
         self.owning = False
+        self.logic.high_gear = False
         self.logic.reset_output()
 
     # --- service helper -------------------------------------------------------------------

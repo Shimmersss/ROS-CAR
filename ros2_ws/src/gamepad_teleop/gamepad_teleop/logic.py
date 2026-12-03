@@ -23,8 +23,12 @@ class GamepadConfig:
     stop_button: int = 1
     estop_button: int = 6
     follow_button: int = -1  # -1 disables; deadman+button asks the runtime for FOLLOW
+    high_gear_enabled: bool = False
+    gear_button: int = 5  # RB toggles the gear, with LB held and both sticks centered
     max_linear_mps: float = 0.15
     max_reverse_mps: float = 0.10
+    high_linear_mps: float = 0.50
+    high_reverse_mps: float = 0.30
     max_angular_rps: float = 0.5
     min_turn_radius_m: float = 0.4  # full stick = this radius; |w| <= |v| / radius
     linear_accel_mps2: float = 0.4  # speed-up slew only; any decrease is immediate
@@ -40,9 +44,14 @@ class GamepadConfig:
         buttons = [self.deadman_button, self.arm_button, self.stop_button, self.estop_button]
         if self.follow_button >= 0:
             buttons.append(self.follow_button)
+        if self.high_gear_enabled:
+            if self.gear_button < 0:
+                raise ValueError('gear_button must be a valid index')
+            buttons.append(self.gear_button)
         if len(set(buttons)) != len(buttons):
             raise ValueError('Each gamepad function needs its own button')
-        values = [self.deadzone, self.max_linear_mps, self.max_reverse_mps, self.max_angular_rps,
+        values = [self.deadzone, self.max_linear_mps, self.max_reverse_mps,
+                  self.high_linear_mps, self.high_reverse_mps, self.max_angular_rps,
                   self.min_turn_radius_m, self.linear_accel_mps2, self.angular_accel_rps2, self.joy_timeout_s]
         if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
             raise ValueError('Gamepad limits must be finite numbers')
@@ -52,6 +61,9 @@ class GamepadConfig:
             raise ValueError('Speed limits must be non-negative')
         if self.max_linear_mps > 0.5 or self.max_reverse_mps > 0.5 or self.max_angular_rps > 1.0:
             raise ValueError('Gamepad limits above 0.5 m/s or 1.0 rad/s need a separate review')
+        if self.high_gear_enabled and not (self.max_linear_mps <= self.high_linear_mps <= 0.5
+                                          and self.max_reverse_mps <= self.high_reverse_mps <= 0.5):
+            raise ValueError('High gear limits must be between the low gear limits and 0.5 m/s')
         if not 0.2 <= self.min_turn_radius_m <= 5.0:
             raise ValueError('min_turn_radius_m must be within [0.2, 5] metres')
         if self.linear_accel_mps2 <= 0 or self.angular_accel_rps2 <= 0:
@@ -88,11 +100,9 @@ def slew(previous, target, rate, dt):
 class TeleopLogic:
     """Feed every /joy sample to update(); call velocity() at the publish rate."""
 
-    EVENTS = ('ESTOP', 'STOP', 'ARM', 'FOLLOW')
-
     def __init__(self, config):
         self.cfg = config.validate()
-        self.limits = (config.max_linear_mps, config.max_reverse_mps, config.max_angular_rps)
+        self.high_gear = False
         self.axes, self.buttons = (), ()
         self.joy_at = -math.inf
         self.valid = False
@@ -110,7 +120,8 @@ class TeleopLogic:
         cfg = self.cfg
         needed_axes = max(cfg.axis_linear, cfg.axis_angular)
         needed_buttons = max(cfg.deadman_button, cfg.arm_button, cfg.stop_button,
-                             cfg.estop_button, cfg.follow_button)
+                             cfg.estop_button, cfg.follow_button,
+                             cfg.gear_button if cfg.high_gear_enabled else -1)
         self.valid = (len(axes) > needed_axes and len(buttons) > needed_buttons
                       and all(math.isfinite(a) for a in axes))
         self.joy_at = now
@@ -133,6 +144,8 @@ class TeleopLogic:
             events.append('ARM')
         if deadman and cfg.follow_button >= 0 and cfg.follow_button in rising:
             events.append('FOLLOW')
+        if not events and deadman and cfg.high_gear_enabled and cfg.gear_button in rising and self.sticks_centered():
+            events.append('GEAR')
         if 'ESTOP' in events or 'STOP' in events:
             return [e for e in events if e in ('ESTOP', 'STOP')]
         return events
@@ -153,7 +166,9 @@ class TeleopLogic:
         cfg = self.cfg
         linear = shape(self.axes[cfg.axis_linear], cfg.deadzone) * (-1 if cfg.invert_linear else 1)
         steer = shape(self.axes[cfg.axis_angular], cfg.deadzone) * (-1 if cfg.invert_angular else 1)
-        forward, reverse, turn = self.limits
+        forward = cfg.high_linear_mps if self.high_gear else cfg.max_linear_mps
+        reverse = cfg.high_reverse_mps if self.high_gear else cfg.max_reverse_mps
+        turn = cfg.max_angular_rps
         v = linear * (forward if linear > 0 else reverse)
         # Car-like: stick sets curvature; reversing with the stick left gives w < 0.
         w = v * steer / cfg.min_turn_radius_m

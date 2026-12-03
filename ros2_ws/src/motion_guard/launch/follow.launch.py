@@ -33,6 +33,8 @@ def start(context):
                  parameters=[path,{'pause_on_fall':pause,
                     'fall_resume_s':float(LaunchConfiguration('fall_resume_s').perform(context)),
                     'max_linear_mps':linear,'motion_enabled':motion,'expected_source':source,'target_frame':target_frame,
+                    'external_max_linear_mps':float(LaunchConfiguration('external_max_linear_mps').perform(context)),
+                    'external_max_reverse_mps':float(LaunchConfiguration('external_max_reverse_mps').perform(context)),
                     'radar_required':LaunchConfiguration('radar_required').perform(context)=='true',
                     'auto_arm':auto,
                     # An auto-arming follow entry must start in FOLLOW; otherwise the guard starts IDLE.
@@ -70,6 +72,8 @@ def generate_launch_description():
         DeclareLaunchArgument('performance_enabled',default_value='true',choices=['true','false']),
         DeclareLaunchArgument('target_distance_m',default_value='1.0'),
         DeclareLaunchArgument('max_linear_mps',default_value=''),
+        DeclareLaunchArgument('external_max_linear_mps',default_value='0.0'),
+        DeclareLaunchArgument('external_max_reverse_mps',default_value='0.0'),
         DeclareLaunchArgument('distance_gain',default_value='0.6'),
         DeclareLaunchArgument('bearing_gain',default_value='1.2'),
         DeclareLaunchArgument('ackermann',default_value='false',choices=['true','false']),
