@@ -25,6 +25,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.clock import Clock, ClockType
 from rclpy.time import Time
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos_event import SubscriptionEventCallbacks
 from rcl_interfaces.msg import ParameterDescriptor
 from geometry_msgs.msg import Twist, TwistStamped
 from sensor_msgs.msg import LaserScan
@@ -134,6 +135,16 @@ class MotionGuard(Node):
         self.create_subscription(Bool,'/voice/emergency_healthy',self.on_emergency_health,10)
         # Watchdogs keep running if /clock pauses.
         self.timer = self.create_timer(.05,self.tick,clock=Clock(clock_type=ClockType.STEADY_TIME))
+
+    def create_subscription(self, *args, **kwargs):
+        # rclpy's default incompatible-QoS handler adds a waitable per subscription. Under
+        # Humble Fast DDS, while a subscription's message waits for a free worker, that
+        # waitable keeps waking the executor with nothing ready. The busy spin starves the
+        # GIL, so a 270 ms check stalls request intake and the unchanged watchdog latches a
+        # false request_timeout. The guard (and its TF listener) need no QoS event handlers:
+        # an incompatible publisher still delivers nothing and the input timeouts still stop.
+        kwargs.setdefault('event_callbacks', SubscriptionEventCallbacks(use_default_callbacks=False))
+        return super().create_subscription(*args, **kwargs)
 
     @property
     def command_mode(self):

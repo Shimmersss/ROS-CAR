@@ -1,3 +1,10 @@
+## 2026-12-04：修复 guard 请求调度回归的根因
+
+- 背景：`tests/test_guard_request_scheduling_runtime.py` 在 `roscar-humble-test` 容器里未改动的 main 上也每次失败（FOLLOW 中锁存 `request_timeout`/`request_timestamp`，偶尔授权即被拒），导致 `scripts/test_demo_container.sh` 退出 1。
+- 根因在 motion_guard 的执行器调度，不在超时阈值：rclpy 默认给每个订阅加一个“QoS 不兼容”事件等待对象。Humble Fast DDS（rmw_fastrtps 6.2.10）下，订阅里的消息已派给工作线程但还没被取走时，该事件对象让 `rcl_wait` 立即返回且什么都没就绪，spin 线程空转（270 ms 慢检查期间约 5000 次空唤醒，正常约 21 次），抢占 GIL，空闲工作线程拿不到请求任务，整个进程停顿 0.2–0.5 s，原样保留的 200 ms 请求看门狗随即锁存假故障。用 /proc 线程状态、`sys._current_frames` 与等待集记录逐步确认；另测得 Colima 虚拟机墙钟约每 10 秒回拨约 0.2 s，会让同进程的生产者时间戳落到 guard 的“未来”。
+- 修复：`MotionGuard.create_subscription` 默认不建 QoS 事件处理器（含其 TF 监听订阅），只少一条不兼容 QoS 的告警日志；不兼容的发布者照样收不到消息，输入超时照常停车。超时、时间戳/新鲜度检查、FAULT/ESTOP 锁存和执行器线程数均未改。测试按 `test_demo_nav_follow_switch.py` 的做法，把同进程所有节点的 ROS 时钟换成共享单调时钟，只隔离虚拟机墙钟回拨，guard 的检查本身不变。
+- 验证：容器内 colcon `--packages-up-to demo_motion motion_guard yolo_person_tracker` 构建，`ROS_DOMAIN_ID=222` 连续 5 次通过；仅 guard 修复、测试保持原样也连续 5 次通过。完整的 `scripts/test_demo_container.sh` 退出 0（含本测试、motion_guard 单测与导航/跟随切换等全部合成回归），纯 Python CI 本机通过。均为合成 ROS，非板端或实车验证；板端 guard 也是两线程执行器，修复同样适用，但未在 Jetson 上复测。
+
 ## 2026-12-04：更新 README
 
 - 按用户要求更新 README：PR #34 已合并到 main（`8adb2e7`），开机服务仍为 10-19 部署、新代码只做过板端隔离验证；状态表改为 12-04，新增 Demo 按需入口、手柄、导航、拍照推理行，C 跌倒行补 10-19 现场确认但非系统验收；快速入口加 `run_demo_onboard.sh`，测试补 Demo/导航容器回归，同步示例改为当前 Wi-Fi 地址和隔离目录；目录补 demo_interfaces、demo_motion、gamepad_teleop、mid360_vendor、services。文档索引按接口 / Demo 与导航 / C / 拍照推理 / 语音与舌苔 / 公共重排，补入此前漏登记的 5 份现行文档。`docs/demo/README.md` 同步改为“已合并”。
