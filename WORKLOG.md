@@ -1,3 +1,10 @@
+## 2026-12-04：PR #34 合并后的收尾
+
+- 用户要求处理收尾。PR #35（接口文档集中）合并最新 main 与 `claude/mid360-navigation` 剩余两条导航记录，解决 README、接口目录与本日志的冲突，补入 Codex 的 PR #34 合并记录，修正仍指向旧接口路径的链接；Markdown 相对链接检查与纯 Python CI 通过。
+- PR #35 合并后关闭 PR #33（其提交已经由 #34/#35 进入 main），删除已并入 main 的远端与本地分支（`claude/nav-follow-switch`、`claude/mid360-navigation`、`claude/docs-reorg`、`demo/showcase-20261016`、`codex/5060-inference-service-demo`、`codex/inference-models-demo`），删除前逐个核对为 main 的祖先。
+- Codex 工作区 ROSCAR-mid360-demo（`7cfa334`，已在 main，自 12-03 21:17 起无改动、无进程占用）的 `artifacts/` 38 个验证日志并入本工作区 `artifacts/`，同名不同内容的 `demo-validation/acceptance.log` 另存为 `acceptance.from-mid360-demo.log`，随后移除该工作区。本地只剩 ROSCAR 一个工作区，停在 main。
+- 板端仍待办：切换 `ROSCAR-current` 与重启 `roscar-robot.service`（需用户确认）、整合 `robot.env` 与跨目录依赖、Gemini 相机恢复后用新代码测跟随、lidar guard 估计包络（约 0.64 m）导致拒绝授权的现场复核。
+
 ## 2026-12-03：整理车上家目录
 
 - 用户要求整理车上目录。先逐项核对正在运行的进程（工作目录、命令行、AMENT/PYTHON/LD 路径、打开的文件）、各部署 `install` 的底包链、目录内符号链接、私有 `robot.env` 和用户 systemd 单元，再按用户确认的方案处理。全程 `roscar-robot.service` 与 Codex 的 `roscar-switch-check*` 保持运行。
