@@ -19,7 +19,7 @@
 python3 scripts/sync_to_jetson.py --host wheeltec@192.168.1.240 --dest /home/wheeltec/ROSCAR-c
 ```
 
-不加参数时只预览差异（需要 SSH 可连接），核对后追加 `--apply` 才实际传输，父目录须已存在。同步按白名单进行，不传厂商包、权重、录像和构建产物，也不使用 `--delete`；删除文件需要另外明确清理或换新目录。
+不加参数时只预览差异（需要 SSH 可连接），核对后追加 `--apply` 才实际传输，父目录须已存在。同步按白名单进行，且只传 Git 跟踪或未被忽略的新文件（`git ls-files --exclude-standard`），`.gitignore` 忽略的 `aiui.cfg`、`.pytest_cache` 等留在本机；不传厂商包、权重、录像和构建产物，也不使用 `--delete`；删除文件需要另外明确清理或换新目录。
 
 权重单独复制，用 `models/manifest.json` 校验。`prepare_model.py` 只读取字节计算哈希，不执行 pickle，也不加载模型。
 
