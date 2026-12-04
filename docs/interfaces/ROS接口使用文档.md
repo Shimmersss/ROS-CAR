@@ -1,6 +1,6 @@
 # ROS-CAR 接口使用手册
 
-**当前 demo（2026-10-19）请先读[最新按需模式 ROS 调用文档](interfaces/Demo按需模式ROS接口.md)**：语音常开，跟随/ROS 控制/面诊与检测按需互斥；外部速度发 `/robot/cmd_vel`，面诊原图用 `/face/capture`。下文为通用/历史入口及底层接口参考，不能与 demo 常驻核心叠加启动。
+**当前 demo（2026-10-19）请先读[最新按需模式 ROS 调用文档](Demo按需模式ROS接口.md)**：语音常开，跟随/ROS 控制/面诊与检测按需互斥；外部速度发 `/robot/cmd_vel`，面诊原图用 `/face/capture`。下文为通用/历史入口及底层接口参考，不能与 demo 常驻核心叠加启动。
 
 更新日期：2026-10-16。本文按当前工作区的消息定义、服务实现和启动入口核对，覆盖感知、跌倒、主人认领、语音、控制、舌苔及拍照上传；从其他电脑远程调用见 [2.5 远程连接小车](#25-远程连接小车)。接口契约与现场验收范围分别说明；实际启用的接口以运行图为准。
 
@@ -26,7 +26,7 @@
 - **ROS 接口**给本机或局域网内的 ROS 2 程序使用，本文说明它们的调用方法。
 - **HTTP 接口**给云端服务使用。云端下发任务、小车上传 JPEG 的协议见[云端拍照任务接口协议](云端拍照任务接口协议.md)。服务器上提供的文档下载链接只是静态文件地址，不是拍照业务接口。
 
-当前小车常驻启用的是 `/inspect/*`，运动关闭，语音已恢复；`/capture/*` 仅在明确切回upload时提供。模型与小车地址迁移见[云端推理部署与迁移](云端推理部署与迁移.md)，三类真实返回样例见[拍照推理接口返回值](拍照推理接口返回值.md)。
+当前小车常驻启用的是 `/inspect/*`，运动关闭，语音已恢复；`/capture/*` 仅在明确切回upload时提供。模型与小车地址迁移见[云端推理部署与迁移](../云端推理部署与迁移.md)，三类真实返回样例见[拍照推理接口返回值](../拍照推理接口返回值.md)。
 
 源码默认 `/capture/*` 接口只负责“播报、准备、拍照、上传”；显式 infer 使用独立 `/inspect/*`（见第 3 节增补），不会改变 `/capture/*` 的含义。`/capture/tongue` 不返回舌苔分类或诊断；语音口令“舌苔检测”走另一套 `tongue_mode` 流程，两者共享相机和播报资源并互斥。
 
@@ -255,7 +255,7 @@ robot 下任务结束会释放自己的租约，但不会恢复运动授权或�
 | `catalog` | 包内 `config/tasks.yaml` | 任务默认播报、准备时间和质检参数；门面与执行器应一致 |
 | `save_images` | false | 默认不把图像保存在执行器本地 |
 
-整机脚本的开关为 `WITH_CAPTURE_TASKS=true CAPTURE_ROS_API=true`，默认均为 false；后者不能脱离前者开启。接底盘还必须显式 `WITH_FOLLOWER=true` 以复用唯一 guard；该入口同时启动跟随器；拍照启用时强制 `FOLLOW_AUTO_ARM=false`、`FOLLOW_TARGET_AUTO_RECOVER=false`、`FOLLOW_EMERGENCY_KWS_REQUIRED=true`，仍须显式切换模式并绑定 epoch 授权，租约释放不自动续跟。整机配置见[实现与验收](云端拍照任务实现与验收.md)。
+整机脚本的开关为 `WITH_CAPTURE_TASKS=true CAPTURE_ROS_API=true`，默认均为 false；后者不能脱离前者开启。接底盘还必须显式 `WITH_FOLLOWER=true` 以复用唯一 guard；该入口同时启动跟随器；拍照启用时强制 `FOLLOW_AUTO_ARM=false`、`FOLLOW_TARGET_AUTO_RECOVER=false`、`FOLLOW_EMERGENCY_KWS_REQUIRED=true`，仍须显式切换模式并绑定 epoch 授权，租约释放不自动续跟。整机配置见[实现与验收](../云端拍照任务实现与验收.md)。
 
 ### 3.2 四个服务怎么选
 
@@ -407,7 +407,7 @@ Action 请求为 `task_id / task_type / source / params_json / ttl_sec`；反馈
 
 ### 3.8 拍照推理闭环：/inspect/*（当前车端已启用）
 
-当前车端常驻服务已经启用本节接口，不要再次运行下方启动示例叠加节点。ROS返回契约和三类实车记录逐字段见[拍照推理接口返回值](拍照推理接口返回值.md)。
+当前车端常驻服务已经启用本节接口，不要再次运行下方启动示例叠加节点。ROS返回契约和三类实车记录逐字段见[拍照推理接口返回值](../拍照推理接口返回值.md)。
 
 这是新增接口版本，服务端与调用端都须重新编译 `capture_task_interfaces` 并加载同一 overlay。默认 upload 不启动这些服务。infer 时只注册 `/inspect/*`，不注册 `/capture/*`。两种模式的执行器都沿用原相机、TTS、停车租约与互斥条件。
 
@@ -421,7 +421,7 @@ ros2 service call /inspect/pcb capture_task_interfaces/srv/RunInspection \
   "{task_id: 'pcb-001', announce: '', prepare_sec: -1.0, timeout_sec: 180.0}"
 ```
 
-当前车端18200是到WSL网关8200的loopback SSH转发端口；其他部署可更改。地址、token和上传端口的更新步骤见[部署迁移说明](云端推理部署与迁移.md)。bench 要求 `/cmd_vel` 零发布者；不能与已有 guard 简单并开。
+当前车端18200是到WSL网关8200的loopback SSH转发端口；其他部署可更改。地址、token和上传端口的更新步骤见[部署迁移说明](../云端推理部署与迁移.md)。bench 要求 `/cmd_vel` 零发布者；不能与已有 guard 简单并开。
 
 `RunInspection` 请求和 `RunCapture` 一致：空 task_id 自动生成；空 announce 用目录文本；prepare_sec < 0 用目录值；timeout_sec=0 用 60 秒默认，最多 600 秒。舌诊建议调用方显式给 180 秒，单次模型请求还受目录 inference.timeout_sec 的 120 秒限制。
 
@@ -447,7 +447,7 @@ ros2 service call /inspect/cancel capture_task_interfaces/srv/CancelCapture "{ta
 
 `CaptureTask.action` 的原 Result 字段不变，末尾追加 `result_json` 与 `sensor_msgs/CompressedImage annotated_image`；upload 模式两者为空。`/capture_task/state` 增加 pipeline_mode。机器人总入口通过 `CAPTURE_PIPELINE_MODE`、`CAPTURE_INFERENCE_URL`、`CAPTURE_INFERENCE_TOKEN_FILE` 传入。infer 缺少 URL 会启动失败。
 
-结果播报只用本地模板：PCB 疑似缺陷数量、安全帽未佩戴数量、舌象特征数量；不播放模型自由文本，不作医疗诊断。原有语音“舌苔检测”仍走独立 tongue_mode，不被本接口替换。部署证据与边界见 [闭环验收记录](拍照推理闭环实现与验收.md)。
+结果播报只用本地模板：PCB 疑似缺陷数量、安全帽未佩戴数量、舌象特征数量；不播放模型自由文本，不作医疗诊断。原有语音“舌苔检测”仍走独立 tongue_mode，不被本接口替换。部署证据与边界见 [闭环验收记录](../拍照推理闭环实现与验收.md)。
 
 ## 4. 文字播报
 
@@ -587,7 +587,7 @@ publisher.publish(msg)  # 放在周期回调中，每次生成新时戳
 
 源码语音入口使用共享录音、Qwen3-ASR、Silero VAD、固定语义规则、常开 KWS 和唯一 Matcha 中文女声（Vocos）播报器。2026-10-14 此次模型替换尚未部署，小车此前运行的仍是 Melo；模型准备见 [文字播报接口](文字播报ROS接口.md)。固定规则经 `MotionRequest` 和车辆能力适配后提交请求；`motion_guard` 是最终授权和速度出口。方向口令不会自动授权，不允许 LLM 生成底盘运动控制。
 
-`/voice/command` 与 `/voice/command_result` 是结构化控制/结果接口，不是文字播报服务，也不是任意自然语言的聊天接口。日常语音操作见[语音控制说明书](语音控制使用说明书.md)，开发边界见[语音优化无车实施与验收](语音优化无车实施与验收.md)。
+`/voice/command` 与 `/voice/command_result` 是结构化控制/结果接口，不是文字播报服务，也不是任意自然语言的聊天接口。日常语音操作见[语音控制说明书](../语音控制使用说明书.md)，开发边界见[语音优化无车实施与验收](../语音优化无车实施与验收.md)。
 
 ## 6. 人体感知与位置订阅
 
@@ -595,7 +595,7 @@ publisher.publish(msg)  # 放在周期回调中，每次生成新时戳
 
 项目默认为 B（`route:=yolo`）；当前 C 主线为 `route:=yolo_pose`（Gemini Pro + YOLO26s-pose）。历史 Astra 骨架与红色目标路线已退役，不作为新接入建议。
 
-感知软件入口 `perception_bringup/perception.launch.py` 不启动相机。相机须另行提供同步 RGB、已配准深度和 CameraInfo；Gemini 的序列号、标定、安装与地面确认见[方案 C 实现与验收](方案C实现与验收.md)。例如已有正确输入时，单独启动 B 软件：
+感知软件入口 `perception_bringup/perception.launch.py` 不启动相机。相机须另行提供同步 RGB、已配准深度和 CameraInfo；Gemini 的序列号、标定、安装与地面确认见[方案 C 实现与验收](../方案C实现与验收.md)。例如已有正确输入时，单独启动 B 软件：
 
 ```bash
 ros2 launch perception_bringup perception.launch.py route:=yolo \
@@ -644,7 +644,7 @@ ros2 launch perception_bringup perception.launch.py route:=yolo \
 | 原光学系 | 右 / 下 / 前 | hypot(X,Z)，atan2(X,Z)，右为正 |
 | base_link 车体系 | 前 / 左 / 上 | hypot(X,Y)，atan2(Y,X)，左为正 |
 
-原框中心射线上的代表点和双踝地面参考点含义不同，不能直接混合；地面/统一位置的完整契约见[统一定位与三维姿态](方案C统一定位与三维姿态.md)。
+原框中心射线上的代表点和双踝地面参考点含义不同，不能直接混合；地面/统一位置的完整契约见[统一定位与三维姿态](../方案C统一定位与三维姿态.md)。
 
 ```bash
 ros2 topic echo /perception/detections --once
@@ -752,7 +752,7 @@ if __name__ == '__main__':
 
 `PersonStateArray.header` 同样是 RGB 采集时间；检查 `valid / is_simulated / detail`。每个 `PersonState` 包含 ID、检测框、置信度、17 个 COCO 关节、逐关节置信度/三维有效标记、姿态与跌倒阶段。`posture` 为 0 UNKNOWN、1 STANDING、2 SITTING_CROUCHING、3 LYING、4 FALLEN；`fall_stage` 为 0 NONE、1 SUSPECTED、2 CONFIRMED。二维点单位为像素，三维点为光学坐标米；缺失关节保持无效/NaN，不得使用 `body_depth_m` 补成三维关节。
 
-当前跌倒输出只供感知与显示，没有自动接入语音报警或底盘动作；软件输出有效不代表真人跌倒或分类准确率已验收。完整判定逻辑见[跌倒检测整体逻辑](跌倒检测整体逻辑.md)。
+当前跌倒输出只供感知与显示，没有自动接入语音报警或底盘动作；软件输出有效不代表真人跌倒或分类准确率已验收。完整判定逻辑见[跌倒检测整体逻辑](../跌倒检测整体逻辑.md)。
 
 ### 6.4 相机、可视化与运行频率
 
@@ -778,7 +778,7 @@ python3 scripts/measure_c_rates.py --duration 15
 
 `RuntimeMetrics.input_fps / output_fps` 是实际窗口内推理/发布计数；`processing_ms` 是工作线程处理耗时，可能包含配准、深度和跟踪，不能当作 TensorRT 模型执行时间。`observation_age_ms` 是处理输出距采集的年龄。目标状态 20 Hz 心跳、相机帧率与实际人体推理帧率是不同指标。
 
-负载选项属于 `perception_bringup/perception.launch.py` 或 B/C 脚本入口：`with_auxiliary:=false` / `PERCEPTION_AUXILIARY=false` 移出地面/统一定位和坐标转换，启用的 ReID 仍保留；`registration_backend:=cuda` / `GEMINI_REGISTRATION_BACKEND=cuda` 显式使用进程内 CUDA 配准，默认 numpy。公共 `roscar_api/api.launch.py` 当前未透传这两个选项，不能将其当作公共 API 参数。具体环境与互斥规则见[方案 C 实现与验收](方案C实现与验收.md)。
+负载选项属于 `perception_bringup/perception.launch.py` 或 B/C 脚本入口：`with_auxiliary:=false` / `PERCEPTION_AUXILIARY=false` 移出地面/统一定位和坐标转换，启用的 ReID 仍保留；`registration_backend:=cuda` / `GEMINI_REGISTRATION_BACKEND=cuda` 显式使用进程内 CUDA 配准，默认 numpy。公共 `roscar_api/api.launch.py` 当前未透传这两个选项，不能将其当作公共 API 参数。具体环境与互斥规则见[方案 C 实现与验收](../方案C实现与验收.md)。
 
 ## 7. 底盘与雷达反馈
 
@@ -791,7 +791,7 @@ python3 scripts/measure_c_rates.py --duration 15
 | `/radar/points` | `sensor_msgs/msg/PointCloud2` | 与 scan 同 frame；按 fields/offsets 解码 |
 | `/radar/status` | `std_msgs/msg/String` JSON | WAITING / STALE / INVALID / OK / NO_RETURNS；健康不等于允许通行 |
 
-底盘反馈频率取决于串口实际回传。雷达配置目标 10 Hz、状态 5 Hz；串口 460800 及安装 TF 需现场核对，详见[N10P 雷达接入](N10P雷达接入.md)。
+底盘反馈频率取决于串口实际回传。雷达配置目标 10 Hz、状态 5 Hz；串口 460800 及安装 TF 需现场核对，详见[N10P 雷达接入](../N10P雷达接入.md)。
 
 一般消息使用 reliable/volatile；传感器订阅可用 `qos_profile_sensor_data` 兼容可靠或尽力而为数据源。实际类型、发布者和 QoS 用以下命令核对：
 
@@ -922,7 +922,7 @@ ros2 run roscar_api mode EXIT --mode tongue
 
 阶段播报通过 `/voice/speak` 等待逐条完成：检查服务 → 面向相机伸舌 → 准备拍摄 → 正在拍摄 → 正在分析 → 简短结果 → “可重拍或退出”。拍摄窗口在“正在拍摄”播放完成后建立，不能取播报前的缓存帧。READY_PROMPT 是最后提示播放阶段，完成后才进入 READY 并开放有界续聊；失败播报为“检测未完成，请重拍”。最后的续聊提示若播放失败，会记录 detail 并保留操作入口，不丢弃已完成的检测结果。阶段不随反馈心跳重复播报，晚到的过期语音 goal 只取消自身。
 
-进入检测先获得停车保持并确认静止；异常模式、ESTOP、KWS 失效及心跳失效均退出。云端地址可配置，冻结模型版本和响应契约不能省略；图片及凭据不提交。完整流程见 [舌苔整合与验收](语音舌苔流程整合与验收.md)。
+进入检测先获得停车保持并确认静止；异常模式、ESTOP、KWS 失效及心跳失效均退出。云端地址可配置，冻结模型版本和响应契约不能省略；图片及凭据不提交。完整流程见 [舌苔整合与验收](../语音舌苔流程整合与验收.md)。
 
 
 ## 10. 云台与导航
@@ -959,7 +959,7 @@ msg.header.stamp = node.get_clock().now().to_msg()
 pub.publish(msg)
 ```
 
-导航使用独立 `ros2 launch navigation_bringup navigation.launch.py`，它拥有自己的 guard，不能叠加 api.launch.py 或普通跟随生产者。Nav2/map/TF 等标准端点通过 `roscar_api interfaces` 完整列举；见 [导航文档](导航与自动绕障.md)。云台实物协议、时钟和坐标规则见 [云台协议](云台跟随设计与串口协议.md)。
+导航使用独立 `ros2 launch navigation_bringup navigation.launch.py`，它拥有自己的 guard，不能叠加 api.launch.py 或普通跟随生产者。Nav2/map/TF 等标准端点通过 `roscar_api interfaces` 完整列举；见 [导航文档](../导航与自动绕障.md)。云台实物协议、时钟和坐标规则见 [云台协议](云台跟随设计与串口协议.md)。
 
 
 ## 11. 常见问题排查
@@ -988,15 +988,15 @@ pub.publish(msg)
 
 - [文字播报 ROS 接口](文字播报ROS接口.md)：播报专用调用手册。
 - [云端拍照任务接口协议](云端拍照任务接口协议.md)：给云端开发者的 HTTP 合同。
-- [云端拍照任务实现与验收](云端拍照任务实现与验收.md)：启动组合、联调记录与待验收项。
+- [云端拍照任务实现与验收](../云端拍照任务实现与验收.md)：启动组合、联调记录与待验收项。
 - [TargetState 接口](interfaces.md)：锁定目标消息说明。
-- [motion_guard](../ros2_ws/src/motion_guard/README.md)：运动保护实现。
-- [工作记录](../WORKLOG.md)：逐次变更和验证证据。
+- [motion_guard](../../ros2_ws/src/motion_guard/README.md)：运动保护实现。
+- [工作记录](../../WORKLOG.md)：逐次变更和验证证据。
 
 
 ## 固定机位开机入口与跌倒播报
 
-当前专用入口为 `scripts/run_robot_onboard.sh`，用户服务为 `roscar-robot.service`；启动/停止方法、运动确认、机位参数和准确率边界见 [10-13 板端联调记录](2026-10-13板端联调与开机跟随.md)。它复用既有控制服务，不能再叠加第二个 guard。跌倒播报订阅已有 `/perception/fall_alarm`，阶段 JSON `/system/phase` 的 `source=fall`；实际播放使用 `/voice/say`/`/voice/speak`，不增加运动接口。
+当前专用入口为 `scripts/run_robot_onboard.sh`，用户服务为 `roscar-robot.service`；启动/停止方法、运动确认、机位参数和准确率边界见 [10-13 板端联调记录](../2026-10-13板端联调与开机跟随.md)。它复用既有控制服务，不能再叠加第二个 guard。跌倒播报订阅已有 `/perception/fall_alarm`，阶段 JSON `/system/phase` 的 `source=fall`；实际播放使用 `/voice/say`/`/voice/speak`，不增加运动接口。
 
 
 ### 固定机位 2/5 秒找回配置
@@ -1012,7 +1012,7 @@ pub.publish(msg)
 
 ## 13. Demo 分支：相对运动接口（前进/后退 N 米、左转/右转 N 度）
 
-这些接口由 Demo 按需入口的 RELATIVE 模式提供。完整字段、参数和冲突说明见 [相对运动 ROS 接口](demo/相对运动ROS接口.md)。
+这些接口由 Demo 按需入口的 RELATIVE 模式提供。完整字段、参数和冲突说明见 [相对运动 ROS 接口](../demo/相对运动ROS接口.md)。
 
 | 接口 | 类型 | 说明 |
 |---|---|---|

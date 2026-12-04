@@ -1,3 +1,62 @@
+## 2026-12-04：PR #34 合并后的收尾
+
+- 用户要求处理收尾。PR #35（接口文档集中）合并最新 main 与 `claude/mid360-navigation` 剩余两条导航记录，解决 README、接口目录与本日志的冲突，补入 Codex 的 PR #34 合并记录，修正仍指向旧接口路径的链接；Markdown 相对链接检查与纯 Python CI 通过。
+- PR #35 合并后关闭 PR #33（其提交已经由 #34/#35 进入 main），删除已并入 main 的远端与本地分支（`claude/nav-follow-switch`、`claude/mid360-navigation`、`claude/docs-reorg`、`demo/showcase-20261016`、`codex/5060-inference-service-demo`、`codex/inference-models-demo`），删除前逐个核对为 main 的祖先。
+- Codex 工作区 ROSCAR-mid360-demo（`7cfa334`，已在 main，自 12-03 21:17 起无改动、无进程占用）的 `artifacts/` 38 个验证日志并入本工作区 `artifacts/`，同名不同内容的 `demo-validation/acceptance.log` 另存为 `acceptance.from-mid360-demo.log`，随后移除该工作区。本地只剩 ROSCAR 一个工作区，停在 main。
+- 板端仍待办：切换 `ROSCAR-current` 与重启 `roscar-robot.service`（需用户确认）、整合 `robot.env` 与跨目录依赖、Gemini 相机恢复后用新代码测跟随、lidar guard 估计包络（约 0.64 m）导致拒绝授权的现场复核。
+
+## 2026-12-03：整理车上家目录
+
+- 用户要求整理车上目录。先逐项核对正在运行的进程（工作目录、命令行、AMENT/PYTHON/LD 路径、打开的文件）、各部署 `install` 的底包链、目录内符号链接、私有 `robot.env` 和用户 systemd 单元，再按用户确认的方案处理。全程 `roscar-robot.service` 与 Codex 的 `roscar-switch-check*` 保持运行。
+- 归档：13 个无人引用的旧部署或临时目录（ROSCAR-C、ROSCAR-red、matcha、asr-switch、interface-update、voice-network、voice-validation、yolo-validation、pr33-review、gamepad-trial 及三个旧备份）、指向旧底包的 `ROSCAR-current-before-matcha-20261014` 链接、旧压缩包、雷达测试和 09-23 构建日志，共 863 MB，移到 `~/ROSCAR-archive/`（附 README）。用户查看清单后要求删除，同日已永久删除整个归档目录（余量 38 GB）。
+- 删除：按用户选择删除当前部署 `data/demo-trials` 中 7 段烟测、CPU 对比、guard 压力和就绪检查录制（7.7 GB，永久删除）；跟随、跌倒等 19 段（47 GB）保留在车上。硬盘从 88%（余 29 GB）降到 84%（余 37 GB）。
+- 保留：`ROSCAR-current`→`ROSCAR-demo-20261016`（运行中）；它通过 `robot.env` 和符号链接引用的 `ROSCAR-c`（YOLO Pose 引擎、`.venv-yolo`、Gemini 驱动）、`ROSCAR-integration-20261013-ca34985`（Gemini 标定、ReID 引擎与配置）、`ROSCAR`（Foxglove 工具）；integration 工具链接所指的 `ROSCAR-current-before-20261013-main-follow` 及其底包 `ROSCAR-priority-test`；`ROSCAR-offline`（语音模型）；导航链 `ROSCAR-mid360`→`ROSCAR-nav-101167a.N5EPhX`→`ROSCAR-nav-gamepad-20261203`；Codex 的 `ROSCAR-switch-20261203`；拍照推理与舌苔试运行服务各自的目录；`ROSCAR-backups`。家目录里厂商镜像自带的内容（autoware、anaconda、opencv、安装包等）未动。
+- 待办（用户选择随 Codex 下次部署一起做）：把模型、标定、Python 环境和工具收进新部署目录，改 `robot.env` 后只重启一次服务；验证通过后归档 ROSCAR-c、ROSCAR-integration、ROSCAR、before-main-follow、priority-test。
+
+## 2026-12-03：整理本地工作区与远程分支
+
+- 用户要求把散乱的本地文件夹和分支规整成一个。本地四个文件夹 ROSCAR、ROSCAR-demo、ROSCAR-mid360、ROSCAR-mid360-demo 原是同一仓库的四个工作区。用户确认整体方案、未合并分支打存档标签、课程材料移出仓库。
+- 保留内容：ROSCAR-demo、ROSCAR-mid360 的 `artifacts/` 验证日志并入本工作区 `artifacts/`（只追加新文件，同名不同内容的 `navigation-test.log` 另存为 `navigation-test.from-mid360-worktree.log`）；ROSCAR-mid360 未提交的 12-02 导航预览部署记录提交到 `claude/mid360-navigation`（`732e3fd`）；主工作区未提交的接口文档集中与 11-02 PPT 记录提交为本分支并合并最新 main，修正 main 新增文档里的旧路径，全仓 Markdown 相对链接检查通过（PR #35）。ROSCAR-demo 的未提交改动逐行核对已在 PR #34 的 `2e8aae1` 中（`gamepad.launch.py` 为合并时改写的等价实现）。
+- 第十六组 PPT/视频（「PPT and Movies」「最新ppt和文档」，81 MB）移到仓库外 `~/Documents/ChatGPT/ROSCAR资料/`，旧日志中的路径以此为准。
+- 移除 ROSCAR-demo、ROSCAR-mid360 两个工作区。远程删除 21 个已全部并入 main 的分支，以及打标签存档后的 `a`（`archive/a`，旧 A 路线雷达）和 `claude/admiring-cerf-9gqpe4`（`archive/urdf-viewer`，URDF 导出与 3D 查看器，未合并）。本地删除已合并分支和过期的 PR #1 预合并引用；09-16 的 stash 与 Codex 内部引用未动。
+- 剩余：本地 ROSCAR（main）与 Codex 正在用的 ROSCAR-mid360-demo（`claude/nav-follow-switch`）；远程 main 加 6 个分支。PR #34 合并后删除 `claude/nav-follow-switch`、`demo/showcase-20261016`、`codex/5060-inference-service-demo`、`codex/inference-models-demo`、`claude/mid360-navigation`（PR #33 关闭）和 ROSCAR-mid360-demo 工作区，再合 PR #35 后删 `claude/docs-reorg`。PR #34 还需合入 `origin/claude/mid360-navigation` 新增的两个文档提交。
+- 只涉及 Git 操作和文件移动，没有代码改动、编译或板端操作。
+
+## 2026-11-02：motion_guard 改为通俗说法“安全闸门”
+
+- 用户反映 motion_guard 难懂。PPT 与效果展示版视频中可见的 motion_guard 统一改称“安全闸门”（仅新增解释页的方框保留 motion_guard 小字作对照），跟随画面 HUD 同步重新渲染。
+- PPT“跟得稳”一节新增第 15 页“安全闸门：小车动不动由它说了算”：用教练车刹车作比喻，示意跟随算法 / 语音口令 / 外部接口只能申请速度、由闸门唯一放行到底盘，列出默认不放行、随时刹停、急停锁死、有限自动恢复四条规则和 0.6 s、三层限速两个数字；技术细节与来源写在备注。共 26 页，路线图页码自动更新。检查方式：脚本确认可见文字中 motion_guard 只剩解释页一处，LibreOffice 渲染查看相关页，视频抽帧查看。
+
+## 2026-11-02：PPT 按一条故事线重排
+
+- 按用户要求把完整版 PPT 融合为一条主线“看得见 → 认得准 → 跟得稳 → 护得住 → 听得懂 → 帮得上”，工程落地收尾。新增第 2 页“项目主线”路线图（各环节页码自动计算），各内容页标题加环节标签（如“认得准｜ReID 身份锁定与丢失找回”），原检测、测距、卡尔曼、目标绑定页分别并入对应环节；技术路线底栏改为主线说明；总结页改为六个环节各一个关键数字加落地一栏。共 25 页，覆盖输出 `最新ppt和文档/第十六组_完整版.pptx`，生成脚本 `ppt-assets/build/build_story.py`（上一版仍可由 build_complete.py 重建）。
+- 最小审查：列出 25 页标题核对顺序与页码、扫描可见文字无日期或阶段字样、LibreOffice 渲染查看路线图与总结页；未在 PowerPoint 中检查。
+
+## 2026-11-02：PPT 与视频去掉日期和阶段标注
+
+- 按用户要求，完整版 PPT 页面上不再出现“阶段一/二/三”和日期：build_complete.py 末尾统一清理标题前缀与正文日期（如“10-19 走廊实录”改为“走廊实录”，“10-10 B”改为“目标 B”），删除第 5 页“截至 2026-09-28”页脚；备注里的来源日期保留，便于追溯。扫描全部可见文字确认无残留。
+- 跟随视频画面顶部的“2026-10-19”一并去掉，重新渲染两段跟随片段及 PPT 内嵌 720p 视频；效果展示版视频的说明文字与片尾“2026 年 10 月”同步去掉并重建。
+
+## 2026-11-02：PPT 融合语音与推理，生成完整版
+
+- 将用户提供的 `最新ppt和文档/第十六组_更新版_语音与推理.pptx`（语音交互、车端资源、舌诊、安全帽、PCB 共 5 页）原样并入效果展示版，作为“阶段三”第 18–23 页。新增“拍照推理闭环”过渡页：任务流程、RTX 5060 推理耗时 p50/p95（舌诊 295/698 ms、安全帽 34/60、PCB 21/44）、车端整任务 17–24 s、拍照全程速度 0；数据来自 main 上 10-15/16 的记录，口径（无标准实物准确率、舌诊 GPU 与 CPU 结果有数值差、WSL 侧无开机自启）写入备注。
+- 封面、硬件、“整体技术路线”（增加交互与推理分支）和“项目总结”改为完整项目表述，共 24 页，输出 `最新ppt和文档/第十六组_完整版.pptx`；生成脚本 `artifacts/presentation-20261020/ppt-assets/build/build_complete.py`，原有各版 PPT 不变。只用 LibreOffice 渲染逐页查看，没有在 PowerPoint 中检查。
+
+## 2026-11-02：课程视频与 PPT 效果展示版
+
+- 按用户要求以“展示效果、突出技术”为主更新 10-20 汇报材料，原件不覆盖：新增 `最新ppt和文档/第十六组_效果展示版.pptx`（18 页）与 `最新ppt和文档/课程视频_效果展示版.mp4`（132.8 s，1080p/30）。源在 `artifacts/presentation-20261020/`：PPT 由 `ppt-assets/build/build_showcase.py`（复制自原 build.py）生成，视频由 `video/timeline_showcase.json` + `build_video.py` 生成；原 timeline.json、build.py 与旧成片未改。
+- 去掉错误演示：原逻辑跟错（红框）对比改为 ReID + 跟踪联动在两人同框时锁定主人的单栏片段；删除二维骨架 0/20、三人偏色 3–24%、“仍会漏报/误报”“下一阶段”等页面内容，跌倒页改为三种配置效果表（含 10-19 快速确认 19/20、延迟中位 0.24 s）。实车段改用 10-19 gpu-follow60 两段（39–60 s 跟随→倒地停车；64–72 s 起身后自动恢复），HUD 文案改为“0.6 s 宽限内保持”等。新增板端加速卡片和 10-20 收音自愈。
+- 口径与局限没有删除：写入相关 PPT 页备注（离线复评同批调参、实车两次为现场演示、未做避障/制动/卷尺测距、遮挡后主人找回待验收）。所有数字沿用既有记录，没有新的实测。检查方式：LibreOffice 渲染 PPT 逐页查看、视频抽帧拼图查看；未在 PowerPoint 中实际播放内嵌视频。
+
+## 2026-10-13：集中接口文档目录
+
+- 将 9 份现行接口手册/契约/通信协议移到 `docs/interfaces/`，新增目录 README，同步项目 README 索引、AGENTS 长期目录约定和各处引用。历史归档未移动，文档内容与验证边界保留。
+- 最小审查检查移动后相对链接、旧路径引用与 diff 空白；仅调整文档及源码注释中的文档路径，不修改运行逻辑、Git 分支或板端状态。
+
+## 2026-12-03｜PR #34 合并到 main
+
+- 用户确认合并 PR #34。GitHub 合并提交为 `8adb2e7`，本机 main 已快进到同一提交。
+- 核对 main 上由合并提交触发的 GitHub Actions，`unit-tests` 运行 #47114718393 通过。板端切换与现场验收待 Gemini 接好后安排。
 ## 2026-12-03｜审查补充：guard 替换时复核急停锁存
 
 - ESTOP 文件写入失败时禁止卸载仍持有急停的 guard。已锁存时更换 guard 后复核新进程的 ESTOP 状态，复核失败进入 ERROR。新增真实 guard 进程回归，通过占用隔离锁存临时路径复现写入失败。
@@ -105,6 +164,14 @@
 - 合入 PR #33 导航后端；Demo 入口默认仍启动按需模式，显式 `ROBOT_MODE=navigation` 改走共享导航入口，独立使用 `NAV_MOTION_ENABLED`（默认 false）。两者与固定跟随整机共用进程锁，切换由整机服务重启完成。
 - 验证开机脚本的模式分派、导航运动默认关闭与非法模式拒绝。软件回归与板端隔离验证见下方导航记录；当前 Demo 板端服务未切换。
 
+## 2026-12-02：Jetson MID360 导航部署与 Foxglove 点选准备
+
+- 按用户要求把 PR #33 的 `101167a` 部署到隔离目录 `/home/wheeltec/ROSCAR-nav-101167a.N5EPhX`。原生构建导航、语音入口和 small_gicp，复用此前已构建的 MID360 驱动和 Point-LIO；板上已安装 OMPL 1.7.0 和匹配 Smac，动态库可解析。现有 Demo、底盘和系统启动入口保持现状。
+- 临时用户服务 `roscar-navigation-preview.service` 使用独立 ROS 域 189，固定运动关闭、不打开底盘或语音。Foxglove 监听 8766，客户端只可发布点选预览目标，经标准 `ComputePathToPose` 计算，预览节点没有速度或导航运动出口。预览布局与本次检查日志位于本机 `artifacts/`。
+- Wi-Fi 上已验证 WebSocket 握手和点选消息到达预览节点。首次启动雷达驱动记录 `bind failed`，现场复核以太网口无载波、MID360 地址未绑定；当前服务先等待雷达网络可达，再启动静止建图和规划。实时地图及非空路线待网线与供电恢复后复核。
+- 仍使用用户已授权的虚拟安装外参做静止预览；开车前须完成真实外参、制动与车体参数验证。清理已完成构建的临时输出，保留安装目录、代码、配置和验证日志。
+- 网线与供电恢复后预览服务自动上线。Mac 通过 Foxglove WebSocket 收到时间戳连续更新的实时 `/map`（148×72）和 `/scan`；经该连接发送 3 个预览目标，真实 Smac 都因当前起点落在致命代价区拒绝规划。最近有限回波约 0.234 m，尚未确认来源。Guard 为 DISARMED/IDLE、运动开关 false，采样速度均为零，隔离域无底盘订阅者。保留原扫描裁剪、车体轮廓和保护参数。
+
 ## 2026-12-02：PR #33 导航后端与停车回归
 
 - small_gicp 在配准通过收敛、内点数、比例与残差门限后才输出有效地图定位。失败、断流和重新设初值撤销有效性；两个导航任务同时检查独立的配准证据时间和 TF。目标点导航绑定 guard 授权 epoch，涵盖已排队、异步接收和执行中的旧目标。
@@ -123,7 +190,7 @@
   - 本机纯 Python CI 通过（新增阿克曼约束和目标点校验测试）。
   - 容器测试 `test_navigation_stack.py` 增加了 Smac 路径约束、RPP 只前进且不原地转、goal 任务 EXTERNAL 授权与取消归零的断言。本机 Docker 实跑结果：首轮因本地 `launch/__pycache__` 被 `setup.py` 的 glob 收进 data_files 而编译失败，已改为只收普通文件；第二轮单元测试 33 项通过，SLAM 通过，**Smac Hybrid-A* 路径绕墙、无尖点且满足 R=0.4 m 的断言通过（59 个位姿）**。随后 NavigateToPose 失败：控制器缓存里 `odom→base_footprint` 与 `map→odom` 都停在发目标前约 4.6 s，RPP 报 TF 外推后误判到达，20 s 内没有原始速度输出。原 DWB 版本的同一夹具是通过的，疑似夹具 TF 中断或时序问题，没有定论，交给后续排查；goal 任务的端到端断言因此还没跑到。
   - 板上隔离域 183（真实 MID360、虚拟外参、运动关闭、无底盘）：RPP 控制器创建成功，guard base_frame=base_link，适配器半径 0.4、输出 `/chassis/cmd_vel`，base_link TF 存在，goal_navigator 在未授权时拒绝目标。
-  - **Smac 在板上加载失败**：缺 `libompl.so.18`（ros-humble-ompl 1.6.0 与 smac 1.1.20 不匹配），planner_server 未激活，待用户 sudo 升级 ompl。
+  - **Smac 在板上加载失败**：缺 `libompl.so.18`（ros-humble-ompl 1.6.0 与 smac 1.1.20 不匹配），planner_server 未激活，待用户 sudo 升级 ompl。随后用户升级了 ompl（1.7.0）；在隔离域里用静态 TF 复测，Smac Hybrid-A* 插件创建并激活，Nav2 报 Managed nodes are active。用真实雷达复测时 MID360 网口没有链路（DOWN，ping 不通），所以真实点云下的规划还没测。
   - 测试结束无残留进程，demo 服务保持 active。
 - **未做**：`ROBOT_MODE=navigation` 整机没有在板上启动；实车 RPP 参数、真实转弯半径、footprint 和 demo runtime_manager 接入均待后续开发（交接清单见 `docs/MID360导航接入.md`）。
 

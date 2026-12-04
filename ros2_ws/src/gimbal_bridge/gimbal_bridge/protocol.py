@@ -1,4 +1,4 @@
-"""Gimbal MCU serial protocol v1 (docs/云台跟随设计与串口协议.md §11).
+"""Gimbal MCU serial protocol v1 (docs/interfaces/云台跟随设计与串口协议.md §11).
 
 Frame: A5 5A | version | type | seq | len (u16) | payload | CRC16 (u16).
 All multi-byte fields little-endian; CRC16-CCITT-FALSE over version..payload end.

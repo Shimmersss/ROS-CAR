@@ -1,5 +1,5 @@
 # Desired gimbal motion. gimbal_bridge forwards it to the MCU at 50 Hz while it is fresh,
-# otherwise sends HOLD. See docs/云台跟随设计与串口协议.md §11.2.
+# otherwise sends HOLD. See docs/interfaces/云台跟随设计与串口协议.md §11.2.
 uint8 DISABLE=0
 uint8 HOLD=1
 uint8 POSITION=2

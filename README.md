@@ -47,11 +47,11 @@ bash scripts/start_project.sh
 
 > `scripts/start_robot.sh` 会打开底盘串口、语音和跟随器，但默认运动关闭、几何确认关闭且不自动授权。开启运动能力仍需显式模式授权；相机/制动参数须现场核验。它默认仍走 B；新 Gemini 摄像头请用 C 入口。此轮未更改小车正在运行的服务。
 
-**对外 ROS 2 接口**（[demo 跟随状态补充](docs/interfaces/README.md)）：`ros2 launch roscar_api api.launch.py` 默认 IDLE、运动关闭、不启动硬件。外部速度只发 `/chassis/cmd_vel`，由唯一的 motion_guard 输出 `/cmd_vel`。不要与已包含 motion_guard 的入口叠加启动。详见 [ROS 接口使用文档](docs/ROS接口使用文档.md)。
+**对外 ROS 2 接口**（[接口目录](docs/interfaces/README.md)）：`ros2 launch roscar_api api.launch.py` 默认 IDLE、运动关闭、不启动硬件。外部速度只发 `/chassis/cmd_vel`，由唯一的 motion_guard 输出 `/cmd_vel`。不要与已包含 motion_guard 的入口叠加启动。详见 [ROS 接口使用文档](docs/interfaces/ROS接口使用文档.md)。
 
 主人认领使用 `ros2 run roscar_api target claim [--id epoch:track_id]`；丢失满 10 秒释放旧主人并允许重新认领，不延长运动保护宽限。启用语音/TTS 后，主人和跟随阶段自动简短播报，舌苔逐阶段播报并等待播放完成。`ros2 run roscar_api interfaces --json` 可枚举全部运行中接口；API 可选接入语音、舌苔和云台，参数及调用示例集中在上述手册。
 
-ASR 可通过 `/voice/set_asr_enabled`（`std_srvs/srv/SetBool`）独立启停：关闭退出识别进程并释放 ASR/VAD 模型内存，播报与共享录音保持原配置；重新开启加载模型后再唤醒。启动初值可用 `VOICE_ASR_ENABLED=false`，运行状态见 `/voice/asr_status`。2026-10-14 已部署并通过板端启停、内存释放和播报共存验证，详见 [ROS 接口手册 9.1](docs/ROS接口使用文档.md#91-语音与阶段播报)。
+ASR 可通过 `/voice/set_asr_enabled`（`std_srvs/srv/SetBool`）独立启停：关闭退出识别进程并释放 ASR/VAD 模型内存，播报与共享录音保持原配置；重新开启加载模型后再唤醒。启动初值可用 `VOICE_ASR_ENABLED=false`，运行状态见 `/voice/asr_status`。2026-10-14 已部署并通过板端启停、内存释放和播报共存验证，详见 [ROS 接口手册 9.1](docs/interfaces/ROS接口使用文档.md#91-语音与阶段播报)。
 
 ## 构建与测试
 
@@ -119,6 +119,7 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 
 ## 文档索引
 
+接口文档统一放在 [docs/interfaces/](docs/interfaces/README.md)，对方 Agent 可先读其中的控制接口速查。
 **Demo 按需模式与 MID360 导航**：[按需模式 ROS 接口](docs/interfaces/Demo按需模式ROS接口.md)（语音常开，跟随、导航和检测按需启动） · [Demo 文档入口](docs/demo/README.md) · [跌倒暂停与静止延续验收](docs/demo/跌倒暂停与静止延续验收.md) · [ReID 确认链修复](docs/demo/20261019ReID低帧率修复.md) · [主人找回优化](docs/demo/20261019主人找回优化.md) · [阿克曼跟随与测距核对](docs/demo/20261019阿克曼跟随与测距核对.md) · [跟随请求超时修复](docs/demo/20261019跟随请求超时修复.md) · [主人跟随与找回](docs/demo/主人连续跟随与丢失找回.md) · [跟随实录分析](docs/demo/20261019跟随实录分析.md) · [车端部署与补录](docs/demo/车端部署与补录.md) · [1.3 m 出画评估](docs/demo/1.3米近距离出画离线评估.md) · [A2a/A4 离线优化](docs/demo/A2a与A4离线优化.md) · [T2.6 离线优化评估](docs/demo/T2.6离线检测优化评估.md) · [相对运动 ROS 接口](docs/demo/相对运动ROS接口.md) · [Codex 任务清单](docs/demo/Codex任务清单.md) · [导航/跟随双切换设计](docs/demo/导航跟随双切换设计.md)
 
 - [5060 推理服务启停](docs/5060推理服务启停.md)：`roscar-infer` 启停/状态/日志、开机自启、隧道端口占用处理
@@ -133,9 +134,9 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 
 - [10-15 WSL 模拟云端拍照联调](docs/2026-10-15WSL模拟云端拍照联调.md)：四类真实采集上传、播报、PCB 分辨率告警与测试清理
 - [云端拍照任务修复说明](docs/云端拍照任务修复说明.md)（验收后七项修复要求）
-- [云端拍照任务 ROS 接口方案](docs/云端拍照任务ROS接口方案.md)（可选服务门面实施入口）
+- [云端拍照任务 ROS 接口方案](docs/interfaces/云端拍照任务ROS接口方案.md)（可选服务门面实施入口）
 - [云端拍照任务实现与验收](docs/云端拍照任务实现与验收.md)（独立链路、本机联调与待现场项）
-- [云端拍照任务接口协议](docs/云端拍照任务接口协议.md)（云端开发接入：任务来源、HTTP v0、JPEG 回执与 mock）
+- [云端拍照任务接口协议](docs/interfaces/云端拍照任务接口协议.md)（云端开发接入：任务来源、HTTP v0、JPEG 回执与 mock）
 - [云端拍照任务执行方案](docs/云端拍照任务执行方案.md)（本机独立链路实施入口）
 
 **C 路线（主线）**
@@ -145,20 +146,20 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 - [统一定位与三维姿态](docs/方案C统一定位与三维姿态.md) · [单目地面定位独立验收](docs/方案C单目地面定位独立验收.md) · [身份 ReID](docs/方案C身份ReID接入与验收.md) · [单目标跟踪联动](docs/方案C单目标跟踪联动.md)
 - [多源融合设计](docs/方案C多源人体感知融合设计.md) · [文献与开源项目评估](docs/方案C文献与开源项目评估.md)
 - 数据：[重拍视频要求](docs/重拍视频要求20261010.md) · [Gemini 彩色偏蓝排查](docs/Gemini彩色偏蓝排查20261010.md) · [现场实测要求](docs/现场实测要求20261008.md) · [C 上车跟随交接](docs/C上车跟随交接20261012.md)
-- [云台跟随设计与串口协议](docs/云台跟随设计与串口协议.md)（草案）
+- [云台跟随设计与串口协议](docs/interfaces/云台跟随设计与串口协议.md)（草案）
 
 **语音与本次合并**
 - [10-14 Matcha 语音部署与验证](docs/2026-10-14Matcha语音部署与验证.md)：新女声、ASR 开关、车端验证及当前运动关闭状态
 - [语音控制说明书](docs/语音控制使用说明书.md) · [当前语音入口与回退](docs/语音入口与回退.md)
-- [舌苔整合与验收](docs/语音舌苔流程整合与验收.md) · [文字播报 ROS 接口](docs/文字播报ROS接口.md)（启动、CLI/Python、完成确认与取消）
+- [舌苔整合与验收](docs/语音舌苔流程整合与验收.md) · [文字播报 ROS 接口](docs/interfaces/文字播报ROS接口.md)（启动、CLI/Python、完成确认与取消）
 - [远端 C 与语音合并说明](docs/远端C与语音合并说明20261012.md) · [原语音舌苔实机记录](docs/2026-10-12语音舌苔实机试运行.md)
 - [语音优化无车验收](docs/语音优化无车实施与验收.md) · [Orin Nano 优化方案](docs/Orin Nano 小车语音控制系统优化.md)
 
 **公共与其他模块**
 - [完整方案](人体跟随感知方案.md) · [架构](docs/architecture.md) · [分阶段计划](docs/roadmap.md) · [开发工作流](docs/development.md)
-- 接口：[TargetState / OwnerState](docs/interfaces.md) · [ROS 接口使用手册](docs/ROS接口使用文档.md)（拍照上传、播报、停车租约、epoch 授权、主人认领、跌倒字段与 CLI/Python 订阅）
+- 接口：[Agent 控制接口速查](docs/interfaces/Agent控制接口速查.md) · [TargetState / OwnerState](docs/interfaces/interfaces.md) · [ROS 接口使用手册](docs/interfaces/ROS接口使用文档.md)（拍照上传、播报、停车租约、epoch 授权、主人认领、跌倒字段与 CLI/Python 订阅）
 - [方案 B 实现与验收](docs/方案B实现与验收.md) · [语音入口与回退](docs/语音入口与回退.md) · [端侧 ASR 候选实测](docs/端侧ASR候选实测.md)
-- [motion_guard](ros2_ws/src/motion_guard/README.md) · [MID360 导航接入](docs/MID360导航接入.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md) · [底盘物理串口协议](docs/物理串口协议说明.md)
+- [motion_guard](ros2_ws/src/motion_guard/README.md) · [MID360 导航接入](docs/MID360导航接入.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md) · [底盘物理串口协议](docs/interfaces/物理串口协议说明.md)
 - [构建与部署](deploy/README.md) · [Foxglove](foxglove/README.md) · [原厂代码索引](docs/vendor_inventory.md) · [工作记录](WORKLOG.md) · [归档](docs/archive/README.md)
 
 ## 许可
