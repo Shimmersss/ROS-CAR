@@ -67,7 +67,7 @@
 ## 文字播报接口约定
 
 - 文字播报公共服务为 `/voice/say`（`SayText`），独立入口 `ros2 launch roscar_api speech_api.launch.py` 默认仅复用现有 `/voice/speak` action。正文只交给唯一 TTS 队列，不经过意图/运动解析；超时仅取消本次 goal。只有没有现有 TTS 时才使用 `with_tts:=true`，避免重复播放所有者。B/C 总入口 `start_project.sh` 在语音与 TTS 启用时自动开启 SpeakText action 和 `/voice/say` 桥接，复用唯一队列。调用说明见 `docs/interfaces/文字播报ROS接口.md`。
-- B/C 总入口同时启动主人/跟随阶段观察器，按状态变化调用 `/voice/say`，心跳不重复播；舌苔阶段使用同一队列的 `/voice/speak` 完成确认，READY 提示播放完成后才开放续聊。跌倒播报消费新鲜 `/perception/fall_alarm` 上升沿，疑似/确认分别简短提醒；无效帧与编号交接不重播，新鲜 NONE 持续 2 秒才重新开放。不由播报器控制运动。
+- B/C 总入口同时启动主人/跟随阶段观察器，按状态变化调用 `/voice/say`，心跳不重复播；Demo 按需运行时另读 `/robot/state`，只播报导航/跟随加载、导航就绪、手柄接管、停车和切换失败原因；舌苔阶段使用同一队列的 `/voice/speak` 完成确认，READY 提示播放完成后才开放续聊。跌倒播报消费新鲜 `/perception/fall_alarm` 上升沿，疑似/确认分别简短提醒；无效帧与编号交接不重播，新鲜 NONE 持续 2 秒才重新开放。不由播报器控制运动。
 
 ## C 路线入口约定
 
@@ -138,6 +138,7 @@
 ## 固定机位开机入口
 
 - 2026-10-19 用户确认跟随/跌倒效果并授权按需 ROS 整合：`ROSCAR-current` 指向 `/home/wheeltec/ROSCAR-demo-20261016`，`roscar-robot.service` 使用 demo runtime 模板直接启动 `scripts/run_demo_onboard.sh`；底盘能力开启、开机 IDLE/DISARMED，只有显式 ROS 跟随/控制调用才授权。距离 1.3 m、上限 0.2 m/s、主人保留 20 秒、不录制；旧 drop-in 已备份移出，旧拍照常驻服务停用，由互斥模块按需替代。启动器不清急停、不自动重启授权。接口与面诊仅采集范围见 `docs/interfaces/Demo按需模式ROS接口.md`。
+- 2026-12-04 用户要求导航开机可用：`ROSCAR-current` 改指 `/home/wheeltec/ROSCAR-switch-20261203`（main 中的 `7cfa334` 双切换版本，原生构建 motion_guard、navigation_bringup、demo_motion、gamepad_teleop，底包为 `ROSCAR-demo-20261016/install`）。底盘独立构建、`.venv-yolo`、ReID/VitTrack 权重、MID360 与 Gemini 驱动均为指向旧目录的链接，整合依赖前不得删除被引用目录。回退：`ROSCAR-current` 改回 `ROSCAR-demo-20261016` 后重启服务。
 
 - `scripts/run_robot_onboard.sh` / `deploy/systemd/roscar-robot.service` 是显式板端 C 入口，默认参数仍运动关闭。板端私有 env 按用户授权开机 FOLLOW 自动授权，并沿用 1.3 m、无避障；用户最新明确选择最高 0.5 m/s（私有 FOLLOW_MAX_LINEAR_MPS），距离/转向增益 1.0/1.6；三项确认仅表示本次临时授权，不作为正式标定验收。启动器不清 ESTOP，进程故障不自动重启授权。见 `docs/2026-10-13板端联调与开机跟随.md`。
 - 当前固定机位入口按用户最新确认重新开启 ReID 找回（REID_ENABLED / REID_REACQUIRE_ENABLED=true，锁定 false）：首次连续丢失 2 秒清轨迹/VitTrack，保留主人身份至同一次丢失 5 秒；期限内通过新鲜身份确认返回，5 秒到期清主人及该身份外观库并开放单人三帧新认领。通用默认仍十秒、连续性定时重置关闭；不改 0.6 秒运动宽限或非目标故障锁存。

@@ -120,6 +120,8 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 
 启动前已有的按键不会触发动作。接管期间，`/joy` 超过 0.5 秒没有更新，或接收到格式不符的输入时，手柄节点发零并调用 `/robot/stop`。语音、API 或冲突导致调度器离开 `ROS_CONTROL` 时，手柄节点释放发布者，需重新按 LB+START。Demo 启动时设 `follow_button=2`、`navigation_button=3`。单独启动手柄节点时，两键默认关闭。
 
+**切换播报（2026-12-04）。** 阶段播报器同时读 `/robot/state`，经唯一 TTS 队列播报：加载导航或跟随模块时「正在加载导航/跟随，请稍候」，就绪时「导航已就绪」「手柄已接管」，导航或手柄模式停车时「已停车」，启动失败时「导航启动失败／跟随启动失败／手柄接管失败」加简短原因（停车包络内有障碍、需解除急停或复位故障、主人认领失败、模块未启动）。跟随的开始/暂停和急停仍由 guard 状态播报，camera guard 启动时不再误报「跟随已暂停」。播报只观察状态，不调用模式或运动接口。
+
 **现场试运行通过（2026-12-02）。** 车上使用 Xbox 360 兼容手柄（413d:2104，xpad 8 轴/11 键，设备为 `/dev/input/js0`），板上已有 `ros-humble-joy`。本次从 `/home/wheeltec/gamepad-trial/` 手动运行。现场确认 LB+START 接管、按住 LB 行驶、松开归零、B 停车退出。前进指令 0.15 m/s 时，里程计为 0.14～0.15 m/s，后退指令 −0.10 m/s 时约为 −0.10 m/s。右摇杆横向为 `/joy` 轴 3，满舵指令达到 0.4 m 软件半径限制。里程计角速度在直行时也有波动，前进转向方向及倒车时的转向符号仍需现场目测，机械转弯半径待 T1.6 标定。换手柄时，先用 `ros2 topic echo /joy` 核对按键和轴索引。
 
 **板端已正式接入（2026-12-02）。** 临时手柄节点已停止，`gamepad_teleop` 已装入 `/home/wheeltec/ROSCAR-current/install`，私有 `~/.config/roscar/robot.env` 已启用 `DEMO_GAMEPAD=true`。重启 `roscar-robot` 后确认只有一组 `joy_node` 和 `gamepad_teleop`，`/joy` 收到真实手柄输入，guard 为 IDLE/DISARMED，最终速度为零。转向实车复核沿用上段的现场待办。

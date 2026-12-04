@@ -30,7 +30,8 @@ from gamepad_teleop.node import GamepadTeleop
 from navigation_bringup.guard_profile import guard_parameters
 from person_interfaces.msg import FallAlarm, OwnerState, TargetState
 from person_interfaces.srv import ClaimOwner
-from roscar_interfaces.srv import AuthorizeMotion
+from roscar_api.announcements import PhaseAnnouncements
+from roscar_interfaces.srv import AuthorizeMotion, SayText
 
 ROOT = Path(__file__).resolve().parents[1]
 DOMAIN = '231'
@@ -208,8 +209,10 @@ class Scenario:
         self.pad = GamepadTeleop(parameter_overrides=params(
             follow_button=X, navigation_button=Y, high_gear_enabled=True,
             estop_service='/robot/estop'))
-        self.velocities, self.requests, self.graph = [], [], []
+        self.announce = PhaseAnnouncements()
+        self.velocities, self.requests, self.graph, self.spoken = [], [], [], []
         self.robot = {}
+        self.probe.create_service(SayText, '/voice/say', self.say)
         self.probe.create_subscription(Twist, '/cmd_vel', self.velocities.append, 10)
         self.probe.create_subscription(TwistStamped, '/chassis/cmd_vel', self.requests.append, 10)
         self.probe.create_subscription(String, '/robot/state', self.robot_state, 10)
@@ -219,7 +222,7 @@ class Scenario:
         self.probe.create_timer(.01, self.sample_graph, clock=steady)
         self.probe.create_timer(.05, self.publish_joy, clock=steady)
         self.executor = MultiThreadedExecutor(num_threads=8)
-        for node in (self.probe, self.runtime, self.pad):
+        for node in (self.probe, self.runtime, self.pad, self.announce):
             self.executor.add_node(node)
         self.thread = threading.Thread(target=self.executor.spin, daemon=True)
         self.thread.start()
@@ -234,6 +237,20 @@ class Scenario:
                       buttons=[int(button in self.buttons) for button in range(11)])
         message.header.stamp = self.probe.get_clock().now().to_msg()
         self.joy.publish(message)
+
+    def say(self, request, response):
+        self.spoken.append(request.text)
+        response.success, response.status = True, 'completed'
+        return response
+
+    def heard(self, expected):
+        # Ordered subsequence: loading prompts may coalesce when a fake module starts at once.
+        end = time.monotonic()+3.
+        while expected[-1] not in self.spoken and time.monotonic() < end:
+            time.sleep(.02)
+        remaining = iter(self.spoken)
+        assert all(text in remaining for text in expected), self.spoken
+        assert not any('失败' in text or '异常' in text for text in self.spoken), self.spoken
 
     def robot_state(self, message):
         self.robot = json.loads(message.data)
@@ -324,7 +341,11 @@ class Scenario:
         assert [profile for profile, _ in self.guard.starts] == ['camera', 'lidar', 'camera']
         assert all(v.linear.x == 0. and v.angular.z == 0. for v in self.velocities[stopped:])
         assert all(max(counts) <= 1 for counts in self.graph)
-        print('PASS transition graph, stale epochs, retained modules, lidar high-gear limits', flush=True)
+        self.heard(['开始跟随', '跟随已暂停', '手柄已接管', '开始跟随', '跟随已暂停', '导航已就绪',
+                    '手柄已接管', '导航已就绪', '已停车'])
+        assert self.spoken[0] == '开始跟随' and self.spoken[-1] == '已停车', self.spoken  # guard starts are silent
+        print('PASS transition graph, stale epochs, retained modules, lidar high-gear limits; spoken: '
+              + ' / '.join(self.spoken), flush=True)
 
     def failures(self):
         self.mode('NAVIGATION')
@@ -408,7 +429,7 @@ class Scenario:
         self.runtime.close()
         self.executor.shutdown(timeout_sec=5.)
         self.thread.join(timeout=5.)
-        for node in (self.pad, self.runtime, self.probe):
+        for node in (self.announce, self.pad, self.runtime, self.probe):
             node.destroy_node()
 
 

@@ -9,7 +9,7 @@ from rclpy.node import Node
 from person_interfaces.msg import OwnerState, FallAlarm
 from roscar_interfaces.srv import SayText
 from std_msgs.msg import String
-from .phases import PhaseTransitions, FallTransitions
+from .phases import PhaseTransitions, FallTransitions, RuntimeTransitions
 
 
 class PhaseAnnouncements(Node):
@@ -17,6 +17,8 @@ class PhaseAnnouncements(Node):
         super().__init__('phase_announcements', **kwargs)
         self.transitions = PhaseTransitions()
         self.falls = FallTransitions()
+        self.runtime = RuntimeTransitions()
+        self.estop = False
         self.fall_stamp = 0
         self.pending = OrderedDict()
         self.current = {}
@@ -28,6 +30,8 @@ class PhaseAnnouncements(Node):
         self.create_subscription(OwnerState, '/perception/owner_state', self.on_owner, 10)
         self.create_subscription(String, '/control/state', self.on_control, 10)
         self.create_subscription(FallAlarm, '/perception/fall_alarm', self.on_fall, 10)
+        # Demo on-demand runtime only; absent elsewhere, so this stays silent there.
+        self.create_subscription(String, '/robot/state', self.on_runtime, 10)
         self.create_timer(.1, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
 
     def enqueue(self, source, phase, text):
@@ -55,10 +59,20 @@ class PhaseAnnouncements(Node):
         try:
             state = json.loads(msg.data)
             if isinstance(state, dict):
+                self.estop = state.get('authority_state') == 'ESTOP'
                 phase = str(state.get('command_mode', '')) + ':' + str(state.get('authority_state', ''))
                 self.enqueue('control', phase, self.transitions.control(state))
         except (ValueError, TypeError):
             return
+
+    def on_runtime(self, msg):
+        try:
+            state = json.loads(msg.data)
+        except (ValueError, TypeError):
+            return
+        if isinstance(state, dict):
+            phase = ':'.join(str(state.get(k, '')) for k in ('generation', 'mode', 'phase', 'detail'))
+            self.enqueue('runtime', phase, self.runtime.update(state, estop=self.estop))
 
     def on_fall(self, msg):
         stamp_ns = msg.header.stamp.sec*10**9+msg.header.stamp.nanosec

@@ -82,7 +82,86 @@ class PhaseTransitions:
             self.follow_started = True
             return '开始跟随'
         if mode == 'IDLE':
-            self.follow_started = False
-            if previous and previous[0] == 'FOLLOW':
+            # A fresh camera guard starts in FOLLOW/DISARMED; only a follow that was armed pauses.
+            started, self.follow_started = self.follow_started, False
+            if previous and previous[0] == 'FOLLOW' and started:
                 return '跟随已暂停'
+        return None
+
+
+# On-demand runtime (/robot/state). The guard-driven control announcements above keep
+# FOLLOW start/pause and ESTOP; these cover navigation, gamepad takeover and failed switches.
+RUNTIME_MODULE = {'NAVIGATION': 'NAVIGATION', 'FOLLOW': 'PERCEPTION'}
+RUNTIME_LOADING = {'NAVIGATION': '正在加载导航，请稍候', 'FOLLOW': '正在加载跟随，请稍候'}
+RUNTIME_READY = {'NAVIGATION': '导航已就绪', 'ROS_CONTROL': '手柄已接管'}
+RUNTIME_FAILED = {'NAVIGATION': '导航启动失败', 'FOLLOW': '跟随启动失败', 'ROS_CONTROL': '手柄接管失败'}
+RUNTIME_STOP_AFTER = ('NAVIGATION', 'ROS_CONTROL')
+
+
+def failure_reason(detail, estop=False):
+    detail = str(detail).lower()
+    if 'obstacle_in_stopping_envelope' in detail:
+        return '周围太近，请移到空旷处'
+    if 'explicit reset required' in detail:  # guard latched in ESTOP or FAULT
+        return '请先解除急停' if estop else '请先复位故障'
+    if 'estop' in detail:
+        return '请先解除急停'
+    if 'owner_claim' in detail:
+        return '请站到车正前方'
+    if 'module' in detail or 'adapter' in detail:
+        return '模块没有启动'
+    if 'guard' in detail:
+        return '运动保护异常'
+    return '请检查'
+
+
+class RuntimeTransitions:
+    """One announcement per runtime switch outcome; observation only, never motion."""
+    def __init__(self):
+        self.key = None
+        self.generation = None
+        self.target = None    # mode started (STARTING) in the current generation
+        self.active = None    # last mode that reached ACTIVE
+        self.reported = False
+
+    def update(self, state, *, estop=False):
+        mode, phase = state.get('mode'), state.get('phase')
+        detail, generation = str(state.get('detail') or ''), state.get('generation')
+        key = generation, mode, phase, detail
+        if key == self.key:
+            return None
+        self.key = key
+        if generation != self.generation:
+            self.generation, self.target, self.reported = generation, None, False
+        if phase == 'ERROR':
+            self.active = None
+            if self.reported:
+                return None
+            self.reported = True
+            return '运动保护异常，已停车，请检查'
+        if phase == 'STARTING':
+            if self.target == mode:
+                return None
+            self.target = mode
+            if mode in RUNTIME_MODULE and state.get('module') != RUNTIME_MODULE[mode]:
+                return RUNTIME_LOADING[mode]
+            return None
+        if phase == 'ACTIVE':
+            if self.reported:
+                return None
+            self.reported = True
+            self.active = mode
+            return RUNTIME_READY.get(mode)
+        if phase != 'IDLE' or mode != 'IDLE':
+            return None
+        if self.target is not None:
+            # A failed start is cleaned up to IDLE first; the reason lands in detail just after.
+            if self.reported or not detail or self.target not in RUNTIME_FAILED:
+                return None
+            self.reported = True
+            self.active = None
+            return RUNTIME_FAILED[self.target] + '，' + failure_reason(detail, estop)
+        previous, self.active = self.active, None
+        if previous in RUNTIME_STOP_AFTER and not estop:
+            return '已停车'
         return None
