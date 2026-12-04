@@ -1,3 +1,8 @@
+## 2026-12-04：更新 README
+
+- 按用户要求更新 README：PR #34 已合并到 main（`8adb2e7`），开机服务仍为 10-19 部署、新代码只做过板端隔离验证；状态表改为 12-04，新增 Demo 按需入口、手柄、导航、拍照推理行，C 跌倒行补 10-19 现场确认但非系统验收；快速入口加 `run_demo_onboard.sh`，测试补 Demo/导航容器回归，同步示例改为当前 Wi-Fi 地址和隔离目录；目录补 demo_interfaces、demo_motion、gamepad_teleop、mid360_vendor、services。文档索引按接口 / Demo 与导航 / C / 拍照推理 / 语音与舌苔 / 公共重排，补入此前漏登记的 5 份现行文档。`docs/demo/README.md` 同步改为“已合并”。
+- 最小审查：现行 docs 全部在索引中，README 相对链接均存在，`git diff --check` 通过。只改文档，未编译或连接小车。
+
 ## 2026-12-04：PR #34 合并后的收尾
 
 - 用户要求处理收尾。PR #35（接口文档集中）合并最新 main 与 `claude/mid360-navigation` 剩余两条导航记录，解决 README、接口目录与本日志的冲突，补入 Codex 的 PR #34 合并记录，修正仍指向旧接口路径的链接；Markdown 相对链接检查与纯 Python CI 通过。
