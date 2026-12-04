@@ -300,7 +300,7 @@ ros2 service call /control/estop std_srvs/srv/Trigger '{}'
 
 `/robot/state` 为 JSON：mode、phase、detail、generation、recording=false。phase 包含 BOOTING/IDLE/STARTING/ACTIVE/STOPPING/ERROR。最终运动状态仍读 `/control/state`，跟随细节读 `/control/follow_state`，主人和跌倒沿用原 `/perception/*` 契约。
 
-开机 `roscar-robot.service` 只启动常驻核心，完成 STOP 后进入 IDLE/DISARMED；不启动相机、推理、跟随或录像。重型模式归属唯一 `roscar-demo-module.service`，整个 cgroup 绑定核心服务；模式切换等待旧进程全部退出、相机发布者消失、TaskHold 释放。核心退出连带停止模块，进程故障不重启授权。保留显式 ESTOP 和所有非目标故障锁存；普通停止不清锁存。
+开机 `roscar-robot.service` 只启动常驻核心，完成 STOP 后进入 IDLE/DISARMED；不启动相机、推理、跟随或录像。核心同时启动 Foxglove bridge（2026-12-04 用户要求，`DEMO_FOXGLOVE` 默认 true，端口 8765，日志 `artifacts/demo-runtime/foxglove.log`）：它是可选进程，只转发话题和 Foxglove 点选的目标点，不发运动指令，退出不会停掉核心。Mac 连接 `ws://<小车 Wi-Fi 地址>:8765`，导航用 `foxglove/mid360-navigation-layout.json`；Wi-Fi 下建议关闭两路原始点云。重型模式归属唯一 `roscar-demo-module.service`，整个 cgroup 绑定核心服务；模式切换等待旧进程全部退出、相机发布者消失、TaskHold 释放。核心退出连带停止模块，进程故障不重启授权。保留显式 ESTOP 和所有非目标故障锁存；普通停止不清锁存。
 
 FOLLOW/PERCEPTION 才加载 Pose/ReID/VitTrack；采集模式只开 RGB，关闭深度流、配准和本机检测模型；ROS_CONTROL/RELATIVE 不开相机。不调用 empty_cache 伪装卸载，直接终止模型进程释放 CUDA 内存。语音持续占用的内存是常驻基线。原 `roscar-capture-inference.service` 和旧全栈/适配服务必须停用，避免额外执行器和相机所有者。
 

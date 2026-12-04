@@ -102,6 +102,16 @@ class DemoEntry(unittest.TestCase):
             self.assertIn('motion_enabled:=false', lidar)
             self.assertIn('safety_config:=/test/safety.yaml', lidar)
 
+    def test_demo_foxglove_is_optional_and_switchable(self):
+        text = (ROOT/'scripts/run_demo_runtime.sh').read_text()
+        start = text.index('run_foxglove.sh')
+        block = text[text.rindex('if [[ "$DEMO_FOXGLOVE" == true ]]', 0, start):text.index('fi', start)]
+        # Started only when enabled, tracked as optional: its exit never stops voice/chassis/guard.
+        self.assertIn('OPTIONAL+=("$!")', block)
+        self.assertNotIn('PIDS+=', block)
+        self.assertIn('DEMO_FOXGLOVE="${DEMO_FOXGLOVE:-true}"', text)
+        self.assertIn("DEMO_FOXGLOVE must be true/false", text)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -14,7 +14,7 @@
 
 - Demo 板端可显式用 `SOT_MODEL_PATH` 指向同机构建的 VitTrack FP32 TensorRT engine；构建入口 `scripts/build_vittrack_engine.sh`，保留相邻源 ONNX/清单并校验两者哈希及固定输入输出。engine 加载失败即报错，不回退CPU；未指定engine的通用入口仍用原ONNX策略。源码与验证见 `docs/方案C单目标跟踪联动.md`。
 
-- Demo 按需开机入口为 `scripts/run_demo_onboard.sh` → `run_demo_runtime.sh`；语音和唯一底盘驱动常驻，`/robot/set_mode` 与拍照门面互斥管理重型模块。唯一 guard 由 `roscar-demo-guard.service` 管理，默认 camera，导航切 lidar。换 guard 前确认旧速度和状态发布者消失，两配置共用急停锁存。异常退出进入 ERROR，FAULT 需显式复位后才可换 guard。开机 IDLE/DISARMED、不录制，禁止叠加旧整车或 capture 服务。接口见 `docs/interfaces/Demo按需模式ROS接口.md`。
+- Demo 按需开机入口为 `scripts/run_demo_onboard.sh` → `run_demo_runtime.sh`；语音、唯一底盘驱动和 Foxglove bridge（可选进程，`DEMO_FOXGLOVE` 默认 true，用户 12-04 要求）常驻，`/robot/set_mode` 与拍照门面互斥管理重型模块。唯一 guard 由 `roscar-demo-guard.service` 管理，默认 camera，导航切 lidar。换 guard 前确认旧速度和状态发布者消失，两配置共用急停锁存。异常退出进入 ERROR，FAULT 需显式复位后才可换 guard。开机 IDLE/DISARMED、不录制，禁止叠加旧整车或 capture 服务。接口见 `docs/interfaces/Demo按需模式ROS接口.md`。
 
 - Demo 手柄 LB+START 接管时保留感知或导航模块，LB+X / LB+Y 交还跟随 / 导航。按住 LB+A 两秒（摇杆回中、`/joy` 连续）按 guard 状态复位急停或故障（用户 12-04 要求放到手柄上），只回到 DISARMED、不授权；启动器仍不自动清急停。B 停车保留导航，显式 IDLE 卸载全部模块。每次交接必须用新的 guard epoch 授权。导航使用估计的 MID360 外参与安全配置，实测后替换。更改 `ROSCAR-current`、重启 `roscar-robot.service`、实车运动或合并 PR 前须另行确认。切换服务时保留板端私有 `robot.env` 的 `DEMO_GAMEPAD`、`DEMO_GAMEPAD_HIGH_GEAR`、`CHASSIS_SERIAL_TX_TRACE`。
 

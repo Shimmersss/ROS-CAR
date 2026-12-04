@@ -1,3 +1,8 @@
+## 2026-12-04：Foxglove 随开机服务启动
+
+- 用户问能否可视化建图和导航，并要求把 Foxglove 加进开机服务。`run_demo_runtime.sh` 新增 `DEMO_FOXGLOVE`（默认 true，须为 true/false），以可选进程启动 `scripts/run_foxglove.sh`（端口 8765，日志 `artifacts/demo-runtime/foxglove.log`）：退出不停核心，随核心一起停止；bridge 只转发话题与点选目标，不发运动指令。`test_demo_entrypoints.py` 新增结构检查，纯 Python CI 通过。
+- 部署：两个文件覆盖前核对与分支版本一致，复制到板端 `ROSCAR-switch-20261203` 并重启 `roscar-robot.service`；8765 在监听，bridge 与运行时同为 ROS 域 182，已看到导航话题。重启时用户正在车上用手柄操作（急停已由用户用 LB+A 复位，接管成功，LB+Y 导航因 `obstacle_in_stopping_envelope` 被拒后重试），重启可能打断了操作；此后不再在用户现场操作时重启服务。
+
 ## 2026-12-04：手柄复位急停/故障
 
 - 用户问手柄为何不设复位并要求加上。原设计 BACK 锁存急停、复位只走 `/control/reset_estop`，避免误触清掉急停。新增 `reset_button`（默认 -1 关闭）与 `reset_hold_s`（默认 2 s，限 1–5 s）：按住 LB 并按住复位键持续满时长、两摇杆回中、`/joy` 不中断才触发一次，松开后才能再次触发，B/BACK 会重新计时，启动时已按住的键不算。手柄节点读 `/control/state`，ESTOP 调 `/control/reset_estop`、FAULT 调 `/control/reset_fault`，其他状态不调用；guard 复位后为 DISARMED，不授权，开车仍需 LB+START。Demo 入口与独立导航入口设 `reset_button:=0`（A）。播报器在 guard 报 `estop_reset_disarmed` / `fault_reset_disarmed` 时说「急停已解除」/「故障已复位」。

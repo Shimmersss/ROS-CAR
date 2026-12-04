@@ -31,7 +31,7 @@ Demo 按需模式与 MID360 导航已于 2026-12-03 通过 PR #34 合并到 main
 bash scripts/run_demo_onboard.sh
 ```
 
-由 `roscar-robot.service` 启动，开机 IDLE/DISARMED、不录制。用 `/follow/start` 开始跟随，`/robot/set_mode` 切到 NAVIGATION 等模式；手柄 LB+START 接管，LB+X / LB+Y 交还跟随 / 导航，B 停车，显式 IDLE 卸载全部模块。`ROBOT_MODE=navigation` 改为独立导航整机（`NAV_MOTION_ENABLED` 默认 false），三种整机入口互斥。详见 [Demo 文档入口](docs/demo/README.md) 与 [MID360 导航接入](docs/MID360导航接入.md)。
+由 `roscar-robot.service` 启动，开机 IDLE/DISARMED、不录制，并开 Foxglove bridge（端口 8765，`DEMO_FOXGLOVE=false` 可关）。用 `/follow/start` 开始跟随，`/robot/set_mode` 切到 NAVIGATION 等模式；手柄 LB+START 接管，LB+X / LB+Y 交还跟随 / 导航，B 停车，显式 IDLE 卸载全部模块。`ROBOT_MODE=navigation` 改为独立导航整机（`NAV_MOTION_ENABLED` 默认 false），三种整机入口互斥。详见 [Demo 文档入口](docs/demo/README.md) 与 [MID360 导航接入](docs/MID360导航接入.md)。
 
 **C 路线（Jetson）**
 
