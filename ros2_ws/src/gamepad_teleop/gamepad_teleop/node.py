@@ -5,7 +5,10 @@ owns /chassis/cmd_vel, the guard's EXTERNAL epoch and its authorization; this no
 touches /cmd_vel or /chassis/cmd_vel. Operator combos:
   deadman+START : /robot/set_mode ROS_CONTROL (the runtime selects EXTERNAL and authorizes)
   B             : /robot/stop (also stops FOLLOW or any other demo mode)
-  BACK          : /control/estop (latched; reset is deliberately not on the gamepad)
+  BACK          : /control/estop (latched)
+  deadman+reset_button held reset_hold_s (optional, A in the demo) : reset the guard's latched
+                  ESTOP (/control/reset_estop) or FAULT (/control/reset_fault) as /control/state
+                  reports it; the guard returns to DISARMED and nothing is re-armed
   deadman+follow_button (optional) : /robot/set_mode <follow_mode> (FOLLOW in the demo runtime,
                                      NAVIGATION in the navigation entry's runtime)
 The /robot/cmd_vel publisher exists only while the gamepad owns ROS_CONTROL, so it never
@@ -45,7 +48,10 @@ class GamepadTeleop(Node):
             self.declare_parameter(field.name, getattr(GamepadConfig(), field.name), read_only)
         for name, value in (('request_topic', '/robot/cmd_vel'), ('joy_topic', '/joy'),
                             ('base_frame', 'base_link'), ('follow_mode', 'FOLLOW'),
-                            ('estop_service', '/control/estop')):
+                            ('estop_service', '/control/estop'),
+                            ('reset_estop_service', '/control/reset_estop'),
+                            ('reset_fault_service', '/control/reset_fault'),
+                            ('control_state_topic', '/control/state')):
             self.declare_parameter(name, value, read_only)
         self.follow_mode = self.get_parameter('follow_mode').value
         if self.follow_mode not in ('FOLLOW', 'NAVIGATION'):
@@ -58,6 +64,7 @@ class GamepadTeleop(Node):
             raise ValueError('Gamepad requests go to the runtime facade, never a guard input or /cmd_vel')
         self.base_frame = self.get_parameter('base_frame').value
         self.state, self.state_at = {}, -math.inf
+        self.control, self.control_at = {}, -math.inf
         self.pub = None            # exists only while the gamepad owns ROS_CONTROL
         self.owning = False        # ROS_CONTROL requested or active on our behalf
         self.mode_call = None      # (label, deadline) of an outstanding /robot/set_mode
@@ -66,16 +73,22 @@ class GamepadTeleop(Node):
         group = ReentrantCallbackGroup()
         self.create_subscription(Joy, self.get_parameter('joy_topic').value, self.on_joy, 10)
         self.create_subscription(String, '/robot/state', self.on_state, 10)
+        self.create_subscription(String, self.get_parameter('control_state_topic').value, self.on_control, 10)
         self.mode_client = self.create_client(SetRuntimeMode, '/robot/set_mode', callback_group=group)
         self.stop_client = self.create_client(Trigger, '/robot/stop', callback_group=group)
         self.estop_client = self.create_client(Trigger, self.get_parameter('estop_service').value, callback_group=group)
+        self.reset_clients = {
+            'ESTOP': self.create_client(Trigger, self.get_parameter('reset_estop_service').value, callback_group=group),
+            'FAULT': self.create_client(Trigger, self.get_parameter('reset_fault_service').value, callback_group=group)}
         self.timer = self.create_timer(.05, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
         cfg = self.cfg
         self.get_logger().info(
             f'Gamepad ready: hold button {cfg.deadman_button} + press {cfg.arm_button} for ROS_CONTROL; '
             f'button {cfg.stop_button} stop, {cfg.estop_button} ESTOP'
             + (f', {cfg.deadman_button}+{cfg.follow_button} {self.follow_mode}' if cfg.follow_button >= 0 else '')
-            + (f', {cfg.deadman_button}+{cfg.navigation_button} NAVIGATION' if cfg.navigation_button >= 0 else ''))
+            + (f', {cfg.deadman_button}+{cfg.navigation_button} NAVIGATION' if cfg.navigation_button >= 0 else '')
+            + (f', hold {cfg.deadman_button}+{cfg.reset_button} {cfg.reset_hold_s:g} s RESET'
+               if cfg.reset_button >= 0 else ''))
 
     # --- inputs -------------------------------------------------------------------------
     def on_state(self, message):
@@ -86,6 +99,27 @@ class GamepadTeleop(Node):
             self.state, self.state_at = value, time.monotonic()
         except (TypeError, ValueError):
             self.state, self.state_at = {}, -math.inf
+
+    def on_control(self, message):
+        try:
+            value = json.loads(message.data)
+            if not isinstance(value, dict):
+                raise ValueError
+            self.control, self.control_at = value, time.monotonic()
+        except (TypeError, ValueError):
+            self.control, self.control_at = {}, -math.inf
+
+    def reset_latch(self):
+        """Reset whichever latch the guard reports; a stale or unlatched state resets nothing."""
+        if time.monotonic() - self.control_at > STATE_TIMEOUT_S:
+            self.get_logger().error('RESET: guard state unavailable; nothing reset')
+            return
+        latch = self.control.get('authority_state')
+        if latch not in self.reset_clients:
+            self.get_logger().info(f'RESET: guard is {latch}; nothing to reset')
+            return
+        self.release('RESET')
+        self.call(self.reset_clients[latch], Trigger.Request(), 'RESET ' + latch)
 
     def on_joy(self, message):
         now = time.monotonic()
@@ -104,6 +138,8 @@ class GamepadTeleop(Node):
             elif event == 'NAVIGATION':
                 self.release('NAVIGATION')
                 self.request_mode('NAVIGATION')
+            elif event == 'RESET':
+                self.reset_latch()
             elif event == 'GEAR' and self.owning and self.active(now):
                 self.logic.high_gear = not self.logic.high_gear
                 self.get_logger().info('Gamepad gear: ' + ('high' if self.logic.high_gear else 'low'))

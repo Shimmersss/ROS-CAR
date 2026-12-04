@@ -74,6 +74,10 @@ class PhaseTransitions:
         if authority == 'ESTOP':
             self.follow_started = False
             return '已紧急制动'
+        reset = {'estop_reset_disarmed': '急停已解除', 'fault_reset_disarmed': '故障已复位'}
+        if authority == 'DISARMED' and state.get('authority_reason') in reset:
+            self.follow_started = False
+            return reset[state['authority_reason']]
         if authority == 'FAULT':
             if not str(state.get('last_fault', '')).startswith('target_'):
                 return '跟随暂停，请检查' if mode == 'FOLLOW' else None

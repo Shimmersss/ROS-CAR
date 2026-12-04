@@ -341,9 +341,11 @@ class Scenario:
         assert [profile for profile, _ in self.guard.starts] == ['camera', 'lidar', 'camera']
         assert all(v.linear.x == 0. and v.angular.z == 0. for v in self.velocities[stopped:])
         assert all(max(counts) <= 1 for counts in self.graph)
-        self.heard(['开始跟随', '跟随已暂停', '手柄已接管', '开始跟随', '跟随已暂停', '导航已就绪',
-                    '手柄已接管', '导航已就绪', '已停车'])
-        assert self.spoken[0] == '开始跟随' and self.spoken[-1] == '已停车', self.spoken  # guard starts are silent
+        # '跟随已暂停' on takeover may coalesce into the next state; the outcomes may not.
+        self.heard(['开始跟随', '手柄已接管', '开始跟随', '导航已就绪', '手柄已接管', '导航已就绪', '已停车'])
+        # Camera guard starts (boot, return from navigation) must not claim a paused follow.
+        assert '跟随已暂停' not in self.spoken[:self.spoken.index('开始跟随')], self.spoken
+        assert self.spoken[-1] == '已停车', self.spoken
         print('PASS transition graph, stale epochs, retained modules, lidar high-gear limits; spoken: '
               + ' / '.join(self.spoken), flush=True)
 

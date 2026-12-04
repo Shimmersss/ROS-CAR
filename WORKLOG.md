@@ -1,3 +1,9 @@
+## 2026-12-04：手柄复位急停/故障
+
+- 用户问手柄为何不设复位并要求加上。原设计 BACK 锁存急停、复位只走 `/control/reset_estop`，避免误触清掉急停。新增 `reset_button`（默认 -1 关闭）与 `reset_hold_s`（默认 2 s，限 1–5 s）：按住 LB 并按住复位键持续满时长、两摇杆回中、`/joy` 不中断才触发一次，松开后才能再次触发，B/BACK 会重新计时，启动时已按住的键不算。手柄节点读 `/control/state`，ESTOP 调 `/control/reset_estop`、FAULT 调 `/control/reset_fault`，其他状态不调用；guard 复位后为 DISARMED，不授权，开车仍需 LB+START。Demo 入口与独立导航入口设 `reset_button:=0`（A）。播报器在 guard 报 `estop_reset_disarmed` / `fault_reset_disarmed` 时说「急停已解除」/「故障已复位」。
+- 验证：纯 Python CI 通过；`gamepad_teleop` 逻辑测试新增 4 项及配置校验用例，`test_phases.py` 共 10 项通过；Humble 容器 `test_demo_gamepad_runtime.py` 用真实 guard 验证短按 LB+A 不复位、按住两秒后 ESTOP→DISARMED（原因 `estop_reset_disarmed`，持久锁存文件清除，未授权）、随后可 LB+START 接管。切换播报断言改为只要求结果按序出现：接管时的「跟随已暂停」会按设计与下一状态合并，不再强制。`test_demo_nav_follow_switch.py` 本次 9 次中 1 次在原有故障场景段（`module_exited`）偶发失败，不含改动的 main 同期 4 次全过，暂未定位。
+- 部署：9 个文件覆盖前核对与分支版本一致，复制到板端 `ROSCAR-switch-20261203`，单独构建 `gamepad_teleop`、`roscar_api`，板上测试 28 + 10 项通过，重启 `roscar-robot.service`；手柄节点日志显示 `hold 4+0 2 s RESET`。车上急停仍为锁存，未代为复位；手柄实际复位待用户现场操作确认。
+
 ## 2026-12-04：模式切换语音播报
 
 - 用户问切换模式是否有语音提醒：原播报器只读 guard 的 `/control/state`，导航加载、手柄接管、停车和切换失败都不出声。按用户要求补上并部署。

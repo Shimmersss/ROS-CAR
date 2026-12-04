@@ -12,9 +12,11 @@
     deadman_button: 4       # LB: hold to move; release = zero immediately
     arm_button: 7           # START: with LB held and sticks centered, /robot/set_mode ROS_CONTROL
     stop_button: 1          # B: /robot/stop (stops any demo mode, including FOLLOW)
-    estop_button: 6         # BACK: /control/estop (latched; reset with /control/reset_estop)
+    estop_button: 6         # BACK: /control/estop (latched)
     follow_button: -1       # e.g. 3 (Y) with LB held asks for FOLLOW; -1 = disabled
     navigation_button: -1   # with LB held asks for NAVIGATION; -1 = disabled (follow/navigation switching: X=2 FOLLOW, Y=3 NAVIGATION)
+    reset_button: -1        # e.g. 0 (A): hold with LB and centered sticks for reset_hold_s to reset ESTOP/FAULT; -1 = disabled
+    reset_hold_s: 2.0
     gear_button: 5          # RB with LB held and centered sticks, when explicitly enabled
     max_linear_mps: 0.15
     max_reverse_mps: 0.10

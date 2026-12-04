@@ -47,9 +47,10 @@ start speech ros2 launch roscar_api speech_api.launch.py with_announcements:=tru
 start manager ros2 run demo_motion runtime_manager --ros-args -p project_root:="$ROOT" \
   -p nav_min_turn_radius_m:="${NAV_MIN_TURN_RADIUS_M:-0.4}"
 if [[ "$DEMO_GAMEPAD" == true ]]; then
-  # Gamepad -> /robot/set_mode ROS_CONTROL + /robot/cmd_vel; LB+START to drive, B stop, BACK ESTOP.
+  # Gamepad -> /robot/set_mode ROS_CONTROL + /robot/cmd_vel; LB+START to drive, B stop, BACK ESTOP,
+  # hold LB+A 2 s to reset a latched ESTOP/FAULT (disarmed only).
   setsid ros2 launch gamepad_teleop gamepad.launch.py device_id:="${GAMEPAD_DEVICE_ID:-0}" \
-    follow_button:=2 navigation_button:=3 estop_service:=/robot/estop \
+    follow_button:=2 navigation_button:=3 reset_button:=0 estop_service:=/robot/estop \
     high_gear_enabled:="$DEMO_GAMEPAD_HIGH_GEAR" \
     >"$ROOT/artifacts/demo-runtime/gamepad.log" 2>&1 &
   OPTIONAL+=("$!")

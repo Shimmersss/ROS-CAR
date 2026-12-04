@@ -50,6 +50,21 @@ def test_follow_does_not_repeat_during_target_recovery_and_stop_is_announced():
     assert phases.control(dict(command_mode='IDLE', authority_state='ESTOP')) == '已紧急制动'
 
 
+def test_latch_resets_are_announced_once():
+    phases = PhaseTransitions()
+    assert phases.control(dict(command_mode='IDLE', authority_state='ESTOP')) == '已紧急制动'
+    reset = dict(command_mode='IDLE', authority_state='DISARMED', authority_reason='estop_reset_disarmed')
+    assert phases.control(reset) == '急停已解除'
+    assert phases.control(reset) is None
+    assert phases.control(dict(command_mode='FOLLOW', authority_state='FAULT', last_fault='request_timeout')) == '跟随暂停，请检查'
+    assert phases.control(dict(command_mode='IDLE', authority_state='DISARMED',
+                               authority_reason='fault_reset_disarmed')) == '故障已复位'
+    # A plain stop is not a reset.
+    assert phases.control(dict(command_mode='FOLLOW', authority_state='ARMED_FOLLOW')) == '开始跟随'
+    assert phases.control(dict(command_mode='IDLE', authority_state='DISARMED',
+                               authority_reason='operator_stop')) == '跟随已暂停'
+
+
 def test_unarmed_follow_guard_start_is_not_a_pause():
     phases = PhaseTransitions()
     assert phases.control(dict(command_mode='FOLLOW', authority_state='DISARMED')) is None
