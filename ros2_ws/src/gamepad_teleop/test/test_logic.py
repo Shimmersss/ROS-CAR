@@ -132,7 +132,8 @@ def test_slew_limits_growth_but_not_braking():
 @pytest.mark.parametrize('overrides', [
     dict(axis_linear=1, axis_angular=1), dict(deadman_button=7), dict(follow_button=4),
     dict(max_linear_mps=0.8), dict(deadzone=0.6), dict(joy_timeout_s=3.), dict(stop_button=-1),
-    dict(max_angular_rps=math.nan), dict(min_turn_radius_m=0.)])
+    dict(max_angular_rps=math.nan), dict(min_turn_radius_m=0.), dict(reset_button=4),
+    dict(reset_button=7), dict(reset_hold_s=.5), dict(reset_hold_s=math.inf)])
 def test_invalid_config_rejected(overrides):
     with pytest.raises(ValueError):
         GamepadConfig(**overrides).validate()
@@ -141,3 +142,49 @@ def test_invalid_config_rejected(overrides):
 def test_from_mapping_rejects_unknown_keys():
     with pytest.raises(ValueError):
         GamepadConfig.from_mapping({'axis_lin': 1})
+
+
+def hold(logic, start, seconds, axes=None, **pressed):
+    """Feed /joy at 20 Hz from start for seconds; return the events seen."""
+    events, t = [], start
+    while t <= start + seconds + 1e-9:
+        events += logic.update(*joy(axes, **pressed), now=t)
+        t += .05
+    return events
+
+
+def test_reset_disabled_by_default():
+    logic = make()
+    assert 'RESET' not in hold(logic, 1., 3., LB=1, A=1)
+
+
+def test_reset_needs_continuous_deadman_hold_with_centered_sticks():
+    logic = make(reset_button=0)
+    assert hold(logic, 1., 1.9, LB=1, A=1) == []           # not yet 2 s
+    assert hold(logic, 2.95, .2, LB=1, A=1) == ['RESET']  # crosses 2 s once
+    assert hold(logic, 3.2, 3., LB=1, A=1) == []           # held on: no repeat
+    logic.update(*joy(), now=6.3)                          # release
+    assert hold(logic, 6.4, 2.1, LB=1, A=1) == ['RESET']  # a new hold resets again
+    assert hold(logic, 9., 3., A=1) == []                  # A alone does nothing
+    assert hold(logic, 12.1, 3., axes=stick(linear=.8), LB=1, A=1) == []  # sticks must be centered
+
+
+def test_reset_hold_restarts_after_joy_gap_or_stop():
+    logic = make(reset_button=0)
+    assert hold(logic, 1., 1.5, LB=1, A=1) == []
+    # /joy silent for 1 s, then the hold resumes: the clock restarts.
+    assert hold(logic, 3.5, 1.5, LB=1, A=1) == []
+    assert hold(logic, 5.05, .5, LB=1, A=1) == ['RESET']
+    logic.update(*joy(), now=6.)
+    assert hold(logic, 6.1, 1.5, LB=1, A=1) == []
+    assert logic.update(*joy(LB=1, A=1, B=1), now=7.65) == ['STOP']  # a stop restarts the hold
+    assert hold(logic, 7.7, 1.9, LB=1, A=1, B=1) == []
+
+
+def test_reset_button_held_at_startup_is_ignored():
+    logic = TeleopLogic(GamepadConfig(reset_button=0))
+    t, events = 0., []
+    while t < 3.:
+        events += logic.update(*joy(LB=1, A=1), now=t)
+        t += .05
+    assert events == []

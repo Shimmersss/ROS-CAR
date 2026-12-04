@@ -116,9 +116,12 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 | 松开 LB | 立即输出零，保持 ROS_CONTROL |
 | 按住 LB + X / LB + Y | 交还跟随 / 导航 |
 | B | `/robot/stop` 停车，保留已运行的导航模块 |
-| BACK | `/robot/estop` 停车并请求当前 guard 锁存急停。复位用 `/control/reset_estop` |
+| BACK | `/robot/estop` 停车并请求当前 guard 锁存急停 |
+| 按住 LB + 按住 A 两秒（两摇杆回中） | 按 `/control/state` 复位锁存的急停（`/control/reset_estop`）或故障（`/control/reset_fault`），只回到 DISARMED，不授权；短按、单按 A、摇杆不回中或中途 `/joy` 中断都不会复位。播报「急停已解除」/「故障已复位」 |
 
 启动前已有的按键不会触发动作。接管期间，`/joy` 超过 0.5 秒没有更新，或接收到格式不符的输入时，手柄节点发零并调用 `/robot/stop`。语音、API 或冲突导致调度器离开 `ROS_CONTROL` 时，手柄节点释放发布者，需重新按 LB+START。Demo 启动时设 `follow_button=2`、`navigation_button=3`。单独启动手柄节点时，两键默认关闭。
+
+**切换播报（2026-12-04）。** 阶段播报器同时读 `/robot/state`，经唯一 TTS 队列播报：加载导航或跟随模块时「正在加载导航/跟随，请稍候」，就绪时「导航已就绪」「手柄已接管」，导航或手柄模式停车时「已停车」，启动失败时「导航启动失败／跟随启动失败／手柄接管失败」加简短原因（停车包络内有障碍、需解除急停或复位故障、主人认领失败、模块未启动）。跟随的开始/暂停、急停及其复位仍由 guard 状态播报，camera guard 启动时不再误报「跟随已暂停」。播报只观察状态，不调用模式或运动接口。
 
 **现场试运行通过（2026-12-02）。** 车上使用 Xbox 360 兼容手柄（413d:2104，xpad 8 轴/11 键，设备为 `/dev/input/js0`），板上已有 `ros-humble-joy`。本次从 `/home/wheeltec/gamepad-trial/` 手动运行。现场确认 LB+START 接管、按住 LB 行驶、松开归零、B 停车退出。前进指令 0.15 m/s 时，里程计为 0.14～0.15 m/s，后退指令 −0.10 m/s 时约为 −0.10 m/s。右摇杆横向为 `/joy` 轴 3，满舵指令达到 0.4 m 软件半径限制。里程计角速度在直行时也有波动，前进转向方向及倒车时的转向符号仍需现场目测，机械转弯半径待 T1.6 标定。换手柄时，先用 `ros2 topic echo /joy` 核对按键和轴索引。
 
@@ -297,7 +300,7 @@ ros2 service call /control/estop std_srvs/srv/Trigger '{}'
 
 `/robot/state` 为 JSON：mode、phase、detail、generation、recording=false。phase 包含 BOOTING/IDLE/STARTING/ACTIVE/STOPPING/ERROR。最终运动状态仍读 `/control/state`，跟随细节读 `/control/follow_state`，主人和跌倒沿用原 `/perception/*` 契约。
 
-开机 `roscar-robot.service` 只启动常驻核心，完成 STOP 后进入 IDLE/DISARMED；不启动相机、推理、跟随或录像。重型模式归属唯一 `roscar-demo-module.service`，整个 cgroup 绑定核心服务；模式切换等待旧进程全部退出、相机发布者消失、TaskHold 释放。核心退出连带停止模块，进程故障不重启授权。保留显式 ESTOP 和所有非目标故障锁存；普通停止不清锁存。
+开机 `roscar-robot.service` 只启动常驻核心，完成 STOP 后进入 IDLE/DISARMED；不启动相机、推理、跟随或录像。核心同时启动 Foxglove bridge（2026-12-04 用户要求，`DEMO_FOXGLOVE` 默认 true，端口 8765，日志 `artifacts/demo-runtime/foxglove.log`）：它是可选进程，只转发话题和 Foxglove 点选的目标点，不发运动指令，退出不会停掉核心。Mac 连接 `ws://<小车 Wi-Fi 地址>:8765`，导航用 `foxglove/mid360-navigation-layout.json`；Wi-Fi 下建议关闭两路原始点云。重型模式归属唯一 `roscar-demo-module.service`，整个 cgroup 绑定核心服务；模式切换等待旧进程全部退出、相机发布者消失、TaskHold 释放。核心退出连带停止模块，进程故障不重启授权。保留显式 ESTOP 和所有非目标故障锁存；普通停止不清锁存。
 
 FOLLOW/PERCEPTION 才加载 Pose/ReID/VitTrack；采集模式只开 RGB，关闭深度流、配准和本机检测模型；ROS_CONTROL/RELATIVE 不开相机。不调用 empty_cache 伪装卸载，直接终止模型进程释放 CUDA 内存。语音持续占用的内存是常驻基线。原 `roscar-capture-inference.service` 和旧全栈/适配服务必须停用，避免额外执行器和相机所有者。
 

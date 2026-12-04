@@ -12,7 +12,7 @@ def teleop(context):
     overrides = {'follow_mode': LaunchConfiguration('follow_mode').perform(context),
                  'high_gear_enabled': LaunchConfiguration('high_gear_enabled').perform(context) == 'true'}
     overrides['estop_service'] = LaunchConfiguration('estop_service').perform(context)
-    for name in ('follow_button', 'navigation_button'):
+    for name in ('follow_button', 'navigation_button', 'reset_button'):
         button = LaunchConfiguration(name).perform(context)
         if button:  # empty keeps the config file's button mapping
             overrides[name] = int(button)
@@ -30,6 +30,7 @@ def generate_launch_description():
         # navigation runtime for NAVIGATION instead of the demo's FOLLOW.
         DeclareLaunchArgument('follow_button', default_value=''),
         DeclareLaunchArgument('navigation_button', default_value=''),
+        DeclareLaunchArgument('reset_button', default_value=''),
         DeclareLaunchArgument('estop_service', default_value='/control/estop'),
         DeclareLaunchArgument('follow_mode', default_value='FOLLOW', choices=['FOLLOW', 'NAVIGATION']),
         DeclareLaunchArgument('high_gear_enabled', default_value='false', choices=['true', 'false']),

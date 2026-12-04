@@ -8,9 +8,10 @@ docker run --rm -e ROS_LOCALHOST_ONLY=1 -e ROS_DOMAIN_ID=214 \
   "${ROSCAR_C_TEST_IMAGE:-roscar-humble-test}" bash -c '
     set -e
     source /opt/ros/humble/setup.bash
-    colcon build --base-paths /workspace/ros2_ws/src --packages-up-to demo_motion motion_guard yolo_person_tracker capture_task gamepad_teleop navigation_bringup
+    colcon build --base-paths /workspace/ros2_ws/src --packages-up-to demo_motion motion_guard yolo_person_tracker capture_task gamepad_teleop navigation_bringup roscar_api
     source install/setup.bash
     PYTHONPATH=/workspace/ros2_ws/src/demo_motion python3 -m pytest -q -p no:cacheprovider /workspace/ros2_ws/src/demo_motion/test
+    python3 -m pytest -q -p no:cacheprovider /workspace/ros2_ws/src/roscar_api/test/test_phases.py
     ROS_DOMAIN_ID=228 python3 /workspace/tests/test_demo_runtime_manager.py
     ROS_DOMAIN_ID=229 python3 /workspace/tests/test_demo_gamepad_runtime.py
     ROS_DOMAIN_ID=230 python3 /workspace/tests/test_nav_gamepad_runtime.py

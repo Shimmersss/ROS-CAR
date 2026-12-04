@@ -104,7 +104,7 @@ if [[ "$NAV_GAMEPAD" == true ]]; then
     exec ros2 run demo_motion nav_runtime --ros-args -p min_turn_radius_m:="$2"' _ "$ROOT" \
     "${NAV_MIN_TURN_RADIUS_M:-0.4}"
   start_module gamepad bash -c 'source /opt/ros/humble/setup.bash && source "$1/install/setup.bash" &&
-    exec ros2 launch gamepad_teleop gamepad.launch.py device_id:="$2" follow_button:=3 follow_mode:=NAVIGATION' \
+    exec ros2 launch gamepad_teleop gamepad.launch.py device_id:="$2" follow_button:=3 follow_mode:=NAVIGATION reset_button:=0' \
     _ "$ROOT" "${GAMEPAD_DEVICE_ID:-0}"
 fi
 if [[ "$WITH_VOICE" == true ]]; then

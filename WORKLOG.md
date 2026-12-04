@@ -1,3 +1,28 @@
+## 2026-12-04：Foxglove 随开机服务启动
+
+- 用户问能否可视化建图和导航，并要求把 Foxglove 加进开机服务。`run_demo_runtime.sh` 新增 `DEMO_FOXGLOVE`（默认 true，须为 true/false），以可选进程启动 `scripts/run_foxglove.sh`（端口 8765，日志 `artifacts/demo-runtime/foxglove.log`）：退出不停核心，随核心一起停止；bridge 只转发话题与点选目标，不发运动指令。`test_demo_entrypoints.py` 新增结构检查，纯 Python CI 通过。
+- 部署：两个文件覆盖前核对与分支版本一致，复制到板端 `ROSCAR-switch-20261203` 并重启 `roscar-robot.service`；8765 在监听，bridge 与运行时同为 ROS 域 182，已看到导航话题。重启时用户正在车上用手柄操作（急停已由用户用 LB+A 复位，接管成功，LB+Y 导航因 `obstacle_in_stopping_envelope` 被拒后重试），重启可能打断了操作；此后不再在用户现场操作时重启服务。
+
+## 2026-12-04：手柄复位急停/故障
+
+- 用户问手柄为何不设复位并要求加上。原设计 BACK 锁存急停、复位只走 `/control/reset_estop`，避免误触清掉急停。新增 `reset_button`（默认 -1 关闭）与 `reset_hold_s`（默认 2 s，限 1–5 s）：按住 LB 并按住复位键持续满时长、两摇杆回中、`/joy` 不中断才触发一次，松开后才能再次触发，B/BACK 会重新计时，启动时已按住的键不算。手柄节点读 `/control/state`，ESTOP 调 `/control/reset_estop`、FAULT 调 `/control/reset_fault`，其他状态不调用；guard 复位后为 DISARMED，不授权，开车仍需 LB+START。Demo 入口与独立导航入口设 `reset_button:=0`（A）。播报器在 guard 报 `estop_reset_disarmed` / `fault_reset_disarmed` 时说「急停已解除」/「故障已复位」。
+- 验证：纯 Python CI 通过；`gamepad_teleop` 逻辑测试新增 4 项及配置校验用例，`test_phases.py` 共 10 项通过；Humble 容器 `test_demo_gamepad_runtime.py` 用真实 guard 验证短按 LB+A 不复位、按住两秒后 ESTOP→DISARMED（原因 `estop_reset_disarmed`，持久锁存文件清除，未授权）、随后可 LB+START 接管。切换播报断言改为只要求结果按序出现：接管时的「跟随已暂停」会按设计与下一状态合并，不再强制。`test_demo_nav_follow_switch.py` 本次 9 次中 1 次在原有故障场景段（`module_exited`）偶发失败，不含改动的 main 同期 4 次全过，暂未定位。
+- 部署：9 个文件覆盖前核对与分支版本一致，复制到板端 `ROSCAR-switch-20261203`，单独构建 `gamepad_teleop`、`roscar_api`，板上测试 28 + 10 项通过，重启 `roscar-robot.service`；手柄节点日志显示 `hold 4+0 2 s RESET`。车上急停仍为锁存，未代为复位；手柄实际复位待用户现场操作确认。
+
+## 2026-12-04：模式切换语音播报
+
+- 用户问切换模式是否有语音提醒：原播报器只读 guard 的 `/control/state`，导航加载、手柄接管、停车和切换失败都不出声。按用户要求补上并部署。
+- `roscar_api` 新增 `RuntimeTransitions`，阶段播报器订阅 `/robot/state`，同一次切换只报一次：加载模块时「正在加载导航/跟随，请稍候」，就绪时「导航已就绪」「手柄已接管」，导航或手柄模式停车时「已停车」，失败时「导航启动失败／跟随启动失败／手柄接管失败」加原因（停车包络内有障碍、需解除急停或复位故障、主人认领、模块、guard）。跟随开始/暂停和急停仍由原 guard 状态播报；修正 camera guard 以 FOLLOW/DISARMED 启动后回 IDLE 时误报「跟随已暂停」（开机和导航切回时会出现）。急停期间的停车不再报「已停车」。只观察状态、走唯一 TTS 队列，不调用模式或运动接口。
+- 验证：纯 Python CI 通过；`test_phases.py` 新增 4 项，共 9 项通过；Humble 容器 `test_demo_nav_follow_switch.py` 接入真实播报节点和假 `/voice/say`，用真实 guard 进程走完手柄切换全流程，实际播报顺序为「开始跟随 / 跟随已暂停 / 手柄已接管 / 开始跟随 / 跟随已暂停 / 正在加载导航，请稍候 / 导航已就绪 / 手柄已接管 / 导航已就绪 / 已停车」，已加入 `scripts/test_demo_container.sh`。同一脚本中的 `test_guard_request_scheduling_runtime.py` 报 request_timeout，不含本次改动的 main 原样代码在同一容器中同样连续失败，属既有问题，未处理。
+- 部署：只把 `announcements.py`、`phases.py`、`test_phases.py` 复制到板端 `ROSCAR-switch-20261203`（覆盖前核对与 main 原文件一致；未做整目录同步，因白名单会带上本地 Git 忽略的 `wheeltec_mic_aiui/AIUI/cfg/aiui.cfg`），在该 overlay 单独构建 `roscar_api`，板上 9 项测试通过，重启 `roscar-robot.service`。急停锁存下通过 `/robot/set_mode NAVIGATION` 实测：播报器发出「正在加载导航，请稍候」「导航启动失败，请先解除急停」，全程 `/cmd_vel` 为零，随后 IDLE 卸载导航并换回 camera guard。TTS 日志不逐句记录，是否实际出声待用户在车边确认；急停未复位时每次开机会播「已紧急制动」。
+
+## 2026-12-04：开机服务切换到导航/跟随双切换版本
+
+- 用户要求把当前导航设为开机启动。`ROSCAR-current` 从 `ROSCAR-demo-20261016` 改指 Codex 隔离部署的 `ROSCAR-switch-20261203`（`VALIDATED_COMMIT` 为 `7cfa334`，已在 main），`roscar-robot.service` 单元和私有 `robot.env` 未改。开机仍是 IDLE/DISARMED 的按需入口，导航由 LB+Y 或 `/robot/set_mode NAVIGATION` 按需加载，未设成开机自动进入导航。
+- 首次重启失败：新目录缺底盘独立构建 `ros2_ws/chassis_install`（Codex 隔离验证未启动底盘和语音），立即切回旧目录恢复服务。随后补齐指向旧目录的链接：`chassis_install`（`chassis_vendor` 源码与旧目录一致）、`.venv-yolo`、9 个 ReID/VitTrack 权重及清单；核对 `robot.env` 中 8 个路径在新目录下均存在（只核对存在性，未输出内容）。
+- 第二次重启后服务 active：底盘串口打开，Qwen3-ASR 与 Matcha TTS 加载，手柄识别（LB+X 跟随、LB+Y 导航），camera guard 运行，`/robot/state` 为 IDLE / guard camera / 无模块，/cmd_vel 唯一出口。guard 为 ESTOP 锁存（`persisted_estop`），锁存文件在切换前 15:11 已为 true，属原有状态；启动器按约定不清急停，复位需用户确认后调用 `/control/reset_estop`。
+- 未验证：LB+Y 加载导航、手柄在 lidar guard 下驾驶、跟随 ↔ 导航切换均未上车实测；Gemini 未接通时跟随不可用；lidar guard 估计停车包络约 0.64 m。依赖整合（链接改为新目录内的实体）仍待办。
+
 ## 2026-12-04：更新 README
 
 - 按用户要求更新 README：PR #34 已合并到 main（`8adb2e7`），开机服务仍为 10-19 部署、新代码只做过板端隔离验证；状态表改为 12-04，新增 Demo 按需入口、手柄、导航、拍照推理行，C 跌倒行补 10-19 现场确认但非系统验收；快速入口加 `run_demo_onboard.sh`，测试补 Demo/导航容器回归，同步示例改为当前 Wi-Fi 地址和隔离目录；目录补 demo_interfaces、demo_motion、gamepad_teleop、mid360_vendor、services。文档索引按接口 / Demo 与导航 / C / 拍照推理 / 语音与舌苔 / 公共重排，补入此前漏登记的 5 份现行文档。`docs/demo/README.md` 同步改为“已合并”。

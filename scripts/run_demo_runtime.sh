@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Boot: voice + unique chassis/guard + lightweight dispatcher. No camera or recording.
+# Boot: voice + unique chassis/guard + lightweight dispatcher (+ Foxglove bridge). No camera or recording.
 set -eo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/demo_runtime_env.sh"
 mkdir -p "$ROOT/artifacts/demo-runtime" "$ROOT/artifacts/project"
@@ -19,6 +19,10 @@ if [[ "$DEMO_GAMEPAD_HIGH_GEAR" == true ]]; then
   [[ "$DEMO_GAMEPAD" == true ]] || { echo 'High gear requires DEMO_GAMEPAD=true' >&2; exit 2; }
   export CHASSIS_MAX_LINEAR_MPS=0.50
 fi
+# Foxglove bridge on port 8765 (user request 2026-12-04): view the map and click navigation
+# goals. Optional: it never commands motion and its exit leaves the core running.
+DEMO_FOXGLOVE="${DEMO_FOXGLOVE:-true}"
+[[ "$DEMO_FOXGLOVE" == true || "$DEMO_FOXGLOVE" == false ]] || { echo 'DEMO_FOXGLOVE must be true/false' >&2; exit 2; }
 [[ "${GAMEPAD_DEVICE_ID:-0}" =~ ^[0-9]+$ ]] || { echo 'GAMEPAD_DEVICE_ID must be a non-negative integer' >&2; exit 2; }
 PIDS=()
 OPTIONAL=()  # stopped with the core, but their exit does not restart it
@@ -47,11 +51,16 @@ start speech ros2 launch roscar_api speech_api.launch.py with_announcements:=tru
 start manager ros2 run demo_motion runtime_manager --ros-args -p project_root:="$ROOT" \
   -p nav_min_turn_radius_m:="${NAV_MIN_TURN_RADIUS_M:-0.4}"
 if [[ "$DEMO_GAMEPAD" == true ]]; then
-  # Gamepad -> /robot/set_mode ROS_CONTROL + /robot/cmd_vel; LB+START to drive, B stop, BACK ESTOP.
+  # Gamepad -> /robot/set_mode ROS_CONTROL + /robot/cmd_vel; LB+START to drive, B stop, BACK ESTOP,
+  # hold LB+A 2 s to reset a latched ESTOP/FAULT (disarmed only).
   setsid ros2 launch gamepad_teleop gamepad.launch.py device_id:="${GAMEPAD_DEVICE_ID:-0}" \
-    follow_button:=2 navigation_button:=3 estop_service:=/robot/estop \
+    follow_button:=2 navigation_button:=3 reset_button:=0 estop_service:=/robot/estop \
     high_gear_enabled:="$DEMO_GAMEPAD_HIGH_GEAR" \
     >"$ROOT/artifacts/demo-runtime/gamepad.log" 2>&1 &
+  OPTIONAL+=("$!")
+fi
+if [[ "$DEMO_FOXGLOVE" == true ]]; then
+  setsid bash "$ROOT/scripts/run_foxglove.sh" >"$ROOT/artifacts/demo-runtime/foxglove.log" 2>&1 &
   OPTIONAL+=("$!")
 fi
 wait -n "${PIDS[@]}"
