@@ -1,3 +1,9 @@
+## 2026-12-04：同步脚本跳过 Git 忽略文件
+
+- 12-04 部署前的同步预览会把 Git 忽略的厂商语音配置 `ros2_ws/src/wheeltec_mic_aiui/AIUI/cfg/aiui.cfg` 和多个 `.pytest_cache/` 传上车，当次只好逐个复制文件。`scripts/sync_to_jetson.py` 改为先用 `git ls-files --cached --others --exclude-standard` 列出白名单内 Git 跟踪或未被忽略的文件，再交给 rsync `--files-from`；被忽略的文件（含嵌套 `.gitignore` 与 `.git/info/exclude`）、本机已删除的跟踪文件和子仓库目录都不传，原有排除规则在列表和 rsync 两处保留。不在 Git 工作区时拒绝同步。默认 dry-run、`--apply` 才写、无远端删除、白名单路径均不变；强制加入 Git 的 `data/catalog` 仍会同步。
+- 新增 `tests/test_sync_to_jetson.py`（纳入 `ci_unit_tests.sh`，无需 ROS）：临时仓库套用项目真实 `.gitignore`，验证 aiui.cfg、`.pytest_cache`、`__pycache__`、嵌套忽略、`local.*` 与权重不在计划内，跟踪和未忽略的新源码在；当前仓库计划不含被忽略文件；命令默认 dry-run 且无任何删除参数。`docs/development.md` 同步说明。
+- 最小审查：主工作区（本机确有 aiui.cfg 和 `.pytest_cache`）的计划为 1657 个文件，均不含二者；用本机 openrsync 按同样的 `--files-from` 复制到临时目录得到同样 1657 个文件，随后删除临时目录。纯 Python CI 全部通过。未连接小车，未运行 `--apply`，未查看 aiui.cfg 内容。
+
 ## 2026-12-04：更新 README
 
 - 按用户要求更新 README：PR #34 已合并到 main（`8adb2e7`），开机服务仍为 10-19 部署、新代码只做过板端隔离验证；状态表改为 12-04，新增 Demo 按需入口、手柄、导航、拍照推理行，C 跌倒行补 10-19 现场确认但非系统验收；快速入口加 `run_demo_onboard.sh`，测试补 Demo/导航容器回归，同步示例改为当前 Wi-Fi 地址和隔离目录；目录补 demo_interfaces、demo_motion、gamepad_teleop、mid360_vendor、services。文档索引按接口 / Demo 与导航 / C / 拍照推理 / 语音与舌苔 / 公共重排，补入此前漏登记的 5 份现行文档。`docs/demo/README.md` 同步改为“已合并”。
