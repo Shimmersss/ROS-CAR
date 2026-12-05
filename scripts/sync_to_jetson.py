@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""Allowlisted one-way sync. Defaults to dry-run; no deletion or remote execution."""
+"""Allowlisted one-way sync. Defaults to dry-run; no deletion or remote execution.
+
+Only files Git tracks, or would track (untracked but not ignored), under the allowlist are sent:
+anything .gitignore / .git/info/exclude ignores, such as aiui.cfg or .pytest_cache, stays local.
+"""
 import argparse
+import fnmatch
 import ipaddress
+import os
 from pathlib import Path
 import platform
 import re
@@ -9,6 +15,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 
 # Clash/Surge-style TUN proxies: fake-IP range and tunnel interfaces.
 FAKE_IP = ipaddress.ip_network('198.18.0.0/15')
@@ -51,6 +58,47 @@ def tunnel_reason(host):
     return ''
 
 
+# ros2_ws/src includes roscar_interfaces/roscar_api; docs includes the public API manual.
+PATHS = ['README.md', 'AGENTS.md', 'WORKLOG.md', '人体跟随感知方案.md',
+         'ros2_ws/src', 'scripts', 'tests', 'docs', 'foxglove',
+         'deploy/README.md', 'deploy/humble-test.Dockerfile', 'deploy/radar-test.Dockerfile', 'deploy/navigation-test.Dockerfile', 'deploy/chassis-test.Dockerfile', 'deploy/systemd', 'deploy/patches', 'deploy/udev',
+         'models/manifest.json', 'models/weights/README.md',
+         'data/catalog', 'data/recordings/README.md']
+# Kept on top of the Git filter, both in the planned list and as rsync excludes.
+EXCLUDES = ['__pycache__', '*.pyc', '.DS_Store', 'local.*', '.env', '.env.*']
+
+
+def planned_files(root, paths=PATHS):
+    """Sorted relative paths to send: tracked or untracked-but-not-ignored files under paths."""
+    try:
+        listed = subprocess.run(
+            ['git', '-C', str(root), 'ls-files', '-z', '--cached', '--others', '--exclude-standard',
+             '--', *paths], check=True, capture_output=True).stdout
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f'无法用 git 列出待同步文件（{exc}）；同步必须在 Git 工作区内运行以排除被忽略的文件。')
+    files = set()
+    for raw in listed.split(b'\0'):
+        name = os.fsdecode(raw)
+        if not name or '\n' in name:
+            continue
+        if any(fnmatch.fnmatch(part, pattern) for part in name.split('/') for pattern in EXCLUDES):
+            continue
+        full = Path(root, name)
+        # Skip tracked files deleted from the working tree, and submodule or nested-repo directories.
+        if full.is_symlink() or full.is_file():
+            files.add(name)
+    return sorted(files)
+
+
+def rsync_command(list_file, host, dest, apply=False):
+    """rsync reading the planned list; no --delete of any kind."""
+    cmd = ['rsync', '-azR', '--itemize-changes', f'--files-from={list_file}']
+    cmd += [f'--exclude={pattern}' for pattern in EXCLUDES]
+    if not apply:
+        cmd.append('--dry-run')
+    return cmd + ['.', f'{host}:{dest.rstrip("/")}/']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', required=True, help='user@hostname or user@IPv4')
@@ -71,23 +119,19 @@ def main():
         sys.exit(f'{reason}。SSH 会被代理接住而连不到小车：关闭代理 TUN/增强模式或设局域网直连后重试；'
                  '确属 VPN 可加 --allow-tunnel。')
     root = Path(__file__).resolve().parents[1]
-    # ros2_ws/src includes roscar_interfaces/roscar_api; docs includes the public API manual.
-    paths = ['README.md', 'AGENTS.md', 'WORKLOG.md', '人体跟随感知方案.md',
-             'ros2_ws/src', 'scripts', 'tests', 'docs', 'foxglove',
-             'deploy/README.md', 'deploy/humble-test.Dockerfile', 'deploy/radar-test.Dockerfile', 'deploy/navigation-test.Dockerfile', 'deploy/chassis-test.Dockerfile', 'deploy/systemd', 'deploy/patches', 'deploy/udev',
-             'models/manifest.json', 'models/weights/README.md',
-             'data/catalog', 'data/recordings/README.md']
-    cmd = ['rsync', '-azR', '--itemize-changes',
-           '--exclude=__pycache__', '--exclude=*.pyc', '--exclude=.DS_Store',
-           '--exclude=local.*', '--exclude=.env', '--exclude=.env.*']
-    if not args.apply:
-        cmd.append('--dry-run')
-    cmd.extend(paths + [f'{args.host}:{args.dest.rstrip("/")}/'])
-    print(('实际同步' if args.apply else '同步预览') + ': ' + shlex.join(cmd), flush=True)
-    try:
-        subprocess.run(cmd, cwd=root, check=True)
-    except subprocess.CalledProcessError as exc:
-        sys.exit(f'rsync 失败（退出码 {exc.returncode}）；255 通常是 SSH 连不上：检查小车是否开机、地址和路由。')
+    files = planned_files(root)
+    if not files:
+        sys.exit('白名单内没有可同步的文件。')
+    with tempfile.TemporaryDirectory(prefix='roscar-sync-') as folder:
+        list_file = Path(folder, 'files.txt')
+        list_file.write_bytes(b''.join(os.fsencode(name) + b'\n' for name in files))
+        cmd = rsync_command(list_file, args.host, args.dest, args.apply)
+        print(('实际同步' if args.apply else '同步预览') + f'（{len(files)} 个 Git 未忽略文件）: '
+              + shlex.join(cmd), flush=True)
+        try:
+            subprocess.run(cmd, cwd=root, check=True)
+        except subprocess.CalledProcessError as exc:
+            sys.exit(f'rsync 失败（退出码 {exc.returncode}）；255 通常是 SSH 连不上：检查小车是否开机、地址和路由。')
 
 
 if __name__ == '__main__':
