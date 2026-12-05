@@ -5,9 +5,12 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import rclpy
+from rclpy.clock import Clock, ClockType
 from rclpy.executors import MultiThreadedExecutor, SingleThreadedExecutor
+from rclpy.node import Node
 from rclpy.parameter import Parameter
 from geometry_msgs.msg import TwistStamped, Twist
 from std_msgs.msg import String
@@ -108,10 +111,16 @@ def trial(concurrent):
             guard.destroy_node(); sender.destroy_node()
 
 
-rclpy.init()
-try:
-    trial(False)
-    trial(True)
-    print('PASS: serialized executor reproduces false request timeout; concurrent input survives 270ms check; true request loss still latches; all final velocities zero')
-finally:
-    rclpy.shutdown()
+# Guard and producer share one process. The Colima VM wall clock steps back
+# ~0.2 s every few seconds; a 200 ms request watchdog then correctly sees
+# producer stamps in its future (request_timestamp) or rejects requests stamped
+# before mode_since. Give every node in this test the shared monotonic clock so
+# only scheduling is under test. The guard's own checks are unchanged.
+with patch.object(Node, 'get_clock', return_value=Clock(clock_type=ClockType.STEADY_TIME)):
+    rclpy.init()
+    try:
+        trial(False)
+        trial(True)
+        print('PASS: serialized executor reproduces false request timeout; concurrent input survives 270ms check; true request loss still latches; all final velocities zero')
+    finally:
+        rclpy.shutdown()
