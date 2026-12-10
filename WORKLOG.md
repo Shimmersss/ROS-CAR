@@ -1,3 +1,9 @@
+## 2026-12-06：远端 PR 审查
+
+- PR #38 已合并。纯 Python CI 与本机 rsync 通过，核对了预览、中文及带空格文件名、Git 忽略文件排除和保留目标目录原有文件。未连接小车。
+- PR #39 复核通过。现有 Humble 容器构建 15 个包并通过完整 Demo 合成回归，覆盖慢检查期间的请求处理、真正断流的故障锁存和零速度输出。合入最新 main 时保留两条 PR 的日志，合并树纯 Python CI 通过。验证记录保存在本机 artifacts/pr-review-20261206/。未部署到 Jetson。
+- PR #37 暂缓合并。开机 Foxglove 桥接沿用了默认开放的服务调用和话题发布权限；手柄逻辑本机复现 BACK 一直按住时 LB+A 仍会发出 RESET 请求。
+
 ## 2026-12-04：Foxglove 随开机服务启动
 
 - 用户问能否可视化建图和导航，并要求把 Foxglove 加进开机服务。`run_demo_runtime.sh` 新增 `DEMO_FOXGLOVE`（默认 true，须为 true/false），以可选进程启动 `scripts/run_foxglove.sh`（端口 8765，日志 `artifacts/demo-runtime/foxglove.log`）：退出不停核心，随核心一起停止；bridge 只转发话题与点选目标，不发运动指令。`test_demo_entrypoints.py` 新增结构检查，纯 Python CI 通过。
@@ -22,6 +28,19 @@
 - 首次重启失败：新目录缺底盘独立构建 `ros2_ws/chassis_install`（Codex 隔离验证未启动底盘和语音），立即切回旧目录恢复服务。随后补齐指向旧目录的链接：`chassis_install`（`chassis_vendor` 源码与旧目录一致）、`.venv-yolo`、9 个 ReID/VitTrack 权重及清单；核对 `robot.env` 中 8 个路径在新目录下均存在（只核对存在性，未输出内容）。
 - 第二次重启后服务 active：底盘串口打开，Qwen3-ASR 与 Matcha TTS 加载，手柄识别（LB+X 跟随、LB+Y 导航），camera guard 运行，`/robot/state` 为 IDLE / guard camera / 无模块，/cmd_vel 唯一出口。guard 为 ESTOP 锁存（`persisted_estop`），锁存文件在切换前 15:11 已为 true，属原有状态；启动器按约定不清急停，复位需用户确认后调用 `/control/reset_estop`。
 - 未验证：LB+Y 加载导航、手柄在 lidar guard 下驾驶、跟随 ↔ 导航切换均未上车实测；Gemini 未接通时跟随不可用；lidar guard 估计停车包络约 0.64 m。依赖整合（链接改为新目录内的实体）仍待办。
+
+## 2026-12-04：修复 guard 请求调度回归的根因
+
+- 背景：`tests/test_guard_request_scheduling_runtime.py` 在 `roscar-humble-test` 容器里未改动的 main 上也每次失败（FOLLOW 中锁存 `request_timeout`/`request_timestamp`，偶尔授权即被拒），导致 `scripts/test_demo_container.sh` 退出 1。
+- 根因在 motion_guard 的执行器调度，不在超时阈值：rclpy 默认给每个订阅加一个“QoS 不兼容”事件等待对象。Humble Fast DDS（rmw_fastrtps 6.2.10）下，订阅里的消息已派给工作线程但还没被取走时，该事件对象让 `rcl_wait` 立即返回且什么都没就绪，spin 线程空转（270 ms 慢检查期间约 5000 次空唤醒，正常约 21 次），抢占 GIL，空闲工作线程拿不到请求任务，整个进程停顿 0.2–0.5 s，原样保留的 200 ms 请求看门狗随即锁存假故障。用 /proc 线程状态、`sys._current_frames` 与等待集记录逐步确认；另测得 Colima 虚拟机墙钟约每 10 秒回拨约 0.2 s，会让同进程的生产者时间戳落到 guard 的“未来”。
+- 修复：`MotionGuard.create_subscription` 默认不建 QoS 事件处理器（含其 TF 监听订阅），只少一条不兼容 QoS 的告警日志；不兼容的发布者照样收不到消息，输入超时照常停车。超时、时间戳/新鲜度检查、FAULT/ESTOP 锁存和执行器线程数均未改。测试按 `test_demo_nav_follow_switch.py` 的做法，把同进程所有节点的 ROS 时钟换成共享单调时钟，只隔离虚拟机墙钟回拨，guard 的检查本身不变。
+- 验证：容器内 colcon `--packages-up-to demo_motion motion_guard yolo_person_tracker` 构建，`ROS_DOMAIN_ID=222` 连续 5 次通过；仅 guard 修复、测试保持原样也连续 5 次通过。完整的 `scripts/test_demo_container.sh` 退出 0（含本测试、motion_guard 单测与导航/跟随切换等全部合成回归），纯 Python CI 本机通过。均为合成 ROS，非板端或实车验证；板端 guard 也是两线程执行器，修复同样适用，但未在 Jetson 上复测。
+
+## 2026-12-04：同步脚本跳过 Git 忽略文件
+
+- 12-04 部署前的同步预览会把 Git 忽略的厂商语音配置 `ros2_ws/src/wheeltec_mic_aiui/AIUI/cfg/aiui.cfg` 和多个 `.pytest_cache/` 传上车，当次只好逐个复制文件。`scripts/sync_to_jetson.py` 改为先用 `git ls-files --cached --others --exclude-standard` 列出白名单内 Git 跟踪或未被忽略的文件，再交给 rsync `--files-from`；被忽略的文件（含嵌套 `.gitignore` 与 `.git/info/exclude`）、本机已删除的跟踪文件和子仓库目录都不传，原有排除规则在列表和 rsync 两处保留。不在 Git 工作区时拒绝同步。默认 dry-run、`--apply` 才写、无远端删除、白名单路径均不变；强制加入 Git 的 `data/catalog` 仍会同步。
+- 新增 `tests/test_sync_to_jetson.py`（纳入 `ci_unit_tests.sh`，无需 ROS）：临时仓库套用项目真实 `.gitignore`，验证 aiui.cfg、`.pytest_cache`、`__pycache__`、嵌套忽略、`local.*` 与权重不在计划内，跟踪和未忽略的新源码在；当前仓库计划不含被忽略文件；命令默认 dry-run 且无任何删除参数。`docs/development.md` 同步说明。
+- 最小审查：主工作区（本机确有 aiui.cfg 和 `.pytest_cache`）的计划为 1657 个文件，均不含二者；用本机 openrsync 按同样的 `--files-from` 复制到临时目录得到同样 1657 个文件，随后删除临时目录。纯 Python CI 全部通过。未连接小车，未运行 `--apply`，未查看 aiui.cfg 内容。
 
 ## 2026-12-04：更新 README
 
