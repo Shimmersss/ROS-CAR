@@ -1,3 +1,8 @@
+## 2026-12-11 README 统一为一条整车路线
+
+- 按用户要求，README 不再区分 Demo、C、B，只写一条整车路线，启动入口仍为 `scripts/run_demo_onboard.sh`。脚本名、文档路径和代码未改。原先按通用入口写的 ReID、语音急停和主人丢失时长，改为整车入口的实际默认值。AGENTS.md 同步这条约定。
+- 最小审查核对了 README 链接和残留的路线称呼。只改文档，未运行测试，未动小车。
+
 ## 2026-12-11 Demo 按需整车确立为项目主线
 
 - 以 `scripts/run_demo_onboard.sh` 和 `docs/demo/README.md` 作为 Jetson 整车与联调入口。同步 README、协作约定、架构和分阶段计划。C 作为 Demo 的视觉感知模块，B 保留为通用感知的默认选项。

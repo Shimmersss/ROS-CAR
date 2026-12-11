@@ -2,7 +2,7 @@
 
 1. 每次项目更新后更新 WORKLOG.md，并做与改动范围相称的最小审查；仅在长期规则或项目入口变化时更新 AGENTS.md，避免堆积历史日志。
 2. 缺少必要环境时主动补齐；不得将静态检查描述为编译通过或实机验证。
-3. 项目主线为 Demo 按需整车，Jetson 开机与整车联调入口为 `scripts/run_demo_onboard.sh`，文档入口为 `docs/demo/README.md`。C 提供 Demo 的视觉跟随与跌倒感知，B 保留为通用感知入口的默认选项。A 骨架与红色目标路线已退役。历史上下文见 `docs/archive/AGENTS历史上下文.md`，逐次记录见 WORKLOG.md。
+3. 项目主线为 Demo 按需整车，Jetson 开机与整车联调入口为 `scripts/run_demo_onboard.sh`，文档入口为 `docs/demo/README.md`。C 提供 Demo 的视觉跟随与跌倒感知，B 保留为通用感知入口的默认选项。A 骨架与红色目标路线已退役。README 只写一条整车路线，不按 Demo、C、B 区分。历史上下文见 `docs/archive/AGENTS历史上下文.md`，逐次记录见 WORKLOG.md。
 4. 文档新增或退役时同步维护 README.md 的文档索引；过时文档移入 `docs/archive/` 并在其 README 登记原因，不直接删除。
 5. 现行接口手册、契约及通信协议集中在 `docs/interfaces/`，目录入口为其 `README.md`；移动文档时同步修正引用。
 
