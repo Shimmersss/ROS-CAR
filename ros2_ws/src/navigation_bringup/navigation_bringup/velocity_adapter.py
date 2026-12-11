@@ -6,6 +6,7 @@ follow request topic, or to /chassis/cmd_vel (frame base_link) for EXTERNAL goal
 to /navigation/cmd_vel_request when the navigation runtime owns /chassis/cmd_vel."""
 import copy
 import json
+import math
 import time
 import signal
 import rclpy
@@ -22,7 +23,7 @@ class VelocityAdapter(Node):
     def __init__(self,**kwargs):
         super().__init__('nav_velocity_adapter',**kwargs)
         for key,value in dict(base_frame='base_footprint',output_topic='/control/cmd_vel_request',
-                              min_turn_radius_m=0.,max_angular_rps=.5).items():
+                              min_turn_radius_m=0.,max_angular_rps=.5,max_reverse_mps=0.).items():
             self.declare_parameter(key,value,ParameterDescriptor(read_only=True))
         # /navigation/cmd_vel_request: the navigation runtime forwards it to /chassis/cmd_vel
         # only in NAVIGATION mode (the gamepad shares that guard input in ROS_CONTROL).
@@ -30,6 +31,9 @@ class VelocityAdapter(Node):
                                                             '/navigation/cmd_vel_request'):
             raise ValueError('output_topic must be a motion_guard request topic or the navigation runtime input')
         ackermann_limit(0.,0.,self.get_parameter('min_turn_radius_m').value,self.get_parameter('max_angular_rps').value)
+        self.max_reverse_mps=self.get_parameter('max_reverse_mps').value
+        if not math.isfinite(self.max_reverse_mps) or self.max_reverse_mps<0.:
+            raise ValueError('max_reverse_mps must be finite and nonnegative')
         self.command=None;self.command_at=-float('inf');self.status=None;self.status_at=-float('inf')
         self.allowed_since=None
         self.motion_seen=False
@@ -44,6 +48,10 @@ class VelocityAdapter(Node):
                                 self.get_parameter('max_angular_rps').value)
         except ValueError:
             self.command=None;return  # Non-finite input: no command, the guard sees it expire.
+        if self.max_reverse_mps and v < -self.max_reverse_mps:
+            # Retain steering curvature when limiting longitudinal reverse speed.
+            w *= -self.max_reverse_mps/v
+            v = -self.max_reverse_mps
         m=TwistStamped();m.header.stamp=self.get_clock().now().to_msg()
         m.header.frame_id=self.get_parameter('base_frame').value
         m.twist.linear.x,m.twist.angular.z=float(v),float(w)  # Planar only; y/z/roll/pitch stay zero.

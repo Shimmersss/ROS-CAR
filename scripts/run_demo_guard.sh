@@ -7,9 +7,25 @@ case "${1:-}" in
 esac
 [[ "$#" == 1 ]] || exit 2
 source "$(dirname "${BASH_SOURCE[0]}")/demo_runtime_env.sh"
+if [[ -n "${DEMO_MOTION_FASTDDS_PROFILE:-}" ]]; then
+  [[ -r "$DEMO_MOTION_FASTDDS_PROFILE" ]] || { echo 'Cannot read DEMO_MOTION_FASTDDS_PROFILE' >&2; exit 2; }
+  export FASTRTPS_DEFAULT_PROFILES_FILE="$DEMO_MOTION_FASTDDS_PROFILE"
+fi
 if [[ "$1" == lidar ]]; then
+  ignore_near_returns=false
+  ignore_scan_age=false
+  ignore_scan_timeout=false
+  if [[ -z "${NAV_MAP:-}${NAV_CLOUD_MAP:-}" ]]; then
+    ignore_near_returns="${NAV_MAPPING_IGNORE_NEAR_RETURNS:-false}"
+    ignore_scan_age="${NAV_MAPPING_IGNORE_SCAN_AGE:-false}"
+    ignore_scan_timeout="${NAV_MAPPING_IGNORE_SCAN_TIMEOUT:-false}"
+  fi
   exec ros2 launch navigation_bringup navigation_guard.launch.py \
     safety_config:="$NAV_SAFETY_CONFIG" motion_enabled:="$MOTION_ENABLED" \
+    directional_clearance:="${NAV_DIRECTIONAL_CLEARANCE:-false}" \
+    ignore_near_returns:="$ignore_near_returns" \
+    ignore_scan_age:="$ignore_scan_age" \
+    ignore_scan_timeout:="$ignore_scan_timeout" \
     emergency_kws_required:="$VOICE_ESTOP_ENABLED"
 fi
 manual_forward=0.2

@@ -10,6 +10,14 @@
 >
 > 原始点云约 5 MB/s；Wi-Fi 差时把它关掉，改为打开 3.8 Hz 的 `/navigation/lio_cloud`。外参目前是虚拟值（见 [MID360 导航接入](../docs/MID360导航接入.md)），点云和车体的相对位置仅供参考。
 
+手柄采集 MID360 地图时，使用 [mid360-mapping-layout.json](mid360-mapping-layout.json)。在 Mac 的 Foxglove 里用 **Foxglove WebSocket** 连接 `ws://192.168.2.172:8765`，再从布局菜单导入文件。这个入口使用整车服务自带的 bridge。
+
+- 左侧以 `map` 为固定参考系，俯视全局栅格地图 `/map` 和激光扫描 `/scan`。
+- 右侧以 `odom` 为参考系显示 `/navigation/lio_cloud` 的三维点云，颜色表示高度。默认关闭 `/livox/lidar/pointcloud`，减少 Wi-Fi 流量。
+- 底部显示车辆运行模式、Point-LIO 状态、停车保护，以及速度指令与底盘里程计实速。
+
+车上建图模块启动后，地图和点云才会出现。Foxglove 用于观察采集过程，地图保存仍走 [MID360 保存入口](../docs/MID360导航接入.md#构建与启动)。
+
 > C 路线（`scripts/start_c.sh`）使用 [c-layout.json](c-layout.json)，只放跟随要看的 5 块：骨架画面（框、骨架、姿态/跌倒阶段、LOCKED）、目标说明、距离/偏角曲线、`/control/state`、最终 `/cmd_vel`。逐人状态、ReID、统一定位、性能等调试数据不进布局，需要时用 `ros2 topic echo`。实际客户端显示待现场验收。
 
 当前布局为 [b-radar-layout.json](b-radar-layout.json)。Mac Foxglove 从文件导入布局后连接 `ws://192.168.2.172:8765`（Wi-Fi；旧地址 192.168.1.240 已失效，网口改接 MID360）。`bash scripts/start_project.sh` 默认启动 Astra、YOLO26s/ByteTrack 和语音，不接底盘、不跟随；N10P 需 `WITH_RADAR=true`。`bash scripts/start_robot.sh` 是整车配置：另开底盘串口和**受保护自动跟随**（`MOTION_ENABLED=true`、auto-arm），不启 N10P，车会动。布局本身不控制车辆。

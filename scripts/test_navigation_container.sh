@@ -16,4 +16,7 @@ docker run --rm --platform linux/arm64 -e ROS_LOCALHOST_ONLY=1 -e ROS_DOMAIN_ID=
     python3 /workspace/tests/test_nav_estimate_launch.py
     python3 /workspace/tests/test_navigation_stack.py || { cat /tmp/slam-test.log /tmp/nav2-test.log /tmp/goal-test.log /tmp/amcl-test.log; exit 1; }
     ROS_DOMAIN_ID=172 python3 /workspace/tests/test_navigation_bridges.py
+    ROS_DOMAIN_ID=173 python3 /workspace/tests/test_ackermann_maneuvers_runtime.py || { cat /tmp/ackermann-maneuvers-test.log; exit 1; }
+    ROS_DOMAIN_ID=174 python3 /workspace/tests/test_directional_clearance_runtime.py
+    ROS_DOMAIN_ID=175 python3 /workspace/tests/test_directional_clearance_runtime.py --calibrated-geometry
   ' 2>&1 | tee "$ROOT/artifacts/navigation-test.log"

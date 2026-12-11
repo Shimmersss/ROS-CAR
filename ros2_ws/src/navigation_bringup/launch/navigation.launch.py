@@ -12,6 +12,7 @@ from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from motion_guard.safety import SafetyConfig, directional_bounds
 from navigation_bringup import mid360_launch
 from navigation_bringup.guard_profile import guard_parameters, read_safety
 
@@ -33,6 +34,11 @@ def start(context):
     odom_tf=(odom_tf=='true') if odom_tf!='auto' else not mid360
     task=get('task')  # follow: guarded person following (FOLLOW); goal: map goals via EXTERNAL
     if get('runtime_gateway')=='true' and task!='goal':raise ValueError('runtime_gateway needs task:=goal')
+    maneuvers=get('ackermann_maneuvers')=='true'
+    directional=get('directional_clearance')=='true'
+    if (maneuvers or directional) and (task!='goal' or not mid360 or scan_arg=='false'
+                                      or (get('with_guard')!='true' and get('runtime_gateway')!='true')):
+        raise ValueError('Ackermann maneuvers and directional clearance require task:=goal and the MID360 scan guard')
     turn_radius=float(get('min_turn_radius_m'))
     if not math.isfinite(turn_radius) or not .1<=turn_radius<=5.:
         raise ValueError('min_turn_radius_m must be within [0.1, 5] m for the car-like chassis')
@@ -50,19 +56,23 @@ def start(context):
         raise ValueError('Rectangular footprint requires measured and confirmed chassis geometry')
     nav=yaml.safe_load((root/'config/nav2.yaml').read_text())
     # Match the guard's conservative stopping disk, including scan sampling margin.
-    radius=(math.hypot(safety['length_m'],safety['width_m'])/2+safety['margin_m']+
-            safety['max_linear_mps']*safety['reaction_s']+
-            safety['max_linear_mps']**2/(2*safety['deceleration_mps2'])+
-            safety['sampling_margin_m']+.01+math.radians(2)*(
-                safety['max_linear_mps']*safety['reaction_s']+
-                safety['max_linear_mps']**2/(2*safety['deceleration_mps2'])))
+    speed=max(safety['max_linear_mps'],safety['max_reverse_mps']) if maneuvers else safety['max_linear_mps']
+    travel=speed*safety['reaction_s']+speed**2/(2*safety['deceleration_mps2'])
+    radius=(math.hypot(safety['length_m'],safety['width_m'])/2+safety['margin_m']+travel+
+            safety['sampling_margin_m']+.01+math.radians(2)*travel)
     if not math.isfinite(radius) or radius<=0:raise ValueError('Invalid safety geometry')
+    padding=radius-math.hypot(safety['length_m'],safety['width_m'])/2
+    x,y=safety['length_m']/2+padding,safety['width_m']/2+padding
+    if directional:
+        footprint=SafetyConfig(**{key:safety[key] for key in SafetyConfig.__dataclass_fields__})
+        # Nav2 uses the stationary padded body. The guard checks the live directional
+        # stopping envelope from scan and wheel feedback independently of the costmaps.
+        _,x,y=directional_bounds(footprint,0,0.)
+        radius=math.hypot(x,y)
     for key in ('local_costmap','global_costmap'):
         c=nav[key][key]['ros__parameters'];c['robot_radius']=radius
         c['inflation_layer']['inflation_radius']=radius+.15
         if use_rectangle:
-            padding=radius-math.hypot(safety['length_m'],safety['width_m'])/2
-            x,y=safety['length_m']/2+padding,safety['width_m']/2+padding
             c['footprint']=str([[x,y],[x,-y],[-x,-y],[-x,y]])
         if use_depth:
             layer=c['obstacle_layer']
@@ -71,13 +81,28 @@ def start(context):
                              'marking':True,'clearing':False,'expected_update_rate':.35,
                              'min_obstacle_height':.035,'max_obstacle_height':.8,
                              'obstacle_min_range':.10,'obstacle_max_range':2.5}
-    f=nav['controller_server']['ros__parameters']['FollowPath']
+    controller=nav['controller_server']['ros__parameters']
+    if get('check_progress')=='false':
+        # Humble's SimpleProgressChecker uses distance > radius. Reset the
+        # progress baseline even at zero displacement when disabled.
+        controller['progress_checker']['required_movement_radius']=-1.0
+    f=controller['FollowPath']
     f.update(desired_linear_vel=float(safety['max_linear_mps']),
              regulated_linear_scaling_min_speed=min(.05,float(safety['max_linear_mps'])),
              min_approach_linear_velocity=min(.05,float(safety['max_linear_mps'])))
     # Path curvature never tighter than the steering; the adapter enforces the same bound.
-    nav['planner_server']['ros__parameters']['GridBased']['minimum_turning_radius']=turn_radius
-    nav['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']=str(root/'behavior_trees/follow.xml')
+    planner=nav['planner_server']['ros__parameters']['GridBased']
+    planner['minimum_turning_radius']=turn_radius
+    tree='follow_maneuvers.xml' if maneuvers else 'follow.xml'
+    if maneuvers:
+        tolerance=float(get('goal_xy_tolerance_m'))
+        if not math.isfinite(tolerance) or tolerance<=0.:
+            raise ValueError('goal_xy_tolerance_m must be finite and positive')
+        f.update(allow_reversing=True,min_lookahead_dist=.26,lookahead_time=1.5)
+        controller['goal_checker']['xy_goal_tolerance']=tolerance
+        planner.update(motion_model_for_search='REEDS_SHEPP', tolerance=min(.05,tolerance),
+                       change_penalty=.15,cost_penalty=3.,smooth_path=False)
+    nav['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']=str(root/'behavior_trees'/tree)
     nav['bt_navigator']['ros__parameters']['default_nav_through_poses_bt_xml']=str(root/'behavior_trees/through_poses.xml')
     if mid360:
         # Wheel /odom no longer matches the TF tree; Nav2 reads the LIO odometry instead.
@@ -95,6 +120,13 @@ def start(context):
     for package,executable in [('nav2_controller','controller_server'),('nav2_planner','planner_server'),('nav2_bt_navigator','bt_navigator')]:
         nodes.append(Node(package=package,executable=executable,name=executable,parameters=[params],
                           remappings=[('cmd_vel','/navigation/cmd_vel_raw')],output='screen'))
+    if maneuvers:
+        nodes.append(Node(package='navigation_bringup',executable='ackermann_smoother',output='screen',
+                          additional_env={'OPENBLAS_NUM_THREADS':'1'},parameters=[{
+                              'min_turn_radius_m':turn_radius,
+                              'footprint_half_width_m':y if use_rectangle else radius,
+                              'footprint_half_length_m':x if use_rectangle else radius,
+                              'circular_footprint':not use_rectangle}]))
     mode=get('mode')
     if mode=='mapping' and mid360:
         # map == odom during MID360 mapping: SLAM Toolbox only rasterizes /scan at LIO poses, so the
@@ -142,7 +174,7 @@ def start(context):
         if get('start_lidar_driver')=='true':
             nodes.append(mid360_launch.driver_node(cfg))
         nodes.append(mid360_launch.point_lio_node(get('point_lio_config')))
-        nodes.extend(mid360_launch.processing_nodes(cfg))
+        nodes.extend(mid360_launch.processing_nodes(cfg, check_pose_jump=get('check_lio_pose_jump')=='true'))
     if use_depth:
         nodes.append(Node(package='navigation_bringup',executable='depth_obstacles',
                           parameters=[{'optical_frame':sensors['camera']['child']}],output='screen'))
@@ -155,6 +187,8 @@ def start(context):
                           arguments=[str(v) for v in values]+[s['parent'],s['child']],output='screen'))
     odom_topic=LIO_ODOM if mid360 else '/odom'
     adapter={'min_turn_radius_m':turn_radius,'max_angular_rps':float(safety['max_angular_rps'])}
+    if maneuvers:
+        adapter['max_reverse_mps']=float(safety['max_reverse_mps'])
     localization={'localization_health_timeout_s':1.25} if mid360 and mode=='localization' else {}
     if task=='goal':
         # Goal navigation needs no camera: motion_guard EXTERNAL mode (explicit set_mode +
@@ -165,11 +199,13 @@ def start(context):
         adapter.update(output_topic='/navigation/cmd_vel_request' if gateway else '/chassis/cmd_vel',
                        base_frame='base_link')
         runtime_gate={'runtime_state_topic':'/robot/state'} if gateway else {}
+        goal_options={'retry_aborted_goal':True} if maneuvers else {}
         nodes.extend([
             Node(package='tf2_ros',executable='static_transform_publisher',name='base_link_on_footprint',
                  arguments=['--frame-id','base_footprint','--child-frame-id','base_link'],output='screen'),
             Node(package='navigation_bringup',executable='goal_navigator',
-                 parameters=[{'odom_topic':odom_topic,'odom_timeout_s':float(follow.get('odom_timeout_s',.5)), **localization, **runtime_gate}],
+                 parameters=[{'odom_topic':odom_topic,'odom_timeout_s':float(follow.get('odom_timeout_s',.5)),
+                              **localization, **runtime_gate, **goal_options}],
                  output='screen')])
     else:
         follow_overrides={'odom_topic':LIO_ODOM,'tf_wait_timeout_s':max(.25,float(follow.get('tf_wait_timeout_s',.15)))} if mid360 else {}
@@ -179,7 +215,8 @@ def start(context):
     if get('with_guard')=='true':
         params=guard_parameters(get('safety_config'), follow, lidar=lidar, task=task, scan=scan_arg,
                                 motion_enabled=get('motion_enabled')=='true',
-                                emergency_kws_required=get('emergency_kws_required')=='true')
+                                emergency_kws_required=get('emergency_kws_required')=='true',
+                                directional_clearance=directional)
         nodes.append(Node(package='motion_guard',executable='guard',parameters=params,output='screen'))
     elif get('runtime_gateway')=='true':
         # The demo owns this launch as one module. Surface loss of any resident process
@@ -206,6 +243,11 @@ def generate_launch_description():
           DeclareLaunchArgument('task',default_value='follow',choices=['follow','goal']),
           # Car-like chassis (mini_akm); same 0.4 m the direct follower uses.
           DeclareLaunchArgument('min_turn_radius_m',default_value='0.4'),
+          DeclareLaunchArgument('ackermann_maneuvers',default_value='false',choices=['true','false']),
+          DeclareLaunchArgument('directional_clearance',default_value='false',choices=['true','false']),
+          DeclareLaunchArgument('goal_xy_tolerance_m',default_value='0.08'),
+          DeclareLaunchArgument('check_progress',default_value='true',choices=['true','false']),
+          DeclareLaunchArgument('check_lio_pose_jump',default_value='true',choices=['true','false']),
           DeclareLaunchArgument('emergency_kws_required',default_value='true',choices=['true','false']),
           DeclareLaunchArgument('gemini_obstacles',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('rectangular_footprint',default_value='false',choices=['true','false']),

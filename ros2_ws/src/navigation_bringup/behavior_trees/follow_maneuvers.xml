@@ -1,0 +1,25 @@
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <Sequence>
+      <ComputePathToPose goal="{goal}" path="{raw}" planner_id="GridBased" server_timeout="300"/>
+      <SmoothPath unsmoothed_path="{raw}" smoothed_path="{path}" smoother_id="ackermann_jerk"
+                  check_for_collisions="true" max_smoothing_duration="0.35" server_timeout="600"/>
+      <PipelineSequence name="ReplanInvalidPathAndFollow">
+        <RateController hz="1.0">
+          <Fallback>
+            <ReactiveSequence>
+              <Inverter><GoalUpdated/></Inverter>
+              <IsPathValid path="{path}"/>
+            </ReactiveSequence>
+            <Sequence>
+              <ComputePathToPose goal="{goal}" path="{raw}" planner_id="GridBased" server_timeout="300"/>
+              <SmoothPath unsmoothed_path="{raw}" smoothed_path="{path}" smoother_id="ackermann_jerk"
+                          check_for_collisions="true" max_smoothing_duration="0.35" server_timeout="600"/>
+            </Sequence>
+          </Fallback>
+        </RateController>
+        <FollowPath path="{path}" controller_id="FollowPath" goal_checker_id="goal_checker" server_timeout="300"/>
+      </PipelineSequence>
+    </Sequence>
+  </BehaviorTree>
+</root>

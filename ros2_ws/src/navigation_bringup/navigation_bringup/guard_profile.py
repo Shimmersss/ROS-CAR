@@ -12,13 +12,15 @@ def read_safety(path):
     return safety
 
 
-def guard_parameters(safety_path, follow, *, lidar, task, scan, motion_enabled, emergency_kws_required):
+def guard_parameters(safety_path, follow, *, lidar, task, scan, motion_enabled, emergency_kws_required,
+                     directional_clearance=False):
     params = {
         'base_frame': 'base_link' if task == 'goal' else 'base_footprint',
         'expected_source': follow['expected_source'],
         'target_frame': follow['target_frame'],
         'motion_enabled': motion_enabled,
         'emergency_kws_required': emergency_kws_required,
+        'directional_clearance': directional_clearance,
     }
     if lidar == 'mid360':
         params['scan_frame'] = 'mid360_scan'

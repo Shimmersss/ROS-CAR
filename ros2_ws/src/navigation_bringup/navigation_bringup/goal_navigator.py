@@ -40,7 +40,7 @@ class GoalNavigator(Node):
         super().__init__('navigation_goal_navigator', **kwargs)
         defaults = dict(goal_topic='/navigation/goal_pose', odom_topic='/odom', map_frame='map',
                         odom_frame='odom', base_frame='base_footprint', odom_timeout_s=.5,
-                        localization_health_timeout_s=0., runtime_state_topic='')
+                        localization_health_timeout_s=0., runtime_state_topic='', retry_aborted_goal=False)
         for key, value in defaults.items():
             self.declare_parameter(key, value, ParameterDescriptor(read_only=True))
         self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -56,6 +56,8 @@ class GoalNavigator(Node):
         self.odom = self.guard = self.runtime = None
         self.odom_at = self.guard_at = self.runtime_at = -math.inf
         self.requested = self.current = None
+        self.retries = 0
+        self.retry_at = 0.
         self.goal_epoch = None
         self.goal_handle = self.pending = None
         self.canceling = False
@@ -158,6 +160,7 @@ class GoalNavigator(Node):
         goal.pose.position.x, goal.pose.position.y = p.x, p.y
         goal.pose.orientation = q
         self.goal_epoch = epoch
+        self.retries, self.retry_at = 0, 0.
         self.requested, self.active, self.reason = goal, True, 'goal_received'
         self.cancel()  # A running goal finishes (canceled) before the new one is sent.
 
@@ -205,6 +208,17 @@ class GoalNavigator(Node):
             return
         if canceled and self.requested is not None:
             return  # tick sends the newer goal
+        if (self.cfg['retry_aborted_goal'] and self.active and not canceled
+                and status == GoalStatus.STATUS_ABORTED and self.current is not None
+                and self.armed_epoch() == self.goal_epoch and self.retries < 2):
+            # A completed Nav2 abort can be retried under the same authorization. While
+            # waiting, publish allow_motion=false so the adapter issues fresh zeros.
+            # An authority or localization loss still takes the existing fault path.
+            self.retries += 1
+            self.reason = f'goal_retry:{self.retries}'
+            self.retry_at = time.monotonic() + .7
+            self.requested = self.current
+            return
         self.current = None
         if self.active and not canceled:
             self.active = False
@@ -226,7 +240,7 @@ class GoalNavigator(Node):
                 self.fail(str(exc))
         self.check_goal_authority()
         if (self.active and ready and self.requested is not None and self.goal_handle is None
-                and self.pending is None and not self.canceling):
+                and self.pending is None and not self.canceling and time.monotonic() >= self.retry_at):
             request = NavigateToPose.Goal()
             request.pose, self.current, self.requested = self.requested, self.requested, None
             self.distance_remaining, self.reason = None, 'navigating'

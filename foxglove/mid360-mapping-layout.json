@@ -1,0 +1,141 @@
+{
+  "configById": {
+    "3D!mapping-grid": {
+      "foxglovePanelTitle": "MID360 全局栅格地图",
+      "fixedFrame": "map",
+      "followTf": "map",
+      "followMode": "follow-none",
+      "cameraState": {
+        "perspective": false,
+        "distance": 13,
+        "phi": 0,
+        "thetaOffset": 0,
+        "targetOffset": [0, 0, 0]
+      },
+      "scene": {
+        "transforms": {
+          "showLabel": false,
+          "axisScale": 0.28
+        }
+      },
+      "topics": {
+        "/map": { "visible": true },
+        "/scan": {
+          "visible": true,
+          "pointSize": 3,
+          "colorMode": "flat",
+          "flatColor": "#f97316"
+        },
+        "/navigation/lio_cloud": { "visible": false },
+        "/livox/lidar/pointcloud": { "visible": false }
+      },
+      "transforms": {
+        "frame:base_footprint": { "visible": true }
+      }
+    },
+    "3D!mapping-cloud": {
+      "foxglovePanelTitle": "Point-LIO 三维点云",
+      "fixedFrame": "odom",
+      "followTf": "odom",
+      "followMode": "follow-none",
+      "cameraState": {
+        "perspective": true,
+        "distance": 10,
+        "phi": 52,
+        "thetaOffset": 35,
+        "targetOffset": [0, 0, 0.6]
+      },
+      "scene": {
+        "transforms": {
+          "showLabel": false,
+          "axisScale": 0.28
+        }
+      },
+      "topics": {
+        "/navigation/lio_cloud": {
+          "visible": true,
+          "colorField": "z",
+          "colorMode": "colormap",
+          "colorMap": "turbo",
+          "pointSize": 2,
+          "decayTime": 0.8
+        },
+        "/livox/lidar/pointcloud": {
+          "visible": false,
+          "colorField": "z",
+          "colorMode": "colormap",
+          "colorMap": "turbo",
+          "pointSize": 2
+        },
+        "/map": { "visible": false },
+        "/scan": { "visible": false }
+      },
+      "transforms": {
+        "frame:base_footprint": { "visible": true }
+      }
+    },
+    "RawMessages!mapping-runtime": {
+      "foxglovePanelTitle": "车辆模式和建图模块",
+      "topicPath": "/robot/state"
+    },
+    "RawMessages!mapping-lio": {
+      "foxglovePanelTitle": "Point-LIO 状态",
+      "topicPath": "/navigation/lio_state"
+    },
+    "RawMessages!mapping-guard": {
+      "foxglovePanelTitle": "停车保护",
+      "topicPath": "/control/state"
+    },
+    "Plot!mapping-speed": {
+      "foxglovePanelTitle": "指令和底盘实速（m/s）",
+      "paths": [
+        {
+          "value": "/cmd_vel.linear.x",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        },
+        {
+          "value": "/odom.twist.twist.linear.x",
+          "enabled": true,
+          "timestampMethod": "receiveTime"
+        }
+      ],
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 30,
+      "showLegend": true
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "linkedGlobalVariables": [],
+  "playbackConfig": {
+    "speed": 1,
+    "messageOrder": "receiveTime"
+  },
+  "layout": {
+    "direction": "column",
+    "splitPercentage": 72,
+    "first": {
+      "direction": "row",
+      "splitPercentage": 60,
+      "first": "3D!mapping-grid",
+      "second": "3D!mapping-cloud"
+    },
+    "second": {
+      "direction": "row",
+      "splitPercentage": 61,
+      "first": {
+        "direction": "row",
+        "splitPercentage": 33,
+        "first": "RawMessages!mapping-runtime",
+        "second": {
+          "direction": "row",
+          "splitPercentage": 50,
+          "first": "RawMessages!mapping-lio",
+          "second": "RawMessages!mapping-guard"
+        }
+      },
+      "second": "Plot!mapping-speed"
+    }
+  }
+}
