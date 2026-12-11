@@ -9,16 +9,24 @@ case "${1:-}" in
     export FOLLOW_AUTO_ARM=false FOLLOW_TARGET_AUTO_RECOVER=false MOTION_ENABLED=false
     exec bash "$ROOT/scripts/start_c.sh" ;;
   NAVIGATION)
+    if [[ -n "${DEMO_MOTION_FASTDDS_PROFILE:-}" ]]; then
+      [[ -r "$DEMO_MOTION_FASTDDS_PROFILE" ]] || { echo 'Cannot read DEMO_MOTION_FASTDDS_PROFILE' >&2; exit 2; }
+      export FASTRTPS_DEFAULT_PROFILES_FILE="$DEMO_MOTION_FASTDDS_PROFILE"
+    fi
     args=(task:=goal lidar:=mid360 runtime_gateway:=true with_guard:=false
           "mid360_config:=$MID360_CONFIG" "safety_config:=$NAV_SAFETY_CONFIG"
           "min_turn_radius_m:=${NAV_MIN_TURN_RADIUS_M:-0.4}"
+          "ackermann_maneuvers:=${NAV_ACKERMANN_MANEUVERS:-false}"
+          "directional_clearance:=${NAV_DIRECTIONAL_CLEARANCE:-false}"
+          "goal_xy_tolerance_m:=${NAV_GOAL_XY_TOLERANCE_M:-0.08}"
+          "check_progress:=${NAV_CHECK_PROGRESS:-true}"
           "rectangular_footprint:=${NAV_RECTANGULAR_FOOTPRINT:-true}")
     if [[ -n "${NAV_MAP:-}${NAV_CLOUD_MAP:-}" ]]; then
       : "${NAV_MAP:?Require NAV_MAP and NAV_CLOUD_MAP together}"
       : "${NAV_CLOUD_MAP:?Require NAV_MAP and NAV_CLOUD_MAP together}"
       args+=(mode:=localization "map:=$NAV_MAP" "cloud_map:=$NAV_CLOUD_MAP")
     else
-      args+=(mode:=mapping)
+      args+=(mode:=mapping "check_lio_pose_jump:=${NAV_MAPPING_CHECK_LIO_POSE_JUMP:-true}")
     fi
     exec bash "$ROOT/scripts/run_navigation.sh" "${args[@]}" ;;
   RELATIVE)

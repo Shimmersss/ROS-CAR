@@ -160,9 +160,10 @@ class OdomAnchor:
     """
 
     def __init__(self, mount, max_height_m=.15, max_tilt_rad=math.radians(6.),
-                 max_speed_mps=1.5, max_yaw_rate_rps=3.):
+                 max_speed_mps=1.5, max_yaw_rate_rps=3., *, check_pose_jump=True):
         self.mount = mount
         self.limits = (max_height_m, max_tilt_rad, max_speed_mps, max_yaw_rate_rps)
+        self.check_pose_jump = check_pose_jump
         self.odom_world = None
         self.last = None
         self.reference = None
@@ -187,7 +188,7 @@ class OdomAnchor:
         # Compare against a reference at least min_dt old: millimetre jitter between
         # closely spaced samples must not look like a jump.
         ref = self.reference
-        if ref is not None and stamp_s-ref[0] >= self.min_dt:
+        if self.check_pose_jump and ref is not None and stamp_s-ref[0] >= self.min_dt:
             dt = stamp_s-ref[0]
             dyaw = math.atan2(math.sin(yaw-ref[3]), math.cos(yaw-ref[3]))
             if math.hypot(x-ref[1], y-ref[2]) > max_v*dt+.02 or abs(dyaw) > max_w*dt+.02:

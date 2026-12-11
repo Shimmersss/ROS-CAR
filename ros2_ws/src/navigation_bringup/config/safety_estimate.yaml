@@ -25,7 +25,7 @@
     width_m: 0.5                      # ESTIMATE, see header
     margin_m: 0.05                    # ESTIMATE
     max_linear_mps: 0.2
-    max_reverse_mps: 0.1              # gamepad reverse ceiling; navigation never reverses
+    max_reverse_mps: 0.1              # gamepad and Ackermann goal-navigation reverse ceiling
     max_angular_rps: 0.5
     reaction_s: 0.86                  # just above the guard minimum 0.3+0.55; ESTIMATE
     deceleration_mps2: 0.5            # ESTIMATE, not a braking test

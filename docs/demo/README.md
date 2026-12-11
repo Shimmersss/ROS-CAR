@@ -1,6 +1,6 @@
-# Demo 按需模式文档
+# ROSCAR 整车主线 · Demo 按需模式
 
-Demo 按需模式及 MID360 导航已于 2026-12-03 通过 PR #34 合并到 main。
+Jetson 整车开发与验收以 Demo 按需模式为入口。`scripts/run_demo_onboard.sh` 由 `roscar-robot.service` 启动，开机待命，按需切换 MID360 建图与导航、C 视觉跟随、手柄和 ROS 控制或拍照检测。配置与验收边界见 [按需模式 ROS 接口](../interfaces/Demo按需模式ROS接口.md)和 [WORKLOG](../../WORKLOG.md)。
 
 | 文档 | 内容 |
 |---|---|
@@ -22,7 +22,7 @@ Demo 按需模式及 MID360 导航已于 2026-12-03 通过 PR #34 合并到 main
 
 新增代码包：`ros2_ws/src/demo_interfaces/`、`ros2_ws/src/demo_motion/`。
 
-## 本轮入口
+## 启动与验证
 
 - `bash scripts/run_demo_onboard.sh`：车端按需开机入口，开机为 IDLE/DISARMED，运行语音、底盘驱动和 camera guard。调用 `/follow/start` 启动跟随，`/robot/set_mode NAVIGATION` 换 lidar guard 并启动导航。LB+START 保留当前模块并接管，LB+X / LB+Y 交还跟随 / 导航。见[按需模式 ROS 接口](../interfaces/Demo按需模式ROS接口.md)。
 - 开机可显式设置 `ROBOT_MODE=navigation` 切换整组服务至 [MID360 导航](../MID360导航接入.md)。独立的 `NAV_MOTION_ENABLED` 默认为 false。三种整机入口共用进程锁。Demo 入口内的跟随与导航可以直接切换。

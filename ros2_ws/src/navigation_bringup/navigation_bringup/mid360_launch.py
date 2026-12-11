@@ -64,7 +64,7 @@ def mount_params(cfg):
                 mount_rpy=[float(v) for v in m['rpy']])
 
 
-def processing_nodes(cfg, base_frame='base_footprint'):
+def processing_nodes(cfg, base_frame='base_footprint', *, check_pose_jump=True):
     """Bridge, scan and static mount TFs. Requires a confirmed mount (checked here)."""
     from .mid360_core import MountConfig, matrix_to_quat
     mount = MountConfig(dict(confirmed=cfg['mount'].get('confirmed'), xyz=cfg['mount']['xyz'],
@@ -78,7 +78,7 @@ def processing_nodes(cfg, base_frame='base_footprint'):
                 max_height_m=float(s['max_height_m']), body_length_m=float(s['body_length_m']),
                 body_width_m=float(s['body_width_m']), body_padding_m=float(s['body_padding_m']))
     bridge = dict(params, imu_in_lidar=[float(v) for v in cfg['mount'].get(
-        'imu_in_lidar', [.011, .02329, -.04412])], base_frame=base_frame,
+        'imu_in_lidar', [.011, .02329, -.04412])], base_frame=base_frame, check_pose_jump=check_pose_jump,
         **{k: float(lio[k]) for k in ('max_height_m', 'max_tilt_deg', 'max_speed_mps',
                                        'max_yaw_rate_rps', 'max_tf_rate_hz')})
     xyz = [repr(v) for v in mount.xyz]

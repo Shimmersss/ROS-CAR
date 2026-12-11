@@ -1,6 +1,6 @@
 # 架构与边界
 
-更新：2026-10-11。包清单见 [README](../README.md#目录)，话题和服务的字段见 [interfaces](interfaces/interfaces.md) 与 [ROS 接口使用文档](interfaces/ROS接口使用文档.md)。
+项目整车主线采用 Demo 按需模式，由 `scripts/run_demo_onboard.sh` 按需加载导航、感知和任务模块。整车的运行时模式、手柄交接及唯一速度出口见 [Demo 架构与接口](interfaces/Demo按需模式ROS接口.md)。感知包及通用控制链路见下文。
 
 ## 感知路线
 
@@ -8,8 +8,8 @@
 
 | route | 状态 | 链路 |
 |---|---|---|
-| `yolo_pose`（C，主线） | 软件完成，离线评估中 | Gemini RGB → YOLO26s-pose → ByteTrack/选人 → 骨架辅助深度融合 → 三维卡尔曼 → TargetState；另有 PersonState（姿态/跌倒）、地面定位、统一定位和可选 ReID |
-| `yolo`（B，默认） | Jetson 在线检测 | 相机 RGB → YOLO26s → ByteTrack/选人 → 配准深度区域测距 → 三维卡尔曼 → TargetState |
+| `yolo_pose`（C） | Demo 的视觉感知模块 | Gemini RGB → YOLO26s-pose → ByteTrack/选人 → 骨架辅助深度融合 → 三维卡尔曼 → TargetState；另有 PersonState（姿态/跌倒）、地面定位、统一定位和可选 ReID |
+| `yolo`（B） | 通用感知启动文件的默认选项 | 相机 RGB → YOLO26s → ByteTrack/选人 → 配准深度区域测距 → 三维卡尔曼 → TargetState |
 | `astra`、`red` | 已退役 | Astra SDK 骨架、HSV 红色目标；代码保留，资料见 [归档](archive/README.md) |
 | `demo` | 测试用 | 显式模拟数据，`is_simulated=true`，不能当作任何路线的实现证据 |
 

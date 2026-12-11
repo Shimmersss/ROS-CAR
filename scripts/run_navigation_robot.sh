@@ -41,6 +41,9 @@ done
 nav_args=(task:=goal lidar:=mid360 "mode:=$NAV_MODE" "mid360_config:=$MID360_CONFIG"
           "safety_config:=$NAV_SAFETY_CONFIG" "motion_enabled:=$MOTION_ENABLED"
           "min_turn_radius_m:=${NAV_MIN_TURN_RADIUS_M:-0.4}"
+          "ackermann_maneuvers:=${NAV_ACKERMANN_MANEUVERS:-false}"
+          "directional_clearance:=${NAV_DIRECTIONAL_CLEARANCE:-false}"
+          "goal_xy_tolerance_m:=${NAV_GOAL_XY_TOLERANCE_M:-0.08}"
           "rectangular_footprint:=$NAV_RECTANGULAR_FOOTPRINT" "gemini_obstacles:=$NAV_GEMINI_OBSTACLES"
           "runtime_gateway:=$NAV_GAMEPAD"
           "emergency_kws_required:=$([[ "$WITH_VOICE" == true ]] && echo "$VOICE_ESTOP_ENABLED" || echo false)")

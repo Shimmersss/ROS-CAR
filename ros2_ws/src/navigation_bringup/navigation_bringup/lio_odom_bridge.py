@@ -34,7 +34,7 @@ class LioOdomBridge(Node):
                         lio_world_frame='camera_init', odometry_topic='/aft_mapped_to_init',
                         cloud_topic='/cloud_registered', clock_topic='/livox/lidar/pointcloud', time_field='timestamp',
                         max_tf_rate_hz=50., max_height_m=.15, max_tilt_deg=6., max_speed_mps=1.5,
-                        max_yaw_rate_rps=3., max_latency_s=.25, cloud_rate_hz=5.)
+                        max_yaw_rate_rps=3., max_latency_s=.25, cloud_rate_hz=5., check_pose_jump=True)
         for key, value in defaults.items():
             self.declare_parameter(key, value, ParameterDescriptor(read_only=True))
         c = self.cfg = {k: self.get_parameter(k).value for k in defaults}
@@ -45,7 +45,7 @@ class LioOdomBridge(Node):
             if not math.isfinite(c[key]) or c[key] <= 0:
                 raise ValueError(key+' must be positive and finite')
         self.anchor = OdomAnchor(mount, c['max_height_m'], math.radians(c['max_tilt_deg']),
-                                 c['max_speed_mps'], c['max_yaw_rate_rps'])
+                                 c['max_speed_mps'], c['max_yaw_rate_rps'], check_pose_jump=c['check_pose_jump'])
         self.clock = DeviceClock(max_latency_s=c['max_latency_s'], settle_samples=10)
         self.tf = TransformBroadcaster(self)
         self.odom_pub = self.create_publisher(Odometry, '/navigation/lio_odom', 10)

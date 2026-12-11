@@ -39,6 +39,11 @@ def params(nodes, executable):
     return merged
 
 
+def nav2_config(nodes):
+    controller = next(node for node in nodes if getattr(node, 'node_executable', None) == 'controller_server')
+    return yaml.safe_load(controller._Node__parameters[0].evaluate(LaunchContext()).read_text())
+
+
 estimate = dict(task='goal', mode='mapping', mid360_config=str(share/'config/mid360_estimate.yaml'),
                 safety_config=str(share/'config/safety_estimate.yaml'), rectangular_footprint='true')
 nodes = evaluate(**estimate, runtime_gateway='true')
@@ -49,6 +54,40 @@ assert params(nodes, 'goal_navigator')['runtime_state_topic'] == '/robot/state'
 nodes = evaluate(**estimate)
 assert params(nodes, 'velocity_adapter')['output_topic'] == '/chassis/cmd_vel'
 assert 'runtime_state_topic' not in params(nodes, 'goal_navigator')
+config = nav2_config(nodes)
+assert config['planner_server']['ros__parameters']['GridBased']['motion_model_for_search'] == 'DUBIN'
+assert not config['controller_server']['ros__parameters']['FollowPath']['allow_reversing']
+assert not params(nodes, 'guard')['directional_clearance']
+assert params(nodes, 'lio_odom_bridge')['check_pose_jump'] is True
+assert config['controller_server']['ros__parameters']['progress_checker']['required_movement_radius'] == .1
+
+trial = evaluate(**estimate, check_progress='false', check_lio_pose_jump='false')
+assert params(trial, 'lio_odom_bridge')['check_pose_jump'] is False
+assert nav2_config(trial)['controller_server']['ros__parameters']['progress_checker']['required_movement_radius'] == -1.
+
+maneuvers = evaluate(**estimate, ackermann_maneuvers='true', min_turn_radius_m='0.50')
+config = nav2_config(maneuvers)
+planner = config['planner_server']['ros__parameters']['GridBased']
+controller = config['controller_server']['ros__parameters']
+assert planner['motion_model_for_search'] == 'REEDS_SHEPP' and planner['minimum_turning_radius'] == .5
+assert controller['FollowPath']['allow_reversing'] and not controller['FollowPath']['use_rotate_to_heading']
+assert controller['goal_checker']['xy_goal_tolerance'] == .08
+assert config['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml'].endswith('follow_maneuvers.xml')
+assert params(maneuvers, 'ackermann_smoother')['min_turn_radius_m'] == .5
+assert params(maneuvers, 'velocity_adapter')['max_reverse_mps'] == .1
+assert params(maneuvers, 'goal_navigator')['retry_aborted_goal'] is True
+directional = evaluate(**estimate, ackermann_maneuvers='true', directional_clearance='true')
+assert params(directional, 'guard')['directional_clearance'] is True
+footprint = nav2_config(directional)['global_costmap']['global_costmap']['ros__parameters']
+half_width = yaml.safe_load(footprint['footprint'])[0][1]
+assert .30 < half_width < .35, half_width
+for overrides in ({'lidar': 'n10p'}, {'guard_scan_required': 'false'}, {'with_guard': 'false'},
+                  {'task': 'follow'}, {'goal_xy_tolerance_m': 'nan'}):
+    try:
+        evaluate(**{**estimate, 'ackermann_maneuvers': 'true', **overrides})
+        raise AssertionError(f'unsafe or invalid maneuver configuration accepted: {overrides}')
+    except ValueError:
+        pass
 
 split = evaluate(**estimate, runtime_gateway='true', with_guard='false')
 assert all(getattr(node, 'node_executable', None) != 'guard' for node in split)
@@ -60,8 +99,17 @@ guard_launch = importlib.util.module_from_spec(split_spec)
 split_spec.loader.exec_module(guard_launch)
 context = LaunchContext()
 context.launch_configurations.update(safety_config=estimate['safety_config'],
-                                     motion_enabled='false', emergency_kws_required='true')
-assert params(guard_launch.start(context), 'guard') == guard_overrides
+                                     motion_enabled='false', emergency_kws_required='true',
+                                     directional_clearance='false', ignore_near_returns='false',
+                                     ignore_scan_age='false', ignore_scan_timeout='false')
+standalone = params(guard_launch.start(context), 'guard')
+for key in ('ignore_near_returns', 'ignore_scan_age', 'ignore_scan_timeout'):
+    assert standalone.pop(key) is False
+assert standalone == guard_overrides
+context.launch_configurations['directional_clearance'] = 'true'
+assert params(guard_launch.start(context), 'guard')['directional_clearance'] is True
+context.launch_configurations.update(ignore_near_returns='true', ignore_scan_timeout='true')
+assert params(guard_launch.start(context), 'guard')['ignore_scan_timeout'] is True
 try:
     evaluate(**{**estimate, 'mid360_config': str(share/'config/mid360.yaml')}, with_guard='false')
     raise AssertionError('the measured-only default mount must stay unconfirmed')

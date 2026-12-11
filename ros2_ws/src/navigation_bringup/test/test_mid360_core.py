@@ -115,6 +115,16 @@ class Anchor(unittest.TestCase):
             self.assertIsNotNone(a.update(1.+i*.001, imu_pose(m, .003*(i % 2), 0, .002*(i % 3))))
         self.assertEqual(a.fault, '')
 
+    def test_disabled_jump_check_still_rejects_nonplanar_pose(self):
+        m = mount()
+        a = OdomAnchor(m, check_pose_jump=False)
+        a.update(1., imu_pose(m, 0, 0, 0))
+        self.assertTrue(np.allclose(a.update(1.1, imu_pose(m, 1., 0, 0)), (1., 0., 0.)))
+        self.assertIsNone(a.update(1.05, imu_pose(m, 0, 0, 0)))
+        lifted = make_transform((0, 0, .5), np.eye(3)) @ imu_pose(m, 0, 0, 0)
+        self.assertIsNone(a.update(1.2, lifted))
+        self.assertEqual(a.fault, 'lio_nonplanar_pose')
+
     def test_reordered_sample_ignored(self):
         m = mount()
         a = OdomAnchor(m)

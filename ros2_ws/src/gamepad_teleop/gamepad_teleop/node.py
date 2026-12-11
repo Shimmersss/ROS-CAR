@@ -68,6 +68,8 @@ class GamepadTeleop(Node):
         self.pub = None            # exists only while the gamepad owns ROS_CONTROL
         self.owning = False        # ROS_CONTROL requested or active on our behalf
         self.mode_call = None      # (label, deadline) of an outstanding /robot/set_mode
+        self.scan_recovery = None
+        self.neutral_after_arm = None
         self.settle_until = -math.inf
         self.lost_stopped = False
         group = ReentrantCallbackGroup()
@@ -77,6 +79,7 @@ class GamepadTeleop(Node):
         self.mode_client = self.create_client(SetRuntimeMode, '/robot/set_mode', callback_group=group)
         self.stop_client = self.create_client(Trigger, '/robot/stop', callback_group=group)
         self.estop_client = self.create_client(Trigger, self.get_parameter('estop_service').value, callback_group=group)
+        self.scan_recovery_client = self.create_client(Trigger, '/control/recover_scan_fault', callback_group=group)
         self.reset_clients = {
             'ESTOP': self.create_client(Trigger, self.get_parameter('reset_estop_service').value, callback_group=group),
             'FAULT': self.create_client(Trigger, self.get_parameter('reset_fault_service').value, callback_group=group)}
@@ -123,7 +126,11 @@ class GamepadTeleop(Node):
 
     def on_joy(self, message):
         now = time.monotonic()
-        for event in self.logic.update(message.axes, message.buttons, now):
+        events = self.logic.update(message.axes, message.buttons, now)
+        if self.scan_recovery is not None and (
+                not self.logic.deadman(now) or not self.logic.sticks_centered()):
+            self.scan_recovery = None
+        for event in events:
             if event == 'ESTOP':
                 self.release('ESTOP')
                 self.call(self.estop_client, Trigger.Request(), 'ESTOP')
@@ -131,7 +138,7 @@ class GamepadTeleop(Node):
                 self.release('STOP')
                 self.call(self.stop_client, Trigger.Request(), 'STOP')
             elif event == 'ARM':
-                self.request_mode('ROS_CONTROL')
+                self.request_manual()
             elif event == 'FOLLOW':
                 self.release(self.follow_mode)
                 self.request_mode(self.follow_mode)
@@ -154,6 +161,32 @@ class GamepadTeleop(Node):
         return self.runtime(now) == ('ROS_CONTROL', 'ACTIVE')
 
     # --- ownership ----------------------------------------------------------------------------
+    def request_manual(self):
+        now = time.monotonic()
+        if self.scan_recovery is not None:
+            return
+        if (now-self.control_at > STATE_TIMEOUT_S or self.control.get('authority_state') != 'FAULT'
+                or self.control.get('authority_reason') not in ('scan_timeout', 'scan_timestamp')
+                or self.runtime(now) != ('IDLE', 'IDLE') or self.state.get('guard') != 'lidar'
+                or self.state.get('module') != 'NAVIGATION'):
+            self.request_mode('ROS_CONTROL')
+            return
+        self.release('scan recovery')
+        pending = self.scan_recovery = (now + STATE_TIMEOUT_S,)
+
+        def recovered(result):
+            if self.scan_recovery is not pending:
+                return
+            self.scan_recovery = None
+            now = time.monotonic()
+            if (result is not None and result.success and now <= pending[0]
+                    and self.runtime(now) == ('IDLE', 'IDLE')
+                    and self.logic.deadman(now) and self.logic.sticks_centered()):
+                self.request_mode('ROS_CONTROL')
+
+        if not self.call(self.scan_recovery_client, Trigger.Request(), 'SCAN FAULT RESET', recovered):
+            self.scan_recovery = None
+
     def request_mode(self, mode):
         now = time.monotonic()
         if self.mode_call is not None and now < self.mode_call[1]:
@@ -166,6 +199,7 @@ class GamepadTeleop(Node):
                 return
             # Publisher first: the runtime counts /robot/cmd_vel producers once ACTIVE.
             self.take()
+            self.neutral_after_arm = math.inf
         pending = self.mode_call = (mode, now + MODE_CALL_TIMEOUT_S)
         def done(result):
             if self.mode_call is not pending:
@@ -175,6 +209,7 @@ class GamepadTeleop(Node):
             if mode == 'ROS_CONTROL' and (result is None or not result.success):
                 self.release('ROS_CONTROL failed')
             elif mode == 'ROS_CONTROL' and self.owning:
+                self.neutral_after_arm = time.monotonic()
                 self.get_logger().warning('ROS_CONTROL active: hold the deadman button to drive')
         if not self.call(self.mode_client, SetRuntimeMode.Request(mode=mode), mode, done,
                          lambda r: f'mode={r.mode} {r.detail}'):
@@ -196,6 +231,8 @@ class GamepadTeleop(Node):
             self.pub = None
             self.get_logger().info(f'Released {self.topic} ({reason})')
         self.owning = False
+        self.scan_recovery = None
+        self.neutral_after_arm = None
         self.logic.high_gear = False
         self.logic.reset_output()
 
@@ -225,6 +262,9 @@ class GamepadTeleop(Node):
     # --- 20 Hz output -----------------------------------------------------------------------
     def tick(self):
         now = time.monotonic()
+        if self.scan_recovery is not None and (now > self.scan_recovery[0]
+                or not self.logic.deadman(now) or not self.logic.sticks_centered()):
+            self.scan_recovery = None
         mode, phase = self.runtime(now)
         pending = self.mode_call is not None and self.mode_call[0] == 'ROS_CONTROL'
         if (self.owning and not pending and now >= self.settle_until
@@ -233,7 +273,10 @@ class GamepadTeleop(Node):
             self.release(f'runtime {mode}/{phase}')
         if self.pub is None:
             return
-        if self.active(now) and self.logic.deadman(now):
+        if (self.neutral_after_arm is not None and self.active(now) and self.logic.fresh(now)
+                and self.logic.joy_at > self.neutral_after_arm and self.logic.sticks_centered()):
+            self.neutral_after_arm = None
+        if self.active(now) and self.logic.deadman(now) and self.neutral_after_arm is None:
             v, w = self.logic.velocity(now)
         else:
             self.logic.reset_output()

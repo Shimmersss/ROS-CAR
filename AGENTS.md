@@ -2,7 +2,7 @@
 
 1. 每次项目更新后更新 WORKLOG.md，并做与改动范围相称的最小审查；仅在长期规则或项目入口变化时更新 AGENTS.md，避免堆积历史日志。
 2. 缺少必要环境时主动补齐；不得将静态检查描述为编译通过或实机验证。
-3. 当前主线为 C（Gemini Pro + YOLO26s-pose 骨架/跌倒）；项目默认入口仍为 B。A 骨架与红色目标路线已退役，资料在 `docs/archive/`。历史上下文见 `docs/archive/AGENTS历史上下文.md`，逐次记录见 WORKLOG.md。
+3. 项目主线为 Demo 按需整车，Jetson 开机与整车联调入口为 `scripts/run_demo_onboard.sh`，文档入口为 `docs/demo/README.md`。C 提供 Demo 的视觉跟随与跌倒感知，B 保留为通用感知入口的默认选项。A 骨架与红色目标路线已退役。历史上下文见 `docs/archive/AGENTS历史上下文.md`，逐次记录见 WORKLOG.md。
 4. 文档新增或退役时同步维护 README.md 的文档索引；过时文档移入 `docs/archive/` 并在其 README 登记原因，不直接删除。
 5. 现行接口手册、契约及通信协议集中在 `docs/interfaces/`，目录入口为其 `README.md`；移动文档时同步修正引用。
 
@@ -16,7 +16,7 @@
 
 - Demo 按需开机入口为 `scripts/run_demo_onboard.sh` → `run_demo_runtime.sh`；语音、唯一底盘驱动和 Foxglove bridge（可选进程，`DEMO_FOXGLOVE` 默认 true，用户 12-04 要求）常驻，`/robot/set_mode` 与拍照门面互斥管理重型模块。唯一 guard 由 `roscar-demo-guard.service` 管理，默认 camera，导航切 lidar。换 guard 前确认旧速度和状态发布者消失，两配置共用急停锁存。异常退出进入 ERROR，FAULT 需显式复位后才可换 guard。开机 IDLE/DISARMED、不录制，禁止叠加旧整车或 capture 服务。接口见 `docs/interfaces/Demo按需模式ROS接口.md`。
 
-- Demo 手柄 LB+START 接管时保留感知或导航模块，LB+X / LB+Y 交还跟随 / 导航。按住 LB+A 两秒（摇杆回中、`/joy` 连续）按 guard 状态复位急停或故障（用户 12-04 要求放到手柄上），只回到 DISARMED、不授权；启动器仍不自动清急停。B 停车保留导航，显式 IDLE 卸载全部模块。每次交接必须用新的 guard epoch 授权。导航使用估计的 MID360 外参与安全配置，实测后替换。更改 `ROSCAR-current`、重启 `roscar-robot.service`、实车运动或合并 PR 前须另行确认。切换服务时保留板端私有 `robot.env` 的 `DEMO_GAMEPAD`、`DEMO_GAMEPAD_HIGH_GEAR`、`CHASSIS_SERIAL_TX_TRACE`。
+- Demo 手柄 LB+START 接管时保留感知或导航模块，LB+X / LB+Y 交还跟随 / 导航。接管确认后先收到回中的手柄数据，再按摇杆发速度。导航保留且停车时，扫描恢复后可由一次新 LB+START 复位扫描时效故障再请求接管。按住 LB+A 两秒（摇杆回中、`/joy` 连续）按 guard 状态复位急停或故障，只回到 DISARMED、不授权；启动器仍不自动清急停。B 停车保留导航，显式 IDLE 卸载全部模块。每次交接必须用新的 guard epoch 授权。导航使用估计的 MID360 外参与安全配置，实测后替换。更改 `ROSCAR-current`、重启 `roscar-robot.service`、实车运动或合并 PR 前须另行确认。切换服务时保留板端私有 `robot.env` 的 `DEMO_GAMEPAD`、`DEMO_GAMEPAD_HIGH_GEAR`、`CHASSIS_SERIAL_TX_TRACE`。
 
 ## 项目概况
 
@@ -41,6 +41,8 @@
 - 板端 `ROBOT_MODE=navigation` 选择 MID360 目标点导航，整机入口互斥，默认仍为 follow。导航目标绑定当前授权 epoch；MID360 定位需新鲜、通过质量门限的配准，失效后停车。Gemini 深度障碍默认关闭，guard 扫描停车包络不变。用户 12-03 要求导航入口默认用估计配置 `mid360_estimate.yaml` / `safety_estimate.yaml`（确认项与 `allow_infinite_clear` 打开、矩形规划轮廓开启，均非实测），实测后改指私有配置；包内 `mid360.yaml` 与 motion_guard `safety.yaml` 保持未确认。`NAV_GAMEPAD`（默认随 `DEMO_GAMEPAD`）启用 `nav_runtime` 作为唯一 `/chassis/cmd_vel` 发布者，手柄 ROS_CONTROL 与 NAVIGATION 互斥。
 
 - Demo 开机入口 `scripts/run_demo_onboard.sh` 默认按需模式；`ROBOT_MODE=navigation` 走独立导航整机、`NAV_MOTION_ENABLED=false` 默认运动关闭，`ROBOT_MODE=follow` 走固定跟随。三种开机入口互斥。选用 Demo 按需入口时可在同一进程内切换跟随与导航。
+
+- MID360 目标点导航可显式用 `NAV_DIRECTIONAL_CLEARANCE=true` 试用方向停车保护，默认用原全向包络。方向保护依赖新鲜车轮 `/odom`、最后已发运动方向及当前扫描，Nav2 使用静止车身轮廓。旧方向制动结束前换向输出零速，真实制动范围内障碍和反馈故障沿用锁存规则。实车使用前核对车身、扫描覆盖和制动模型。见 `docs/MID360导航接入.md`。
 
 ## 当前语音开发约定（2026-10-12，运动关闭试运行）
 
@@ -71,7 +73,7 @@
 
 ## C 路线入口约定
 
-- C 显式 `route:=yolo_pose` / `scripts/start_c.sh`，默认项目仍为 B。C 复用 B 的跟踪/测距/选人契约，使用官方 YOLO26s-pose；禁止静默回退 detect。`TargetState.source=yolo` 保留消费者兼容。
+- C 的独立调试入口为 `route:=yolo_pose` / `scripts/start_c.sh`。C 复用 B 的跟踪、测距和选人契约，使用官方 YOLO26s-pose；禁止静默回退 detect。`TargetState.source=yolo` 保留消费者兼容。
 - Gemini 使用独立固定版本驱动及设备自身标定，不继承 Astra S 临时内参。要求明确序列号与标定文件，物理配准和安装外参分别确认；不能只改 frame_id。
 - C 可选 `GEMINI_INPROCESS_REGISTRATION=true` 把 Gemini 配准并入 Pose 进程（默认 false）；按已完成推理发布同帧校正 RGB 到 `/camera/color/image_rect`，保留原采集时间戳，供 ReID 精确配对，不受可视化帧率开关影响。可与 `REID_ENABLED` 同用，不能同时启动独立配准发布者；显式 `GEMINI_REGISTRATION_BACKEND=cuda` 可用 Pose Python 的 PyTorch/CUDA 做 float64 投影与 z-buffer，默认 numpy，缺 CUDA 拒绝。`PERCEPTION_AUXILIARY=false` 可移出地面/统一定位及坐标转换（默认 true），ReID 已启用时仍保留。板上帧率用只读 `scripts/measure_c_rates.py` 测量，未经对比不得设为默认。
 - C 单目地面定位为独立 `ground_localizer`：输出脚下接地点，`target_state_ground.source=yolo_ground`，不混入 `yolo` 光学目标或卡尔曼；安装外参与地面平面须分别确认，默认 NOT_READY；身高先验不是实测个体身高。设计和边界见 `docs/方案C实现与验收.md`。

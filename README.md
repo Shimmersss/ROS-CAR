@@ -1,23 +1,23 @@
-# ROSCAR · 室内人体跟随与跌倒检测
+# ROSCAR · 室内小车 Demo 按需模式
 
-**当前主线：C 路线**。Gemini Pro RGB-D 加 YOLO26s-pose，实现人体骨架、姿态与跌倒检测，并沿用 B 的跟踪、测距和选人契约。项目默认入口仍为 B（YOLO26s 检测 + ByteTrack）。A 骨架和红色目标路线已退役，资料在 [归档](docs/archive/README.md)。
+**项目主线为 Demo 按需整车。** Jetson 通过 `scripts/run_demo_onboard.sh` 开机进入待命，按需启动 MID360 建图与导航、Gemini Pro 视觉跟随和跌倒检测、ROS 控制或拍照检测。手柄可接管，Foxglove 可查看二维地图和三维点云。使用说明见 [Demo 文档](docs/demo/README.md)及 [ROS 接口](docs/interfaces/Demo按需模式ROS接口.md)。
 
 各模块的验证程度不同。容器编译、CI 单测、合成测试和离线录像回放都不等于 Jetson 实机或实车验收；具体证据见 [WORKLOG](WORKLOG.md)。
 
-Demo 按需模式与 MID360 导航已于 2026-12-03 通过 PR #34 合并到 main（`8adb2e7`）。按需入口在同一进程内切换视觉跟随与导航，手柄可随时接管再交还，快捷键与验收范围见 [双切换设计与验证](docs/demo/导航跟随双切换设计.md)，调用方式见 [按需 ROS 接口](docs/interfaces/Demo按需模式ROS接口.md)。2026-12-04 起小车开机服务改用新代码（`ROSCAR-current` → `ROSCAR-switch-20261203`），开机后各进程正常；手柄接管、跟随 ↔ 导航切换和导航运动尚未在车上实测。
+C（YOLO26s-pose）是 Demo 的视觉感知模块，也可通过 `scripts/start_c.sh` 独立调试。B（YOLO26s 检测与 ByteTrack）保留为通用感知入口 `scripts/start_project.sh` 的默认选项。A 骨架和红色目标路线的历史资料见 [归档](docs/archive/README.md)。
 
-## 当前状态（2026-12-04）
+## 当前状态（2026-12-11）
 
 | 模块 | 状态 |
 |---|---|
-| Demo 按需入口 | 开机 IDLE/DISARMED，语音、底盘和唯一 guard 常驻；跟随、导航、ROS 控制、面诊采集、PCB/安全帽/舌苔互斥按需加载。10-19 版本的跟随与跌倒效果经用户现场确认；12-03 双切换版本有 Humble 合成回归和板端隔离验证，12-04 起作为开机服务运行，实车切换和运动未验收，Gemini 未接通时跟随不可用 |
-| 手柄 | Xbox 兼容手柄经 `gamepad_teleop` 进入 ROS_CONTROL，按住 LB 才出速度，已在车上实测前进/后退和转向；导航/跟随之间的 LB+X / LB+Y 交还尚未实车验证 |
+| Demo 按需整车 | 开机 IDLE/DISARMED，语音、底盘、Foxglove 和唯一 guard 常驻。跟随、导航、ROS 控制及拍照任务按需切换。当前板端已验证导航启动、无线出图及手柄接管，视觉跟随与导航双向切换仍待联验 |
+| 手柄 | LB+START 接管，回中确认后按住 LB 并推杆才发速度，B 停车。12-10 实车接管的回中指令全部为零。扫描恢复后单次 LB+START 重新授权已在 Jetson 隔离 ROS 域验证 |
 | C 跌倒检测 | 已在 Mac 上用车载机位重拍并人工标注 20 次跌倒和 19 个反例动作，离线复评并调整规则；10-19 用户在 Demo 现场确认跌倒效果，但未做系统化的真人跌倒验收。见 [整体逻辑](docs/跌倒检测整体逻辑.md)、[评估记录](docs/跌倒检测评估记录.md) |
 | C 定位、三维姿态、ReID | 软件已实现，安装外参、重力和地面确认开关默认关闭；ReID 默认关闭 |
 | B 人体检测/跟踪 | Jetson 上 YOLO26s/ByteTrack 有真人在线检测；RGB-D 配准、外参和绝对测距精度待验收 |
 | 语音 | 共享录音 + 常开 KWS + Qwen3-ASR / Silero VAD + 固定规则 + Matcha 中文女声（Vocos）；8 秒续聊、显式授权；舌苔流程和文字播报接口保留，讯飞仅识别回退 |
 | 底盘、运动保护 | 底盘串口在 Jetson 收发里程计；`motion_guard` 是唯一 `/cmd_vel` 出口，默认运动关闭、不自动授权，急停锁存跨 guard 替换保留 |
-| 导航 | 默认雷达 MID360（Point-LIO 里程计 + small_gicp 定位 + Nav2 Smac Hybrid-A*，N10P 保留为 `lidar:=n10p`）。真实雷达静止链路、板上建图/定位和 Nav2 激活通过；导航入口默认使用估计外参与安全配置（非实测），估计停车包络约 0.64 m，现场曾因此拒绝授权，待复核。实车导航、避障与停车距离未验收 |
+| MID360 建图与导航 | Point-LIO 提供里程计，small_gicp 用于已有点云地图的定位，Nav2 负责目标点导航。12-10 板端 Nav2 全部激活，Foxglove 实收二维地图和三维点云。板端使用试用外参与建图配置，实车避障和停车精度仍待验收 |
 | 拍照推理 | 车端 `/inspect/*` 与 5060 网关（PCB、安全帽、舌诊）有真实拍照调用记录；面诊只采集原图，模型未接入；内容准确率未验收 |
 | 云台 | 设计与串口协议草案、桥接软件（仅仿真），无硬件 |
 
@@ -25,7 +25,7 @@ Demo 按需模式与 MID360 导航已于 2026-12-03 通过 PR #34 合并到 main
 
 ## 快速入口
 
-**Demo 按需开机入口（Jetson，当前开机服务）**
+**主线入口 · Demo 按需整车（Jetson）**
 
 ```bash
 bash scripts/run_demo_onboard.sh
@@ -33,7 +33,7 @@ bash scripts/run_demo_onboard.sh
 
 由 `roscar-robot.service` 启动，开机 IDLE/DISARMED、不录制，并开 Foxglove bridge（端口 8765，`DEMO_FOXGLOVE=false` 可关）。用 `/follow/start` 开始跟随，`/robot/set_mode` 切到 NAVIGATION 等模式；手柄 LB+START 接管，LB+X / LB+Y 交还跟随 / 导航，B 停车，显式 IDLE 卸载全部模块。`ROBOT_MODE=navigation` 改为独立导航整机（`NAV_MOTION_ENABLED` 默认 false），三种整机入口互斥。详见 [Demo 文档入口](docs/demo/README.md) 与 [MID360 导航接入](docs/MID360导航接入.md)。
 
-**C 路线（Jetson）**
+**C 视觉感知独立调试（Jetson）**
 
 ```bash
 GEMINI_SERIAL=AY2755200PW \
@@ -51,7 +51,7 @@ bash scripts/start_c.sh
 
 上面是录制命令。标注用 `scripts/label_recording.py`，回放与评估用 `scripts/replay_falls.py` 和 `scripts/evaluate_falls.py`，本机骨架预览用 `scripts/preview_pose_mac.py`。录制与交付要求见 [重拍视频要求](docs/重拍视频要求20261010.md)。
 
-**B 路线 / 整机（Jetson）**
+**B 感知兼容入口（Jetson）**
 
 ```bash
 bash scripts/start_project.sh
@@ -59,7 +59,7 @@ bash scripts/start_project.sh
 
 这条命令启动相机、B、Foxglove 和语音。默认不接底盘、不启动跟随、运动关闭；`WITH_FOLLOWER=true` 启动唯一保护层，允许在运动关闭下运行舌苔停车保持。查看选项用 `--help`。
 
-> `scripts/start_robot.sh` 会打开底盘串口、语音和跟随器，但默认运动关闭、几何确认关闭且不自动授权。开启运动能力仍需显式模式授权；相机/制动参数须现场核验。它默认仍走 B；新 Gemini 摄像头请用 C 入口。此轮未更改小车正在运行的服务。
+> 独立的 `scripts/start_robot.sh` 默认加载 B，同时接入底盘串口、语音和跟随器。运动和几何确认默认关闭，运动授权需显式发起。Gemini 视觉感知独立调试使用 C 入口。
 
 **对外 ROS 2 接口**（[接口目录](docs/interfaces/README.md)）：`ros2 launch roscar_api api.launch.py` 默认 IDLE、运动关闭、不启动硬件。外部速度只发 `/chassis/cmd_vel`，由唯一的 motion_guard 输出 `/cmd_vel`。不要与已包含 motion_guard 的入口叠加启动。详见 [ROS 接口使用文档](docs/interfaces/ROS接口使用文档.md)。
 
@@ -146,13 +146,13 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 - [云端拍照任务接口协议](docs/interfaces/云端拍照任务接口协议.md) · [云端拍照任务 ROS 接口方案](docs/interfaces/云端拍照任务ROS接口方案.md)
 - [底盘物理串口协议](docs/interfaces/物理串口协议说明.md) · [云台跟随设计与串口协议](docs/interfaces/云台跟随设计与串口协议.md)（草案）
 
-**Demo 按需模式与导航**（入口 [docs/demo/](docs/demo/README.md)）
+**Demo 整车主线与导航**（入口 [docs/demo/](docs/demo/README.md)）
 - [导航/跟随双切换设计](docs/demo/导航跟随双切换设计.md) · [MID360 导航接入](docs/MID360导航接入.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md)
 - [内存性能优化与进度](docs/demo/内存性能优化与进度.md) · [Codex 任务清单](docs/demo/Codex任务清单.md) · [相对运动 ROS 接口](docs/demo/相对运动ROS接口.md) · [车端部署与补录](docs/demo/车端部署与补录.md)
 - 跟随：[阿克曼跟随与测距核对](docs/demo/20261019阿克曼跟随与测距核对.md) · [跟随请求超时修复](docs/demo/20261019跟随请求超时修复.md) · [主人连续跟随与丢失找回](docs/demo/主人连续跟随与丢失找回.md) · [主人找回优化](docs/demo/20261019主人找回优化.md) · [ReID 确认链修复](docs/demo/20261019ReID低帧率修复.md) · [跟随实录分析](docs/demo/20261019跟随实录分析.md)
 - 跌倒：[跌倒暂停与静止延续验收](docs/demo/跌倒暂停与静止延续验收.md) · [1.3 m 出画评估](docs/demo/1.3米近距离出画离线评估.md) · [A2a/A4 离线优化](docs/demo/A2a与A4离线优化.md) · [T2.6 离线优化评估](docs/demo/T2.6离线检测优化评估.md)
 
-**C 路线（主线）**
+**C 视觉感知与跌倒检测**
 - [10-13 板端联调与开机跟随](docs/2026-10-13板端联调与开机跟随.md)：部署、负载优化、固定机位跌倒与开机服务
 - [方案 C 实现与验收](docs/方案C实现与验收.md)：入口、模型、参数、骨架与跌倒首版
 - [跌倒检测整体逻辑](docs/跌倒检测整体逻辑.md) · [跌倒检测评估记录](docs/跌倒检测评估记录.md)
