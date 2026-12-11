@@ -4,13 +4,13 @@
 
 各模块的验证程度不同。容器编译、CI 单测、合成测试和离线录像回放都不等于 Jetson 实机或实车验收；具体证据见 [WORKLOG](WORKLOG.md)。
 
-Demo 按需模式与 MID360 导航已于 2026-12-03 通过 PR #34 合并到 main（`8adb2e7`）。按需入口在同一进程内切换视觉跟随与导航，手柄可随时接管再交还，快捷键与验收范围见 [双切换设计与验证](docs/demo/导航跟随双切换设计.md)，调用方式见 [按需 ROS 接口](docs/interfaces/Demo按需模式ROS接口.md)。小车开机服务仍运行 10-19 部署的 `ROSCAR-demo-20261016`，合并后的新代码只在板端隔离目录做过运动关闭的切换验证；切换 `ROSCAR-current`、重启服务和实车验收须另行确认。
+Demo 按需模式与 MID360 导航已于 2026-12-03 通过 PR #34 合并到 main（`8adb2e7`）。按需入口在同一进程内切换视觉跟随与导航，手柄可随时接管再交还，快捷键与验收范围见 [双切换设计与验证](docs/demo/导航跟随双切换设计.md)，调用方式见 [按需 ROS 接口](docs/interfaces/Demo按需模式ROS接口.md)。2026-12-04 起小车开机服务改用新代码（`ROSCAR-current` → `ROSCAR-switch-20261203`），开机后各进程正常；手柄接管、跟随 ↔ 导航切换和导航运动尚未在车上实测。
 
 ## 当前状态（2026-12-04）
 
 | 模块 | 状态 |
 |---|---|
-| Demo 按需入口 | 开机 IDLE/DISARMED，语音、底盘和唯一 guard 常驻；跟随、导航、ROS 控制、面诊采集、PCB/安全帽/舌苔互斥按需加载。10-19 版本已作为开机服务部署，跟随与跌倒效果经用户现场确认；12-03 双切换版本有 Humble 合成回归和板端隔离验证（运动关闭，Gemini 未接），尚未上车运行 |
+| Demo 按需入口 | 开机 IDLE/DISARMED，语音、底盘和唯一 guard 常驻；跟随、导航、ROS 控制、面诊采集、PCB/安全帽/舌苔互斥按需加载。10-19 版本的跟随与跌倒效果经用户现场确认；12-03 双切换版本有 Humble 合成回归和板端隔离验证，12-04 起作为开机服务运行，实车切换和运动未验收，Gemini 未接通时跟随不可用 |
 | 手柄 | Xbox 兼容手柄经 `gamepad_teleop` 进入 ROS_CONTROL，按住 LB 才出速度，已在车上实测前进/后退和转向；导航/跟随之间的 LB+X / LB+Y 交还尚未实车验证 |
 | C 跌倒检测 | 已在 Mac 上用车载机位重拍并人工标注 20 次跌倒和 19 个反例动作，离线复评并调整规则；10-19 用户在 Demo 现场确认跌倒效果，但未做系统化的真人跌倒验收。见 [整体逻辑](docs/跌倒检测整体逻辑.md)、[评估记录](docs/跌倒检测评估记录.md) |
 | C 定位、三维姿态、ReID | 软件已实现，安装外参、重力和地面确认开关默认关闭；ReID 默认关闭 |
@@ -31,7 +31,7 @@ Demo 按需模式与 MID360 导航已于 2026-12-03 通过 PR #34 合并到 main
 bash scripts/run_demo_onboard.sh
 ```
 
-由 `roscar-robot.service` 启动，开机 IDLE/DISARMED、不录制。用 `/follow/start` 开始跟随，`/robot/set_mode` 切到 NAVIGATION 等模式；手柄 LB+START 接管，LB+X / LB+Y 交还跟随 / 导航，B 停车，显式 IDLE 卸载全部模块。`ROBOT_MODE=navigation` 改为独立导航整机（`NAV_MOTION_ENABLED` 默认 false），三种整机入口互斥。详见 [Demo 文档入口](docs/demo/README.md) 与 [MID360 导航接入](docs/MID360导航接入.md)。
+由 `roscar-robot.service` 启动，开机 IDLE/DISARMED、不录制，并开 Foxglove bridge（端口 8765，`DEMO_FOXGLOVE=false` 可关）。用 `/follow/start` 开始跟随，`/robot/set_mode` 切到 NAVIGATION 等模式；手柄 LB+START 接管，LB+X / LB+Y 交还跟随 / 导航，B 停车，显式 IDLE 卸载全部模块。`ROBOT_MODE=navigation` 改为独立导航整机（`NAV_MOTION_ENABLED` 默认 false），三种整机入口互斥。详见 [Demo 文档入口](docs/demo/README.md) 与 [MID360 导航接入](docs/MID360导航接入.md)。
 
 **C 路线（Jetson）**
 
@@ -89,7 +89,7 @@ PYTHON=.venv/bin/python scripts/ci_unit_tests.sh
 
 已构建的 Humble 环境运行 `bash scripts/test_flow_regressions.sh`，验证主人 10 秒生命周期、播报、运动/识别/定位/晚到语音五项回归及公共接口、舌苔整合。Demo 按需切换、手柄和 guard 替换的回归用 `bash scripts/test_demo_container.sh`，导航用 `bash scripts/test_navigation_container.sh`。全部使用隔离 ROS 域和合成输入，不启动真实硬件。
 
-同步到 Jetson 默认只预览差异，核对后追加 `--apply`；不传厂商包、权重、录像和构建产物，也不做远端删除。开机服务使用 `/home/wheeltec/ROSCAR-current`（现指向 `ROSCAR-demo-20261016`），不要直接覆盖。验证时同步到新的隔离目录；Wi-Fi 地址由 DHCP 分配，连接前先核对：
+同步到 Jetson 默认只预览差异，核对后追加 `--apply`；不传厂商包、权重、录像和构建产物，也不做远端删除。开机服务使用 `/home/wheeltec/ROSCAR-current`（现指向 `ROSCAR-switch-20261203`，旧版 `ROSCAR-demo-20261016` 保留用于回退），不要直接覆盖。验证时同步到新的隔离目录；Wi-Fi 地址由 DHCP 分配，连接前先核对：
 
 ```bash
 python3 scripts/sync_to_jetson.py --host wheeltec@192.168.2.172 --dest /home/wheeltec/ROSCAR-<隔离目录名>

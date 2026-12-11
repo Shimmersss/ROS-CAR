@@ -1,4 +1,5 @@
 """Actual guard + runtime manager + gamepad node with a synthetic /joy stream; never a hardware test."""
+import json
 import os
 import tempfile
 import threading
@@ -70,7 +71,7 @@ class InProcessGuard:
 with patch('demo_motion.runtime_node.ModuleOwner', Module), patch('demo_motion.runtime_node.GuardOwner', InProcessGuard):
     manager = RuntimeManager(parameter_overrides=params(project_root=str(Path(__file__).parents[1])))
 executor.add_node(manager)
-pad = GamepadTeleop(parameter_overrides=params(high_gear_enabled=True)); executor.add_node(pad)
+pad = GamepadTeleop(parameter_overrides=params(high_gear_enabled=True, reset_button=0)); executor.add_node(pad)
 spin_thread = threading.Thread(target=executor.spin, daemon=True)
 spin_thread.start()
 vel = []; probe.create_subscription(Twist, '/cmd_vel', vel.append, 10)
@@ -89,7 +90,7 @@ def joy_loop():  # joy_node autorepeats at 20 Hz while the pad is connected
 
 joy_thread = threading.Thread(target=joy_loop, daemon=True)
 joy_thread.start()
-LB, RB, START, B, BACK = 4, 5, 7, 1, 6
+A, LB, RB, START, B, BACK = 0, 4, 5, 7, 1, 6
 
 
 def press(*held, linear=0., steer=0.):
@@ -187,9 +188,21 @@ try:
     until(lambda: guard.authority.state == 'ESTOP')
     press(LB); press(LB, START); press()
     time.sleep(1.); assert guard.authority.state == 'ESTOP' and not guard.authority.armed
+    # Gamepad reset: a short LB+A is ignored; a 2 s hold with centered sticks only disarms.
+    press(LB); press(LB, A); press(LB); press()
+    time.sleep(.5); assert guard.authority.state == 'ESTOP', 'a short LB+A must not reset'
+    press(LB); pad_state['buttons'][A] = 1
+    until(lambda: guard.authority.state == 'DISARMED', 4.)
+    assert guard.authority.reason == 'estop_reset_disarmed' and not guard.authority.armed
+    assert manager.mode == 'IDLE' and producers() == 0
+    press()
+    assert not json.loads(open(tmp.name + '/latch.json').read()).get('estop', True), 'reset must clear the persisted latch'
+    arm()  # the operator re-arms explicitly
+    press(B); press()
+    until(lambda: manager.phase == 'IDLE' and guard.authority.state == 'DISARMED')
     print('PASS: deadman/centered arming, Ackermann-bounded drive, release brakes, B stop, '
           'joy loss stop, external stop releases producer, clock rollback latches a zero-output fault, '
-          'BACK latches ESTOP')
+          'BACK latches ESTOP, held LB+A resets it to DISARMED without arming')
 finally:
     stop_flag.set()
     joy_thread.join()

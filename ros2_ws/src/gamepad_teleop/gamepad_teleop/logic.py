@@ -24,6 +24,10 @@ class GamepadConfig:
     estop_button: int = 6
     follow_button: int = -1  # -1 disables; deadman+button asks the runtime for FOLLOW
     navigation_button: int = -1  # -1 disables; deadman+button asks the runtime for NAVIGATION
+    # -1 disables. Holding deadman+button with centered sticks for reset_hold_s of continuous
+    # /joy resets a latched ESTOP/FAULT (user request 2026-12-04). Reset only disarms.
+    reset_button: int = -1
+    reset_hold_s: float = 2.0
     high_gear_enabled: bool = False
     gear_button: int = 5  # RB toggles the gear, with LB held and both sticks centered
     max_linear_mps: float = 0.15
@@ -43,7 +47,7 @@ class GamepadConfig:
         if self.axis_linear == self.axis_angular:
             raise ValueError('Linear and angular axes must differ')
         buttons = [self.deadman_button, self.arm_button, self.stop_button, self.estop_button]
-        for optional in (self.follow_button, self.navigation_button):
+        for optional in (self.follow_button, self.navigation_button, self.reset_button):
             if optional >= 0:
                 buttons.append(optional)
         if self.high_gear_enabled:
@@ -54,7 +58,8 @@ class GamepadConfig:
             raise ValueError('Each gamepad function needs its own button')
         values = [self.deadzone, self.max_linear_mps, self.max_reverse_mps,
                   self.high_linear_mps, self.high_reverse_mps, self.max_angular_rps,
-                  self.min_turn_radius_m, self.linear_accel_mps2, self.angular_accel_rps2, self.joy_timeout_s]
+                  self.min_turn_radius_m, self.linear_accel_mps2, self.angular_accel_rps2, self.joy_timeout_s,
+                  self.reset_hold_s]
         if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
             raise ValueError('Gamepad limits must be finite numbers')
         if not 0 <= self.deadzone < 0.5:
@@ -72,6 +77,8 @@ class GamepadConfig:
             raise ValueError('Acceleration limits must be positive')
         if not 0.1 <= self.joy_timeout_s <= 1.0:
             raise ValueError('joy_timeout_s must be within [0.1, 1.0] seconds')
+        if not 1.0 <= self.reset_hold_s <= 5.0:
+            raise ValueError('reset_hold_s must be within [1, 5] seconds')
         return self
 
     @classmethod
@@ -112,6 +119,8 @@ class TeleopLogic:
         self.previous = set()
         self.output = (0., 0.)
         self.output_at = None
+        self.reset_since = None  # start of the current continuous reset hold
+        self.reset_sent = False  # one RESET per hold; release to send another
 
     def _pressed(self, index):
         return 0 <= index < len(self.buttons) and self.buttons[index] == 1
@@ -122,14 +131,16 @@ class TeleopLogic:
         cfg = self.cfg
         needed_axes = max(cfg.axis_linear, cfg.axis_angular)
         needed_buttons = max(cfg.deadman_button, cfg.arm_button, cfg.stop_button,
-                             cfg.estop_button, cfg.follow_button, cfg.navigation_button,
+                             cfg.estop_button, cfg.follow_button, cfg.navigation_button, cfg.reset_button,
                              cfg.gear_button if cfg.high_gear_enabled else -1)
         self.valid = (len(axes) > needed_axes and len(buttons) > needed_buttons
                       and all(math.isfinite(a) for a in axes))
+        gap = now - self.joy_at
         self.joy_at = now
         if not self.valid:
             self.axes, self.buttons = (), ()
             self.previous = set()
+            self.reset_since, self.reset_sent = None, False
             return []
         self.axes, self.buttons = axes, buttons
         pressed = {i for i, b in enumerate(buttons) if b == 1}
@@ -151,8 +162,27 @@ class TeleopLogic:
         if not events and deadman and cfg.high_gear_enabled and cfg.gear_button in rising and self.sticks_centered():
             events.append('GEAR')
         if 'ESTOP' in events or 'STOP' in events:
+            self.reset_since = None  # a stop restarts any reset hold
             return [e for e in events if e in ('ESTOP', 'STOP')]
+        if self.reset_held(pressed, deadman, now, gap):
+            events.append('RESET')
         return events
+
+    def reset_held(self, pressed, deadman, now, gap):
+        """True once per continuous deadman+reset hold of reset_hold_s with centered sticks."""
+        cfg = self.cfg
+        holding = (cfg.reset_button >= 0 and deadman and cfg.reset_button in pressed
+                   and cfg.reset_button in self.released and self.sticks_centered())
+        if not holding:
+            self.reset_since, self.reset_sent = None, False
+            return False
+        if self.reset_since is None or gap > cfg.joy_timeout_s:
+            self.reset_since = now  # a /joy gap restarts the hold
+            return False
+        if self.reset_sent or now - self.reset_since < cfg.reset_hold_s:
+            return False
+        self.reset_sent = True
+        return True
 
     def sticks_centered(self):
         return (shape(self.axes[self.cfg.axis_linear], self.cfg.deadzone) == 0
