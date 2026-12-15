@@ -6,7 +6,7 @@ Demo 按需入口为 `scripts/run_demo_onboard.sh` → `run_demo_runtime.sh`。�
 
 ## 1. 连接与调用环境
 
-推荐从电脑 SSH 到小车，再执行本页命令。小车当前地址为 `192.168.2.172`，部署路径为 `/home/wheeltec/ROSCAR-current`。
+推荐从电脑 SSH 到小车，再执行本页命令。小车最近记录的 Wi-Fi 地址为 `192.168.2.172`，部署路径为 `/home/wheeltec/ROSCAR-current`。
 
 ```bash
 ssh wheeltec@192.168.2.172
@@ -154,7 +154,7 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 
 导航三档仅在已有地图且启用 NAV_SPEED_GEARS 时使用，源码默认关闭，未据此确认车端可用。手柄使用 `/navigation/gear_request`（String JSON，`epoch`、`stamp_ns`）。速度适配器只接受当前授权、300 ms 内的新请求，按档位发布 `/navigation/speed_limit`（nav2_msgs/SpeedLimit，绝对 m/s），同步限制输出。Foxglove 可读 `/navigation/speed_gear`（String JSON，`epoch`、`gear` 1 至 3、`speed_mps`、`stamp_ns`、`changed`）。播报节点只处理当前授权的变档事件，不重复播报心跳。切档不申请运动授权，不发导航目标。
 
-十字键操作时回中摇杆，只按住 LB 和一个方向。重新连接后先松开十字键。左右操作只用于 Demo 待机、手动控制或导航场景，先撤销旧授权和目标。准备阶段 `/robot/state.phase` 分别为 `RELOCALIZING`、`MAPPING`，成功后为 `IDLE`，`module=NAVIGATION`，`source=none`，`authority_epoch=null`，`detail` 为 `relocalization_ok` 或 `mapping_ok`，`mapping` 区分建图会话。失败时查看服务消息和 `detail`。B 或 BACK 可中断。普通停车保留模块，重新定位会卸载当前会话，请先存图。
+十字键操作时回中摇杆，只按住 LB 和一个方向。重新连接后先松开十字键。左右操作只用于 Demo 待机、手动控制或导航场景，先撤销旧授权和目标。准备阶段 `/robot/state.phase` 分别为 `RELOCALIZING`、`MAPPING`，成功后为 `IDLE`，`module=NAVIGATION`，`source=none`，`authority_epoch=null`，`detail` 为 `relocalization_ok` 或 `mapping_ok`，`mapping` 区分建图会话。失败时查看服务消息和 `detail`。B 或 BACK 可中断。普通停车保留导航模块，重新定位会卸载当前会话，请先存图。
 
 启动前已有的按键不会触发动作。接管期间，`/joy` 超过 0.5 秒没有更新，或接收到格式不符的输入时，手柄节点发零并调用 `/robot/stop`。语音、API 或冲突导致调度器离开 `ROS_CONTROL` 时，手柄节点释放发布者，需重新按 LB+START。Demo 启动时设 `follow_button=2`、`navigation_button=3`、`map_action_axis=6`、`save_map_axis=7`。单独启动手柄节点时这些功能默认关闭。
 
@@ -289,7 +289,7 @@ ros2 action send_goal /voice/speak execution_mode_interfaces/action/SpeakText \
   "{utterance_id: 'external-speech-001', text: '准备开始检测。'}" --feedback
 ```
 
-此 action 返回 `status/detail`，反馈字段为 `phase`；completed 同样表示播放完成。跟随、主人阶段和跌倒提示使用现有唯一队列。当前 demo 语音急停配置沿用现场设置：口头急停转普通 STOP，显式 `/control/estop` 接口仍保留。
+此 action 返回 `status/detail`，反馈字段为 `phase`；completed 同样表示播放完成。跟随、主人阶段和跌倒提示使用现有唯一队列。当前 demo 语音急停配置沿用现场设置：口头急停转普通 STOP，外部锁存急停使用 `/robot/estop`。
 
 收音恢复（2026-10-20）：麦克风启动占用、录音进程退出或连续 2 秒无音频时，采集器关闭旧进程并按 1、2、4、5 秒上限重试；不启动多个录音所有者、不发布伪造音频。重连时序号留出缺口，旧半句作废；不改变现有运动权限或清除急停/故障锁存。通用 KWS 的失效锁存也不会被本修复解除。
 

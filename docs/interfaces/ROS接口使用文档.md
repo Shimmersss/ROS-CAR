@@ -1,10 +1,20 @@
 # ROS-CAR 接口使用手册
 
-**当前 demo（2026-10-19）请先读[最新按需模式 ROS 调用文档](Demo按需模式ROS接口.md)**：语音常开，跟随/ROS 控制/面诊与检测按需互斥；外部速度发 `/robot/cmd_vel`，面诊原图用 `/face/capture`。下文为通用/历史入口及底层接口参考，不能与 demo 常驻核心叠加启动。
+**整车外部调用（2026-12-15 核对）** 请先读[调用速查](Agent控制接口速查.md)和[整车接口手册](Demo按需模式ROS接口.md)。整车通过 `/robot/set_mode` 切模式并管理授权，ROS_CONTROL 下速度只发 `/robot/cmd_vel`，停车用 `/robot/stop`，急停用 `/robot/estop`。远程接入见 [2.5 节](#25-远程连接小车)。
 
-更新日期：2026-10-16。本文按当前工作区的消息定义、服务实现和启动入口核对，覆盖感知、跌倒、主人认领、语音、控制、舌苔及拍照上传；从其他电脑远程调用见 [2.5 远程连接小车](#25-远程连接小车)。接口契约与现场验收范围分别说明；实际启用的接口以运行图为准。
+本文保留通用接口及独立运行示例（原版 2026-10-16）。下方独立入口表和第 3、5、13 节的独立服务启动与底层授权步骤不能直接套用到按需整车。实际可用接口以运行图为准。
 
 ## 1. 先选你需要的接口
+
+| 整车任务 | 入口 | 结果或状态 |
+|---|---|---|
+| 跟随、感知、手动、导航、相对运动 | `/robot/set_mode`（demo_interfaces/srv/SetRuntimeMode） | 检查 success、mode、detail，再读 /robot/state 和 /control/state |
+| 连续速度 | ROS_CONTROL 下向 `/robot/cmd_vel` 发 TwistStamped | 当前授权下唯一外部发布者，20 Hz，base_link |
+| 目标导航 | NAVIGATION 下向 `/navigation/goal_pose` 发 PoseStamped | map 坐标，读 /navigation/state，取消用 /navigation/cancel_goal |
+| 地图管理 | `/robot/relocalize`、`/robot/new_map`、`/navigation/save_map` | 前两项撤权，保存不改变授权 |
+| 停车、锁存急停 | `/robot/stop`、`/robot/estop` | 普通停车保留导航，显式 IDLE 卸载，均不清锁存 |
+
+### 独立入口与通用消息参考
 
 | 你想做的事 | 应调用的接口 | 返回什么 |
 |---|---|---|
@@ -26,7 +36,7 @@
 - **ROS 接口**给本机或局域网内的 ROS 2 程序使用，本文说明它们的调用方法。
 - **HTTP 接口**给云端服务使用。云端下发任务、小车上传 JPEG 的协议见[云端拍照任务接口协议](云端拍照任务接口协议.md)。服务器上提供的文档下载链接只是静态文件地址，不是拍照业务接口。
 
-当前小车常驻启用的是 `/inspect/*`，运动关闭，语音已恢复；`/capture/*` 仅在明确切回upload时提供。模型与小车地址迁移见[云端推理部署与迁移](../云端推理部署与迁移.md)，三类真实返回样例见[拍照推理接口返回值](../拍照推理接口返回值.md)。
+按需整车用 `/face/capture` 取原图、`/capture/face` 上传、`/inspect/{pcb,helmet,tongue}` 推理，`/inspect/face` 返回模型未接入。模型与小车地址迁移见[云端推理部署与迁移](../云端推理部署与迁移.md)，三类真实返回样例见[拍照推理接口返回值](../拍照推理接口返回值.md)。
 
 源码默认 `/capture/*` 接口只负责“播报、准备、拍照、上传”；显式 infer 使用独立 `/inspect/*`（见第 3 节增补），不会改变 `/capture/*` 的含义。`/capture/tongue` 不返回舌苔分类或诊断；语音口令“舌苔检测”走另一套 `tongue_mode` 流程，两者共享相机和播报资源并互斥。
 
@@ -55,7 +65,7 @@ export ROS_LOCALHOST_ONLY=1
 export FASTRTPS_DEFAULT_PROFILES_FILE=/absolute/path/fastdds-profile.xml
 ```
 
-Foxglove 的 WebSocket 连接只负责展示，不能替代 `rclpy` 或 `ros2 service call`。Windows 没有 ROS 环境时，可以通过 SSH 在已经安装 ROS 的小车终端调用。从另一台电脑远程调用小车接口的完整步骤见 [2.5 远程连接小车](#25-远程连接小车)。
+Foxglove 的 WebSocket 可展示数据，也可在已授权导航中发送目标点。调用本文服务示例使用 `rclpy` 或 `ros2 service call`。Windows 没有 ROS 环境时，可以通过 SSH 在已经安装 ROS 的小车终端调用。从另一台电脑远程调用小车接口的完整步骤见 [2.5 远程连接小车](#25-远程连接小车)。
 
 ### 2.2 服务不会因构建完成而自动启动
 
@@ -129,50 +139,41 @@ ros2 launch roscar_api api.launch.py with_voice:=true with_tongue:=true
 
 | 项 | 值 |
 |---|---|
-| 小车地址 | `192.168.31.145`（当前局域网，地址变化以现场为准） |
+| 小车地址 | `192.168.2.172`（当前局域网，地址变化以现场为准） |
 | SSH 用户 | `wheeltec`，端口 22；密码向项目负责人单独索取，不写入仓库 |
 | ROS 版本 | ROS 2 Humble（Ubuntu 22.04） |
 | ROS 域号 | `ROS_DOMAIN_ID=182` |
 | 本机限制 | 小车入口设置 `ROS_LOCALHOST_ONLY=0`，允许局域网发现 |
 | DDS | Fast DDS（Humble 默认 RMW）；小车加载 `perception_bringup/config/fastdds_robot.xml`，启用共享内存 + UDPv4，不限制网卡或地址 |
-| 运行目录 | `/home/wheeltec/ROSCAR-current`，由用户服务 `roscar-robot.service` 开机启动固定机位主链 |
+| 运行目录 | `/home/wheeltec/ROSCAR-current`，由用户服务 `roscar-robot.service` 开机启动按需整车 |
 
 接口能否远程访问，取决于小车上**实际启动了哪些节点**，不是代码里有就一定在运行。部分功能可能尚未部署到小车或默认关闭。连上后请先按下面的"第 0 步"查看实际运行的接口，再调用。
 
-**2026-10-16 小车部署状态**（固定机位主链与独立infer适配；之后改启动参数会变化）：
-
-| 类别 | 当前可用 |
-|---|---|
-| 控制服务 | `/control/set_mode`、`/control/authorize`、`/control/arm`、`/control/disarm`、`/control/stop`、`/control/estop`、`/control/reset_estop`、`/control/reset_fault`、`/control/task_hold` |
-| 感知服务 | `/perception/claim_owner`、`/perception/lock_target`、`/perception/release_target` |
-| 语音 | 服务 `/voice/say`、`/voice/set_asr_enabled`、`/voice/start_listening`、`/voice/cancel_listening`、`/voice/cancel_speech`；action `/voice/speak`；ASR 状态 `/voice/asr_enabled`、`/voice/asr_status` |
-| 常用话题 | `/perception/target_state`、`/perception/detections`、`/perception/person_states`、`/perception/fall_alarm`、`/perception/owner_state`、`/control/state`、`/system/phase`、`/odom`、`/imu/data_raw`、`/PowerVoltage`、`/camera/color/image_raw`、`/perception/detections_preview/compressed` |
-| 拍照推理 | `/inspect/face`、`/inspect/tongue`、`/inspect/helmet`、`/inspect/pcb`、`/inspect/cancel`及Action `/capture_task/run`；独立 `roscar-capture-inference.service` enabled/active，face无模型；旧upload适配已停用 |
-
-当前主链运动总开关关闭（`motion_enabled=false`），状态IDLE/DISARMED。语音已解除静音并由用户确认正常。整车脚本仍固定 `WITH_CAPTURE_TASKS=false`，拍照由独立用户服务提供，不要再按3.1叠加执行器。远程调用控制类服务前请先读第5节。
+按需整车先查 `/robot/set_mode`、`/robot/state` 和 `/control/state`。感知、相对运动、导航随模块加载，待机时相关话题可能没有数据。拍照服务由调度器提供，勿叠加独立拍照服务。
 
 #### 方式 A：SSH 登录小车，在小车终端调用（最简单，推荐先用）
 
 不需要在自己电脑上装 ROS，Windows 也可以用。
 
 ```bash
-ssh wheeltec@192.168.31.145
+ssh wheeltec@192.168.2.172
 # 登录后在小车上：
 source /opt/ros/humble/setup.bash
 source ~/ROSCAR-current/install/setup.bash
-# 调用当前/inspect与新版CaptureTask时必须再加载：
-source ~/ROSCAR-capture-infer-2b27f36/install/setup.bash
-export FASTRTPS_DEFAULT_PROFILES_FILE=~/ROSCAR-current/ros2_ws/src/perception_bringup/config/fastdds_robot.xml
-export ROS_DOMAIN_ID=182 ROS_LOCALHOST_ONLY=0
+# 加载板端私有配置，不打印或复制凭据
+set -a
+source "$HOME/.config/roscar/robot.env"
+set +a
+export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-182}" ROS_LOCALHOST_ONLY="${ROS_LOCALHOST_ONLY:-0}"
+ros2 service type /robot/set_mode
+ros2 topic echo /robot/state --once
 ```
-
-之后本文中的所有 `ros2 service call`、`ros2 topic echo` 示例都可以直接在这个终端运行。
 
 #### 方式 B：自己的电脑装 ROS 2 Humble，通过局域网直接通信
 
 适合要在自己电脑上运行 Python 客户端或长时间订阅数据的情况。
 
-1. **网络**：电脑必须**直接**接入小车所在的 `192.168.31.x` 网段，双方能互相 ping 通。经过另一台路由器或 NAT（例如电脑在 `10.0.0.x` 子网、只能单向 ping 到小车）时 DDS 无法通信：小车回不到电脑。2026-10-14 实测从 NAT 后的电脑能 SSH 但发现不到任何节点，这种情况请用方式 A。DDS 依赖 UDP 组播，部分路由器或访客 Wi-Fi 会隔离客户端或拦截组播，也请改用方式 A 或网线直连。关闭电脑防火墙对 UDP 的拦截（Ubuntu 可先 `sudo ufw status` 检查）。
+1. **网络**：电脑必须**直接**接入小车所在的 `192.168.2.x` 网段，双方能互相 ping 通。经过另一台路由器或 NAT（例如电脑在 `10.0.0.x` 子网、只能单向 ping 到小车）时 DDS 无法通信：小车回不到电脑。2026-10-14 实测从 NAT 后的电脑能 SSH 但发现不到任何节点，这种情况请用方式 A。DDS 依赖 UDP 组播，部分路由器或访客 Wi-Fi 会隔离客户端或拦截组播，也请改用方式 A 或网线直连。关闭电脑防火墙对 UDP 的拦截（Ubuntu 可先 `sudo ufw status` 检查）。
 2. **系统**：Ubuntu 22.04 + ROS 2 Humble，与小车一致。Windows 下的 WSL2 默认 NAT 网络收不到组播；需要用 WSL 的 mirrored 网络模式，否则请用方式 A。
 3. **消息定义**：电脑上必须有与小车**同一版本**的自定义接口包。克隆本仓库并切换到与小车部署一致的提交，然后只编译接口包：
 
@@ -180,7 +181,7 @@ export ROS_DOMAIN_ID=182 ROS_LOCALHOST_ONLY=0
    source /opt/ros/humble/setup.bash
    sudo apt install -y ros-humble-vision-msgs
    colcon build --base-paths ros2_ws/src --packages-select \
-     roscar_interfaces capture_task_interfaces execution_mode_interfaces person_interfaces gimbal_interfaces
+     demo_interfaces roscar_interfaces capture_task_interfaces execution_mode_interfaces person_interfaces gimbal_interfaces
    source install/setup.bash
    ```
 
@@ -204,13 +205,13 @@ ros2 action list -t
 ```
 
 - 方式 B 下 `ros2 node list` 为空：多半是网络/组播或域号问题，先排查网络，不要反复调用业务服务。
-- 当前应查 `/inspect/*`；看不到 `/capture/*` 是infer配置的正常表现。其他接口缺失先核对运行服务与overlay，不要额外启动第二个拍照执行器。
+- 先核对 `/robot/set_mode` 类型为 `demo_interfaces/srv/SetRuntimeMode`。接口缺失时检查运行服务、域号和 overlay。
 
 #### 远程调用注意事项
 
-- **同一时间只让一个人控制小车**。远程客户端也能发送 `/chassis/cmd_vel`、调用 `/control/authorize`，运动仍受 motion_guard 授权和运动开关约束，但多人同时操作容易互相干扰。随时可以调用 `/control/stop` 停车。
-- 拍照服务会等到任务结束才返回：默认TTL60秒时门面预算约95秒，显式timeout_sec=180时约215秒；不要因暂未返回而重复调用，重复调用会得到 `busy`。
-- 时间相关的新鲜度检查都在小车端完成，电脑与小车不需要精确对时；但长时间订阅时建议两端时间大致一致，便于看日志。
+- 手柄和远程客户端互斥。整车外部只在 ROS_CONTROL 授权后发 `/robot/cmd_vel`，用 `/robot/stop` 停车。
+- 拍照调用等待任务结束，外层超时须覆盖启动、采集和清理。客户端超时后先核对状态，避免重复提交。
+- 使用跨机时间戳时同步时钟。未来或过期的速度请求无效，点击目标也有时间限制。
 - 不要在命令行、脚本或日志中写入 SSH 密码和云端 token。
 
 
@@ -467,6 +468,8 @@ ros2 service call /voice/say roscar_interfaces/srv/SayText \
 语音系统运行时常开 KWS 仍会监听扬声器声音。播报内容包含停车/急停词可能触发保护，因此拍照准备播报禁用这些词；普通文字播报接口本身没有同样的禁用词过滤。
 
 ## 5. 底盘控制：模式、授权和速度是三件事
+
+本节供独立 guard 使用。按需整车由调度器执行以下授权流程，外部程序按[整车速查](Agent控制接口速查.md)调用。
 
 ### 5.1 默认不会运动
 
@@ -927,6 +930,8 @@ ros2 run roscar_api mode EXIT --mode tongue
 
 ## 10. 云台与导航
 
+整车 MID360 目标导航、重定位和存图见[整车接口第 2.1 节](Demo按需模式ROS接口.md#21-地图管理和目标导航)。下表的导航跟随和 Nav2 内部接口不用于整车发目标。
+
 | 接口 | 类型 | 调用 / 订阅 |
 |---|---|---|
 | `/scan` | sensor_msgs/msg/LaserScan | 距离米、角弧度；订阅使用 sensor_data / best_effort；按 header 时间查 TF |
@@ -1011,6 +1016,8 @@ pub.publish(msg)
 
 
 ## 13. Demo 分支：相对运动接口（前进/后退 N 米、左转/右转 N 度）
+
+以下为独立入口。按需整车先切 RELATIVE，调用见[整车接口第 4 节](Demo按需模式ROS接口.md#4-按距离与角度执行动作)。
 
 这些接口由 Demo 按需入口的 RELATIVE 模式提供。完整字段、参数和冲突说明见 [相对运动 ROS 接口](../demo/相对运动ROS接口.md)。
 

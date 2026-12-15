@@ -1,4 +1,4 @@
-# IDLE, FOLLOW, PERCEPTION (stationary preview), ROS_CONTROL, RELATIVE,
+# IDLE, FOLLOW, PERCEPTION (stationary preview), ROS_CONTROL, NAVIGATION, RELATIVE,
 # FACE (capture only), FACE_UPLOAD, PCB, HELMET, TONGUE.
 string mode
 # FOLLOW only: empty selects the central fresh tracked person.

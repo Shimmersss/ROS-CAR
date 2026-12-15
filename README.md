@@ -51,9 +51,9 @@ bash scripts/start_c.sh
 
 上面是录制命令。标注用 `scripts/label_recording.py`，回放与评估用 `scripts/replay_falls.py` 和 `scripts/evaluate_falls.py`，本机骨架预览用 `scripts/preview_pose_mac.py`。录制与交付要求见 [重拍视频要求](docs/重拍视频要求20261010.md)。
 
-**对外 ROS 2 接口**（[接口目录](docs/interfaces/README.md)）：`ros2 launch roscar_api api.launch.py` 默认 IDLE、运动关闭、不启动硬件。外部速度只发 `/chassis/cmd_vel`，由唯一的 motion_guard 输出 `/cmd_vel`。不要与已包含 motion_guard 的入口叠加启动。详见 [ROS 接口使用文档](docs/interfaces/ROS接口使用文档.md)。
+**对外 ROS 2 接口**见[调用速查](docs/interfaces/Agent控制接口速查.md)和[整车接口手册](docs/interfaces/Demo按需模式ROS接口.md)。通过 `/robot/set_mode` 选择模式。连续控制选 ROS_CONTROL，外部只发 `/robot/cmd_vel`。调度器独占 `/chassis/cmd_vel`，唯一 motion_guard 输出 `/cmd_vel`。普通停车用 `/robot/stop`，保留导航模块。显式切 IDLE 卸载模块。锁存急停用 `/robot/estop`。
 
-主人认领使用 `ros2 run roscar_api target claim [--id epoch:track_id]`；丢失满 20 秒（单独使用接口时默认 10 秒）释放旧主人并允许重新认领，不延长运动保护宽限。启用语音/TTS 后，主人和跟随阶段自动简短播报，舌苔逐阶段播报并等待播放完成。`ros2 run roscar_api interfaces --json` 可枚举全部运行中接口；API 可选接入语音、舌苔和云台，参数及调用示例集中在上述手册。
+跟随用 FOLLOW，留空 target_id 认领中央人物，或指定 `epoch:track_id`。主人丢失保留窗口不延长运动保护宽限。地图导航选 NAVIGATION，授权就绪后发送新的 map 系目标。用 `ros2 run roscar_api interfaces --json` 查看运行图。独立 `roscar_api api.launch.py` 的底层授权流程见[通用手册](docs/interfaces/ROS接口使用文档.md)，禁止与整车叠加启动。
 
 ASR 可通过 `/voice/set_asr_enabled`（`std_srvs/srv/SetBool`）独立启停：关闭退出识别进程并释放 ASR/VAD 模型内存，播报与共享录音保持原配置；重新开启加载模型后再唤醒。启动初值可用 `VOICE_ASR_ENABLED=false`，运行状态见 `/voice/asr_status`。2026-10-14 已部署并通过板端启停、内存释放和播报共存验证，详见 [ROS 接口手册 9.1](docs/interfaces/ROS接口使用文档.md#91-语音与阶段播报)。
 
