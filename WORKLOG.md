@@ -1,3 +1,8 @@
+## 2026-12-15 项目快照和文档归档
+
+- 整理前的源码、测试和文档已保存至分支 codex/navigation-and-docs-20261215 的 2091994。
+- 归档 12 份旧版交接、选型、联调和录像实验记录，保留原始内容和验证边界。更新根目录、整车、归档索引与相关引用。未修改车端服务。
+
 ## 2026-12-14 导航三档与语音反馈（仅本机隔离测试）
 
 - 用户指定低速 0.10、中速 0.30（默认）、高速 0.50 m/s。Demo 已有地图导航的 NAV_SPEED_GEARS 开关默认关闭，启用后 LB + RB 单次循环切档。新授权默认中速，同一授权的短暂状态缺失不把低档改成中档。沿用手动档操作，不切换模式、不申请授权、不重发目标。
@@ -2052,7 +2057,7 @@
 - 车上修改前备份为 `/home/wheeltec/ROSCAR-backups/fixed-voice-20260929-135822/before.tar.gz`；Jetson 上 `voice_command_router`、`offline_voice` 两包构建成功。服务正常重启后，进程与日志显示讯飞 ASR、路由器、本地 TTS，未启动聊天节点或项目隔离的 Ollama。未发送运动指令；真人语音仍需现场验收。
 ## 2026-09-29：端侧 ASR 与 CUDA 可行性
 
-- 整车运行时可用内存约 3.4 GiB、swap 未使用；隔离下载并测试 Qwen3-ASR 0.6B INT8、FireRedASR2 CTC INT8。模型比较与限制详见 `docs/端侧ASR候选实测.md`。
+- 整车运行时可用内存约 3.4 GiB、swap 未使用；隔离下载并测试 Qwen3-ASR 0.6B INT8、FireRedASR2 CTC INT8。模型比较与限制详见 `docs/archive/端侧ASR候选实测.md`。
 - 五条仓库播报样例中，FireRedASR2 与 Qwen3-ASR 均识别到方向或停止，SenseVoice 在停止样例误识别。FireRedASR2 CPU 峰值 RSS 约 929 MiB、解码 1.07–1.30 秒；Qwen3-ASR 约 1489 MiB、1.64–2.21 秒。样本不代表真人准确率。
 - 将 FireRedASR2 接为可选离线后端；车上备份 `/home/wheeltec/ROSCAR-backups/fire-red-asr-20260929-144623/before.tar.gz`，原生构建成功，独立 ROS 域启动确认加载。正式讯飞方案未切换，未发送运动命令。
 - 车上安装独立 CUDA 评测 wheel 后，实际加载报缺少 `libcublas.so.10`；当前 JetPack 6.2 为 CUDA 12.6，需另按官方文档构建兼容版本才能测 GPU 加速。正式 Python 环境未替换。
@@ -2071,7 +2076,7 @@
 - 车端只采集原始彩色 JPEG 并调用冻结云端流水线，校验请求/采集/会话/模型版本和八标签。新帧窗口、源时间戳、唯一发布者、取消 socket、迟到结果丢弃、串行模式切换及心跳失联退出已实现。
 - 独立 Ubuntu22.04/Humble x86_64 环境12包构建成功；55项单元与旧语音/保护回归通过，12个真实ROS/模拟相机音频odom云端场景通过，新租约服务和旧API控制回归通过。日志 artifacts/tongue-final-humble.log。没有SSH/部署Jetson或3090、没有实物/模型推理验收。
 - 旧API测试将±0.16当越界，与当前±0.2配置不符；测试改从配置生成越界值，未更改保护限速。
-- 共享测试chroot路径的workspace被外部绑定到源项目，后续复制发生误写；已撤回6个明确归属本任务的原文件改动并匹配初始SHA256，移出6组误加路径，保留其他工作。最终测试转到专用tongue-mode-01a07fde-validation根文件系统并核验无源目录绑定。恢复证据在舌象项目 ros_car_tongue_integration/source_recovery_20261004/，详见 docs/舌苔检测模式验证记录.md。
+- 共享测试chroot路径的workspace被外部绑定到源项目，后续复制发生误写；已撤回6个明确归属本任务的原文件改动并匹配初始SHA256，移出6组误加路径，保留其他工作。最终测试转到专用tongue-mode-01a07fde-validation根文件系统并核验无源目录绑定。恢复证据在舌象项目 ros_car_tongue_integration/source_recovery_20261004/，详见 docs/archive/舌苔检测模式验证记录.md。
 - 使用、板端待验收清单和多模式合并约定见 docs/舌苔检测模式开发与部署说明.md 与 docs/执行模式模块接口与合并约定.md。本轮不push/merge原主分支。
 ## 2026-09-29：连续收音与简化语音控制
 
@@ -2523,7 +2528,7 @@
 - 2026-10-12 合并 origin/main（PR #18：语音控制、舌苔流程、`/voice/say` 文字播报、`MotionAuthority` 授权模型）到 `claude/c-onboard-follow`。远端 guard 禁止 auto_arm、目标丢失 FAULT 需显式复位，与当日实车跑通的 A 式跟随冲突；用户选择保留 auto_arm。整合方式：保留远端 `MotionAuthority`、epoch 授权、ESTOP 持久锁存、急停 KWS 心跳、TaskHold；跟随入口专用 `command_mode=FOLLOW` 启动 + `auto_arm`（仅 DISARMED+FOLLOW+全部检查通过）、`target_grace_s`、`target_auto_recover`（新增 `MotionAuthority.recover_follow()`，只恢复目标类 FAULT）。STOP 回 IDLE，不被自动授权撤销；ESTOP/急停通道/非目标故障仍按远端锁存。`start_project.sh` 新增 `FOLLOW_AUTO_ARM`/`FOLLOW_TARGET_AUTO_RECOVER`（默认随 `MOTION_ENABLED`）与 `FOLLOW_EMERGENCY_KWS_REQUIRED`（默认 true，无语音跟随须显式 false）。AGENTS 中“禁止 auto_arm”改为默认不自动授权并写明跟随入口例外。
 - 合并时修复：guard 与 person_follower 的 `main()` 在停止信号落入 rclpy `take_message` 时抛 `RuntimeError` 退出码 1（远端与本地同有，`test_control_entrypoints` 偶发），改为仅在已收到停止信号时视为正常停止；`roscar_api/chassis.py` 示例在 set_mode 后可能收到切换前的旧状态而误判“模式已变”（origin/main 5 次失败 1 次），改为确认已进入 EXTERNAL 后才判定。远端 follower 改为需 ARMED_FOLLOW 才发非零请求，但未更新 `test_red_serial_runtime`、`test_review_safety`，两测试补授权状态（后者新增无授权/FAULT 时零输出断言）。`test_motion_guard_grace_runtime` 改写为 MotionAuthority 模型（auto_arm、宽限、自动恢复、STOP/ESTOP 不被撤销、非法配置拒绝）。
 - 验证（ARM64 Humble 容器，合成输入）：C 验收套件全过；完整 `test_container.sh` 的 27 项逐个运行全部通过（整套串行运行时 `test_motion_guard_runtime`、`test_yolo_concurrency`、`test_api_examples` 各曾在负载下偶发超时，单独复跑通过）；`test_task_hold_runtime`、`test_speech_api_runtime`（8 项）通过。`test_voice_authority_runtime`、`test_voice_asr_runtime` 需真实 sherpa-onnx/KWS 权重，舌苔三项需 PIL，容器内未验证。未上板。
-- 2026-10-12 交接：用户中断帧率优化，剩余工作交给 Codex。新增 `docs/C上车跟随交接20261012.md`（分支未推送、板上为合并前代码、交接时纯感知栈状态待核实、帧率/标签/语音接口/推送重部署待办），README 文档索引同步。
+- 2026-10-12 交接：用户中断帧率优化，剩余工作交给 Codex。新增 `docs/archive/C上车跟随交接20261012.md`（分支未推送、板上为合并前代码、交接时纯感知栈状态待核实、帧率/标签/语音接口/推送重部署待办），README 文档索引同步。
 
 - 2026-10-12 Codex 接手：21:55（北京时间）Wi-Fi SSH 只读核查未发现感知/底盘/跟随/语音进程，无活动 roscar 用户服务；仅遗留域 183 ROS CLI daemon。网线 SSH 连接被关闭，改用 Wi-Fi。修正交接正文；本次未执行停止或运动命令。最小审查：README 索引及文档状态一致性、git diff --check。
 - 2026-10-12 Codex 续接：分支已推送，创建 PR #19（未合并）；通过 Wi-Fi 白名单 dry-run 后同步到 ROSCAR-c，19 包原生构建通过。纯感知探测未发现已连接的 Orbbec，相机等待设备，不能复测 FPS，随后停止本次临时服务。新增最终分辨率两行底色标签；C 默认 OMP_NUM_THREADS=1；16UC1 毫米深度作为显式试验选项保留 32FC1 默认；总入口语音/TTS 开启 SpeakText 与 /voice/say 单队列桥接。本机纯 Python 回归通过（tracker 278 项）；深度量化边界/精度测试通过，320×240 标签合成图人工目视检查通过。板端后续运行时与语音检查进行中，未启动底盘或授权运动。

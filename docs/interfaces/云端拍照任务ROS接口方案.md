@@ -3,7 +3,7 @@
 > 交给执行 agent。2026-10-13。
 > 本机仓库：`/home/smxvjv/Desktop/works/5060wslworks/jiekou/ROS-CAR`
 > 基线：`codex/cloud-capture-tasks@08464e1`（已验收；同一分支已带回 WSL 仓库）
-> 开工前必读：`AGENTS.md`、`docs/云端拍照任务实现与验收.md`、`docs/interfaces/云端拍照任务接口协议.md`、`docs/云端拍照任务修复说明.md`、`docs/interfaces/文字播报ROS接口.md`、`docs/interfaces/ROS接口使用文档.md`
+> 开工前必读：`AGENTS.md`、`docs/云端拍照任务实现与验收.md`、`docs/interfaces/云端拍照任务接口协议.md`、`docs/archive/云端拍照任务修复说明.md`、`docs/interfaces/文字播报ROS接口.md`、`docs/interfaces/ROS接口使用文档.md`
 > 本文件尚未提交，请随新分支第一个提交入库，并在 README 文档索引登记。
 
 ---
