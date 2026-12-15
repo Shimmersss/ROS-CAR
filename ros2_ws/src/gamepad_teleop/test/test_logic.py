@@ -60,13 +60,13 @@ def test_ackermann_curvature_steering():
     assert fast.target(1.) == (0.5, 0.5)  # clamped to max_angular_rps
 
 
-def test_arm_requires_deadman_and_centered_sticks():
+def test_arm_requires_deadman_and_idle_throttle():
     logic = make()
     assert logic.update(*joy(START=1), now=1.) == []
     logic.update(*joy(), now=1.1)
     assert logic.update(*joy(stick(0.8), LB=1, START=1), now=1.2) == []
     logic.update(*joy(LB=1), now=1.3)
-    assert logic.update(*joy(LB=1, START=1), now=1.4) == ['ARM']
+    assert logic.update(*joy(stick(0., .145), LB=1, START=1), now=1.4) == ['ARM']
     assert logic.update(*joy(LB=1, START=1), now=1.5) == []  # held, not a new edge
 
 
@@ -133,7 +133,7 @@ def test_slew_limits_growth_but_not_braking():
     dict(axis_linear=1, axis_angular=1), dict(deadman_button=7), dict(follow_button=4),
     dict(max_linear_mps=0.8), dict(deadzone=0.6), dict(joy_timeout_s=3.), dict(stop_button=-1),
     dict(max_angular_rps=math.nan), dict(min_turn_radius_m=0.), dict(reset_button=4),
-    dict(reset_button=7), dict(reset_hold_s=.5), dict(reset_hold_s=math.inf)])
+    dict(reset_button=7)])
 def test_invalid_config_rejected(overrides):
     with pytest.raises(ValueError):
         GamepadConfig(**overrides).validate()
@@ -158,27 +158,20 @@ def test_reset_disabled_by_default():
     assert 'RESET' not in hold(logic, 1., 3., LB=1, A=1)
 
 
-def test_reset_needs_continuous_deadman_hold_with_centered_sticks():
+def test_reset_fires_once_per_press_with_deadman_any_stick():
     logic = make(reset_button=0)
-    assert hold(logic, 1., 1.9, LB=1, A=1) == []           # not yet 2 s
-    assert hold(logic, 2.95, .2, LB=1, A=1) == ['RESET']  # crosses 2 s once
-    assert hold(logic, 3.2, 3., LB=1, A=1) == []           # held on: no repeat
-    logic.update(*joy(), now=6.3)                          # release
-    assert hold(logic, 6.4, 2.1, LB=1, A=1) == ['RESET']  # a new hold resets again
-    assert hold(logic, 9., 3., A=1) == []                  # A alone does nothing
-    assert hold(logic, 12.1, 3., axes=stick(linear=.8), LB=1, A=1) == []  # sticks must be centered
+    assert hold(logic, 1., .1, LB=1) == []
+    assert hold(logic, 1.2, 3., LB=1, A=1) == ['RESET']    # on the press, not after a hold; no repeat
+    logic.update(*joy(LB=1), now=4.3)                      # release A
+    assert hold(logic, 4.4, .1, axes=stick(angular=.3), LB=1, A=1) == ['RESET']  # drifted stick is fine
+    logic.update(*joy(), now=4.6)
+    assert hold(logic, 4.7, 1., A=1) == []                 # A alone does nothing
 
 
-def test_reset_hold_restarts_after_joy_gap_or_stop():
+def test_reset_is_dropped_when_a_stop_arrives_together():
     logic = make(reset_button=0)
-    assert hold(logic, 1., 1.5, LB=1, A=1) == []
-    # /joy silent for 1 s, then the hold resumes: the clock restarts.
-    assert hold(logic, 3.5, 1.5, LB=1, A=1) == []
-    assert hold(logic, 5.05, .5, LB=1, A=1) == ['RESET']
-    logic.update(*joy(), now=6.)
-    assert hold(logic, 6.1, 1.5, LB=1, A=1) == []
-    assert logic.update(*joy(LB=1, A=1, B=1), now=7.65) == ['STOP']  # a stop restarts the hold
-    assert hold(logic, 7.7, 1.9, LB=1, A=1, B=1) == []
+    logic.update(*joy(LB=1), now=1.)
+    assert logic.update(*joy(LB=1, A=1, B=1), now=1.05) == ['STOP']
 
 
 def test_reset_button_held_at_startup_is_ignored():
@@ -188,3 +181,78 @@ def test_reset_button_held_at_startup_is_ignored():
         events += logic.update(*joy(LB=1, A=1), now=t)
         t += .05
     assert events == []
+
+
+def dpad(value, linear=0.):
+    axes = stick(linear)
+    axes[7] = value
+    return axes
+
+
+def test_save_map_disabled_by_default():
+    assert hold(make(), 1., 3., axes=dpad(1.), LB=1) == []
+
+
+@pytest.mark.parametrize('direction', [1., -1.])
+def test_save_map_needs_continuous_deadman_hold_with_centered_sticks(direction):
+    logic = make(save_map_axis=7)
+    assert hold(logic, 1., .9, axes=dpad(direction), LB=1) == []
+    assert hold(logic, 1.95, .2, axes=dpad(direction), LB=1) == ['SAVE_MAP']
+    assert hold(logic, 2.2, 3., axes=dpad(direction), LB=1) == []  # one per hold
+    logic.update(*joy(), now=5.3)
+    assert hold(logic, 5.35, 1.1, axes=dpad(direction), LB=1) == ['SAVE_MAP']
+    assert hold(logic, 6.5, 2., axes=dpad(direction)) == []  # no deadman
+    assert hold(logic, 8.55, 2., axes=dpad(direction, linear=.8), LB=1) == []  # driving
+
+
+def test_save_map_hold_restarts_after_gap_or_stop_and_ignores_startup_hold():
+    logic = make(save_map_axis=7)
+    assert hold(logic, 1., .8, axes=dpad(1.), LB=1) == []
+    assert hold(logic, 3., .8, axes=dpad(1.), LB=1) == []
+    assert logic.update(*joy(dpad(1.), LB=1, B=1), now=3.85) == ['STOP']
+    assert hold(logic, 3.9, .9, axes=dpad(1.), LB=1) == []
+    held = TeleopLogic(GamepadConfig(save_map_axis=7))
+    assert hold(held, 0., 3., axes=dpad(1.), LB=1) == []
+
+
+def test_save_map_axis_missing_on_pad_keeps_driving():
+    logic = make(save_map_axis=9)
+    logic.update(*joy(stick(1.), LB=1), now=1.)
+    assert logic.target(1.) == (0.15, 0.)
+    with pytest.raises(ValueError):
+        GamepadConfig(save_map_axis=1).validate()
+    with pytest.raises(ValueError):
+        GamepadConfig(save_map_hold_s=0.).validate()
+
+
+@pytest.mark.parametrize('direction,action', [(1., 'RELOCALIZE'), (-1., 'NEW_MAP')])
+def test_horizontal_map_gestures(direction, action):
+    logic = make(map_action_axis=6, save_map_axis=7, navigation_button=3)
+    hat = stick()
+    hat[6] = direction
+    assert hold(logic, .05, 2., axes=hat, LB=1) == [action]
+    assert hold(logic, 2.1, 1.3, axes=hat, LB=1) == []
+    logic.update(*joy(), now=3.45)
+    assert hold(logic, 3.5, 1.4, axes=hat, LB=1, Y=1) == []
+    assert logic.update(*joy(hat, LB=1, B=1), now=4.95) == ['STOP']
+    hat[7] = 1.
+    assert hold(logic, 5., 1.4, axes=hat, LB=1) == []
+    hat[7], hat[1] = 0., .6
+    assert hold(logic, 6.45, 1.4, axes=hat, LB=1) == []
+    hat[1] = 0.
+    assert hold(logic, 10., 1.5, axes=hat, LB=1) == []  # reconnect held
+    logic.update(*joy(), now=11.55)
+    assert hold(logic, 11.6, 1.2, axes=hat, LB=1) == [action]
+
+
+def test_navigation_gear_chord_one_per_press_and_stop_precedence():
+    logic = make(nav_gears=True, save_map_axis=7, map_action_axis=6)
+    assert logic.update(*joy(LB=1, RB=1), now=.05) == ['GEAR']
+    assert logic.update(*joy(LB=1, RB=1), now=.10) == []
+    for i, (axes, buttons, expected) in enumerate([
+            (stick(.5), {}, []), (dpad(1.), {}, []),
+            (stick(), {'B': 1}, ['STOP']), (stick(), {'BACK': 1}, ['ESTOP'])]):
+        logic.update(*joy(), now=.15+i*.1)
+        assert logic.update(*joy(axes, LB=1, RB=1, **buttons), now=.2+i*.1) == expected
+    assert make().update(*joy(LB=1, RB=1), now=.05) == []
+    assert make(high_gear_enabled=True).update(*joy(LB=1, RB=1), now=.05) == ['GEAR']

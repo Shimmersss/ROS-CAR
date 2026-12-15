@@ -11,8 +11,9 @@ from launch_ros.actions import Node
 def teleop(context):
     overrides = {'follow_mode': LaunchConfiguration('follow_mode').perform(context),
                  'high_gear_enabled': LaunchConfiguration('high_gear_enabled').perform(context) == 'true'}
+    overrides['nav_gears'] = LaunchConfiguration('nav_gears').perform(context) == 'true'
     overrides['estop_service'] = LaunchConfiguration('estop_service').perform(context)
-    for name in ('follow_button', 'navigation_button', 'reset_button'):
+    for name in ('follow_button', 'navigation_button', 'reset_button', 'save_map_axis', 'map_action_axis'):
         button = LaunchConfiguration(name).perform(context)
         if button:  # empty keeps the config file's button mapping
             overrides[name] = int(button)
@@ -31,14 +32,23 @@ def generate_launch_description():
         DeclareLaunchArgument('follow_button', default_value=''),
         DeclareLaunchArgument('navigation_button', default_value=''),
         DeclareLaunchArgument('reset_button', default_value=''),
+        DeclareLaunchArgument('map_action_axis', default_value=''),
+        DeclareLaunchArgument('save_map_axis', default_value=''),
         DeclareLaunchArgument('estop_service', default_value='/control/estop'),
         DeclareLaunchArgument('follow_mode', default_value='FOLLOW', choices=['FOLLOW', 'NAVIGATION']),
+        DeclareLaunchArgument('nav_gears', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('high_gear_enabled', default_value='false', choices=['true', 'false']),
         # joy_node republishes the current state at this rate, so a silent pad still looks fresh
         # while connected; unplugging stops /joy and the teleop node stops TELEOP.
         Node(package='joy', executable='joy_node', name='joy_node', output='screen',
              condition=IfCondition(LaunchConfiguration('with_joy_driver')),
+             remappings=[('joy', 'joy_raw')],
              parameters=[{'device_id': LaunchConfiguration('device_id'), 'deadzone': 0.05,
-                          'autorepeat_rate': 20.0}]),
+                          # Coalesce noisy axis events before DDS and the downstream limiter.
+                          'coalesce_interval_ms': 8, 'autorepeat_rate': 20.0}]),
+        # A noisy stick floods joy_raw (>1000 Hz); cap it before the Python teleop. Buttons pass at once.
+        Node(package='joy_rate_limiter', executable='joy_rate_limiter', name='joy_rate_limiter',
+             output='screen', condition=IfCondition(LaunchConfiguration('with_joy_driver')),
+             parameters=[{'max_rate_hz': 50.0}]),
         OpaqueFunction(function=teleop),
     ])

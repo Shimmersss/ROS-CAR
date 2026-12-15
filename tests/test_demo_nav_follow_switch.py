@@ -20,6 +20,8 @@ from rclpy.parameter import Parameter
 from sensor_msgs.msg import Joy, LaserScan
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
+from nav_msgs.msg import OccupancyGrid, Odometry
+from sensor_msgs.msg import PointCloud2
 from tf2_ros import StaticTransformBroadcaster
 import rclpy
 import yaml
@@ -130,7 +132,11 @@ class Modules:
                 ):
                     self.publishers[name] = self.node.create_publisher(typ, topic, 10)
                 self.services.append(self.node.create_service(ClaimOwner, '/perception/claim_owner', self.claim))
-            elif profile == 'NAVIGATION':
+            elif profile in ('NAVIGATION', 'MAPPING'):
+                if profile == 'MAPPING':
+                    self.publishers['grid'] = self.node.create_publisher(OccupancyGrid, '/map', 1)
+                    self.publishers['cloud'] = self.node.create_publisher(PointCloud2, '/navigation/lio_cloud', 1)
+                    self.services.append(self.node.create_service(Trigger, '/navigation/save_map', self.cancel))
                 self.publishers['scan'] = self.node.create_publisher(LaserScan, '/scan', 10)
                 self.publishers['navigation'] = self.node.create_publisher(TwistStamped, NAV_REQUEST, 10)
                 self.services.append(self.node.create_service(Trigger, '/navigation/cancel_goal', self.cancel))
@@ -185,7 +191,10 @@ class Modules:
                 cmd = TwistStamped()
                 cmd.header.frame_id, cmd.header.stamp = 'base_link', stamp
                 self.publishers['follow'].publish(cmd)
-            elif self.current == 'NAVIGATION':
+            elif self.current in ('NAVIGATION', 'MAPPING'):
+                if self.current == 'MAPPING':
+                    self.publishers['grid'].publish(OccupancyGrid())
+                    self.publishers['cloud'].publish(PointCloud2())
                 scan = LaserScan(range_min=.05, range_max=15., angle_min=-math.pi, angle_max=math.pi,
                                  angle_increment=math.pi/180, ranges=[math.inf]*360)
                 scan.header.stamp, scan.header.frame_id = stamp, 'mid360_scan'
@@ -207,7 +216,7 @@ class Scenario:
                 patch('demo_motion.runtime_node.GuardOwner', return_value=self.guard):
             self.runtime = RuntimeManager(parameter_overrides=params(project_root=str(ROOT)))
         self.pad = GamepadTeleop(parameter_overrides=params(
-            follow_button=X, navigation_button=Y, high_gear_enabled=True,
+            follow_button=X, navigation_button=Y, high_gear_enabled=True, map_action_axis=6, save_map_axis=7,
             estop_service='/robot/estop'))
         self.announce = PhaseAnnouncements()
         self.velocities, self.requests, self.graph, self.spoken = [], [], [], []
@@ -217,6 +226,7 @@ class Scenario:
         self.probe.create_subscription(TwistStamped, '/chassis/cmd_vel', self.requests.append, 10)
         self.probe.create_subscription(String, '/robot/state', self.robot_state, 10)
         self.joy = self.probe.create_publisher(Joy, '/joy', 10)
+        self.hat = 0.
         self.buttons, self.linear = (), 0.
         steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.probe.create_timer(.01, self.sample_graph, clock=steady)
@@ -233,7 +243,7 @@ class Scenario:
                            self.probe.get_node_names().count('motion_guard')))
 
     def publish_joy(self):
-        message = Joy(axes=[0., self.linear, 1., 0., 0., 1., 0., 0.],
+        message = Joy(axes=[0., self.linear, 1., 0., 0., 1., self.hat, 0.],
                       buttons=[int(button in self.buttons) for button in range(11)])
         message.header.stamp = self.probe.get_clock().now().to_msg()
         self.joy.publish(message)
@@ -299,6 +309,51 @@ class Scenario:
         assert all(v.linear.x == 0. and v.angular.z == 0. for v in self.velocities[-3:])
         print(f'PASS {mode}: module={module} guard={guard} source={source}', flush=True)
         return epoch
+
+    def map_actions(self):
+        wheel = self.probe.create_publisher(Odometry, '/odom', 1)
+
+        def feedback():
+            m = Odometry()
+            m.header.stamp = self.probe.get_clock().now().to_msg()
+            wheel.publish(m)
+
+        self.probe.create_timer(.05, feedback)
+        self.state('IDLE', None, 'camera', 'none')
+        self.until(self.runtime.stationary_disarmed)
+
+        def hold(sign):
+            self.hat = sign
+            self.press(LB)
+            time.sleep(1.1)
+            self.hat = 0.
+            self.press()
+
+        hold(-1.)
+        self.until(lambda: self.robot.get('detail') == 'mapping_ok', timeout=30.)
+        self.state('IDLE', 'NAVIGATION', 'lidar', 'none')
+        assert self.modules.starts == ['MAPPING']
+        assert self.robot['mapping']
+        self.mode('NAVIGATION', success=False)
+        hold(-1.)
+        assert self.modules.starts == ['MAPPING']
+        with patch.dict(os.environ, NAV_MAP='grid.yaml', NAV_CLOUD_MAP='map.pcd'):
+            with patch.object(self.runtime, 'run_localization', side_effect=RuntimeError('ambiguous')):
+                hold(1.)
+                self.until(lambda: 'ambiguous' in self.robot.get('detail', ''))
+                self.mode('NAVIGATION', success=False)
+            with patch.object(self.runtime, 'run_localization') as search:
+                hold(1.)
+                self.until(lambda: self.robot.get('detail') == 'relocalization_ok')
+                search.assert_called_once()
+        assert self.modules.starts == ['MAPPING', 'NAVIGATION', 'NAVIGATION']
+        self.state('IDLE', 'NAVIGATION', 'lidar', 'none')
+        assert not self.robot['mapping']
+        assert all(v.linear.x == v.angular.z == 0. for v in self.velocities)
+        self.until(lambda: '定位成功，等待导航授权' in self.spoken)
+        self.mode('IDLE')
+        self.state('IDLE', None, 'camera', 'none')
+        print('PASS mapping, repeated gesture, failed and successful relocalization stayed disarmed')
 
     def sequence(self):
         self.state('IDLE', None, 'camera', 'none')
@@ -450,8 +505,11 @@ def main():
             with tempfile.TemporaryDirectory(prefix='roscar-switch-') as directory:
                 scenario = Scenario(Path(directory))
                 try:
-                    scenario.sequence()
-                    scenario.failures()
+                    if '--map-actions' in sys.argv:
+                        scenario.map_actions()
+                    else:
+                        scenario.sequence()
+                        scenario.failures()
                 finally:
                     scenario.close()
         finally:

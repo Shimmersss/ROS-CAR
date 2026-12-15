@@ -17,12 +17,17 @@ from rcl_interfaces.msg import ParameterDescriptor
 from geometry_msgs.msg import Twist,TwistStamped
 from std_msgs.msg import String
 from .geometry import ackermann_limit
+from nav2_msgs.msg import SpeedLimit
+from .speed_gears import DEFAULT_GEAR, SPEEDS, requested_gear, scale
+
+
+MOVE_TTL = .2
 
 
 class VelocityAdapter(Node):
     def __init__(self,**kwargs):
         super().__init__('nav_velocity_adapter',**kwargs)
-        for key,value in dict(base_frame='base_footprint',output_topic='/control/cmd_vel_request',
+        for key,value in dict(nav_gears=False,command_loss_s=MOVE_TTL,base_frame='base_footprint',output_topic='/control/cmd_vel_request',
                               min_turn_radius_m=0.,max_angular_rps=.5,max_reverse_mps=0.).items():
             self.declare_parameter(key,value,ParameterDescriptor(read_only=True))
         # /navigation/cmd_vel_request: the navigation runtime forwards it to /chassis/cmd_vel
@@ -34,6 +39,21 @@ class VelocityAdapter(Node):
         self.max_reverse_mps=self.get_parameter('max_reverse_mps').value
         if not math.isfinite(self.max_reverse_mps) or self.max_reverse_mps<0.:
             raise ValueError('max_reverse_mps must be finite and nonnegative')
+        self.loss_s = self.get_parameter('command_loss_s').value
+        if not MOVE_TTL <= self.loss_s <= .5:
+            raise ValueError('command_loss_s must be within [0.2, 0.5]')
+        self.gears = self.get_parameter('nav_gears').value
+        if self.gears:
+            if self.get_parameter('output_topic').value != '/navigation/cmd_vel_request':
+                raise ValueError('Navigation gears require the runtime gateway')
+            self.gear, self.gear_epoch, self.last_shift = DEFAULT_GEAR, None, 0
+            self.last_epoch = None
+            self.limit_pub = self.create_publisher(SpeedLimit, '/navigation/speed_limit', 1)
+            self.gear_pub = self.create_publisher(String, '/navigation/speed_gear', 1)
+            self.create_subscription(String, '/navigation/gear_request', self.shift, 1)
+            self.create_timer(1., self.limit_controller, clock=Clock(clock_type=ClockType.STEADY_TIME))
+        self.gap_failed = False
+        self.invalid_reported = False
         self.command=None;self.command_at=-float('inf');self.status=None;self.status_at=-float('inf')
         self.allowed_since=None
         self.motion_seen=False
@@ -42,9 +62,63 @@ class VelocityAdapter(Node):
         self.create_subscription(String,'/navigation/state',self.on_state,1)
         self.create_timer(.05,self.tick,clock=Clock(clock_type=ClockType.STEADY_TIME))
 
-    def on_command(self,msg):
+    def limit_controller(self, changed=False):
+        # Nav2 can reconnect after this adapter. Refresh its ceiling, never a velocity.
+        now = self.get_clock().now()
+        limit = SpeedLimit(percentage=False, speed_limit=SPEEDS[self.gear])
+        limit.header.stamp = now.to_msg()
+        self.limit_pub.publish(limit)
+        if self.gear_epoch is not None:
+            self.gear_pub.publish(String(data=json.dumps(dict(
+                stamp_ns=now.nanoseconds, epoch=self.gear_epoch, gear=self.gear+1,
+                speed_mps=SPEEDS[self.gear], changed=changed))))
+
+    def shift(self, msg):
+        now = self.get_clock().now().nanoseconds
+        status = self.status
+        if (not status or status.get('fault') or self.gap_failed or self.gear_epoch is None
+                or not 0 <= now-status['stamp_ns'] <= 300_000_000 or time.monotonic()-self.status_at > .3
+                or self.count_publishers('/navigation/state') != 1
+                or self.count_publishers('/navigation/gear_request') != 1):
+            return
         try:
-            v,w=ackermann_limit(msg.linear.x,msg.angular.z,self.get_parameter('min_turn_radius_m').value,
+            request = json.loads(msg.data)
+        except (TypeError, ValueError):
+            return
+        gear = requested_gear(request, self.gear_epoch, now, self.last_shift, self.gear)
+        if gear is None:
+            return
+        self.gear, self.last_shift = gear, request['stamp_ns']
+        # A downshift caps the cached command too. An upshift waits for new Nav2 data.
+        if self.command is not None:
+            t = self.command.twist
+            t.linear.x, t.angular.z = scale(t.linear.x, t.angular.z, SPEEDS[gear],
+                                         self.get_parameter('max_angular_rps').value)
+        self.limit_controller(changed=True)
+
+    def cruise(self, v, w):
+        cap = SPEEDS[self.gear] if self.gear_epoch is not None else SPEEDS[0]
+        if v < 0:
+            cap = SPEEDS[0]  # No reverse speed increase.
+        else:
+            dt = time.monotonic()-self.command_at
+            previous = self.command.twist.linear.x if self.command and 0 <= dt <= MOVE_TTL else 0.
+            # Start in low and limit acceleration, never delay a slowdown or stop.
+            cap = min(cap, max(SPEEDS[0], previous + .4*min(.1, max(0., dt))))
+        return scale(v, w, cap, self.get_parameter('max_angular_rps').value)
+
+    def moving(self):
+        return self.command is not None and (self.command.twist.linear.x != 0. or
+                                             self.command.twist.angular.z != 0.)
+
+    def on_command(self,msg):
+        # A late callback must not hide a full outage between two timer ticks.
+        if (self.loss_s > MOVE_TTL and self.motion_seen and self.moving()
+                and time.monotonic()-self.command_at >= self.loss_s):
+            self.gap_failed = True
+        try:
+            v,w = self.cruise(msg.linear.x,msg.angular.z) if self.gears else (msg.linear.x,msg.angular.z)
+            v,w=ackermann_limit(v,w,self.get_parameter('min_turn_radius_m').value,
                                 self.get_parameter('max_angular_rps').value)
         except ValueError:
             self.command=None;return  # Non-finite input: no command, the guard sees it expire.
@@ -74,8 +148,27 @@ class VelocityAdapter(Node):
             self.allowed_since=None
             self.motion_seen=False
             return
+        if (self.gears or self.loss_s > MOVE_TTL) and value['allow_motion']:
+            epoch = value.get('armed_epoch')
+            if (value.get('task') != 'goal' or value.get('active') is not True
+                    or value.get('ready') is not True or type(epoch) is not int or epoch < 0
+                    or (self.allowed_since is not None and self.status.get('armed_epoch') != epoch)):
+                self.gap_failed = True
+        if self.gears:
+            epoch = value.get('armed_epoch')
+            if value.get('task') != 'goal' or type(epoch) is not int or epoch < 0:
+                epoch = None
+            if epoch != self.gear_epoch:
+                self.gear_epoch = epoch
+                # A transient missing status must not upshift a low gear under the same ticket.
+                if epoch is not None and self.last_epoch != epoch:
+                    self.gear, self.last_epoch = DEFAULT_GEAR, epoch
+                self.command = self.allowed_since = None
+                self.motion_seen = False
+                self.limit_controller()
         self.status=value;self.status_at=time.monotonic()
         if not value['allow_motion']:
+            self.gap_failed = False
             self.command=None;self.allowed_since=None;self.motion_seen=False
         elif self.allowed_since is None:
             self.allowed_since=time.monotonic();self.command=None
@@ -86,16 +179,41 @@ class VelocityAdapter(Node):
         status=self.status
         healthy=(status is not None and now-self.status_at<=.3
                  and self.count_publishers('/navigation/state')==1)
-        if healthy and not status.get('fault',False):
+        if self.loss_s > MOVE_TTL and self.allowed_since is not None:
+            if (not healthy or status.get('fault', False)
+                    or not 0 <= self.get_clock().now().nanoseconds-status['stamp_ns'] <= 300_000_000
+                    or (self.motion_seen and self.moving() and now-self.command_at >= self.loss_s)):
+                self.gap_failed = True
+        if healthy and not self.gap_failed and not status.get('fault',False):
             if not status['allow_motion']:
                 result.header.stamp=self.get_clock().now().to_msg()
-            elif (self.command is not None and now-self.command_at<=.2
+            elif (self.command is not None and now-self.command_at<=MOVE_TTL
                   and self.count_publishers('/navigation/cmd_vel_raw')==1):
                 result=copy.deepcopy(self.command)  # Never refresh an old command's stamp.
+            elif (self.motion_seen and self.moving() and MOVE_TTL < now-self.command_at < self.loss_s
+                  and self.count_publishers('/navigation/cmd_vel_raw') == 1):
+                # Only a new zero may bridge a short controller gap. Never extend motion.
+                result.header.stamp = self.get_clock().now().to_msg()
+            elif (self.command is not None and now-self.command_at<=2.
+                  and self.command.twist.linear.x==0. and self.command.twist.angular.z==0.
+                  and self.count_publishers('/navigation/cmd_vel_raw')==1):
+                # Nav2 ended on an explicit zero (abort or replan): keep standing still until
+                # the goal navigator reports the result, instead of expiring into a FAULT.
+                result.header.stamp=self.get_clock().now().to_msg()
             elif not self.motion_seen and self.allowed_since is not None and now-self.allowed_since<2.:
                 result.header.stamp=self.get_clock().now().to_msg()  # Initial planning grace, zero only.
         # Missing/fault status or expired command -> zero with unknown stamp: guard latches FAULT.
         self.pub.publish(result)
+        # Diagnose only after sending the stop. Do not flood the executor on a latched fault.
+        invalid = result.header.stamp.sec == 0 and result.header.stamp.nanosec == 0
+        if invalid and not self.invalid_reported:
+            self.get_logger().warning(
+                'invalid navigation request: status=%s healthy=%s fault=%s gap_failed=%s '
+                'status_age=%.3f raw_age=%.3f motion_seen=%s raw_publishers=%d'
+                % ((status or {}).get('reason', 'missing_or_invalid'), healthy,
+                   (status or {}).get('fault'), self.gap_failed, now-self.status_at,
+                   now-self.command_at, self.motion_seen, self.count_publishers('/navigation/cmd_vel_raw')))
+        self.invalid_reported = invalid
 
 
 def main(args=None):

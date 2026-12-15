@@ -8,6 +8,9 @@ Follow-only options for an unattended follow entry (all default off):
   command decays to zero; a longer gap is a FAULT. Zero output when radar_required.
 - target_auto_recover: a FAULT caused only by the target re-arms once every check passes again.
 ESTOP, emergency-channel and every other fault stay latched and need the explicit reset.
+- resume_on_clear (EXTERNAL with the lidar only): an obstacle in the stopping envelope holds zero
+  under the same authorization and motion resumes on the next valid clear check, instead of
+  latching FAULT. Stale scans, feedback, requests and every other failure still latch.
 """
 import json
 import math
@@ -38,7 +41,7 @@ from roscar_interfaces.srv import SetControlMode, AuthorizeMotion
 from execution_mode_interfaces.srv import TaskHold
 from astra_body_adapter.follow_control import observation_is_fresh
 from astra_body_adapter.fall_pause import FallPause
-from .safety import SOFT_STOPS, STATIONARY_LINEAR_MPS, STATIONARY_YAW_RPS, SafetyConfig, clearance
+from .safety import SOFT_STOPS, obstacle_pause, STATIONARY_LINEAR_MPS, STATIONARY_YAW_RPS, SafetyConfig, clearance
 from .authority import MotionAuthority, AuthorityError
 from .task_hold import StationaryLease
 
@@ -58,7 +61,7 @@ class MotionGuard(Node):
                         scan_topic='/scan', target_topic='/perception/target_state',
                         directional_clearance=False, directional_min_turn_radius_m=0., directional_rear_axle_x_m=0.,
                         radar_required=False, ignore_near_returns=False, ignore_scan_age=False,
-                        ignore_scan_timeout=False,
+                        ignore_scan_timeout=False, resume_on_clear=False,
                         auto_arm=False, target_grace_s=0., target_auto_recover=False,
                         pause_on_fall=False, fall_resume_s=3., fall_alarm_timeout_s=.5,
                         emergency_kws_required=True,
@@ -72,6 +75,8 @@ class MotionGuard(Node):
         if self.cfg['ignore_scan_timeout'] and (
                 not self.cfg['radar_required'] or not self.cfg['ignore_near_returns']):
             raise ValueError('Ignoring scan gaps requires the lidar mapping trial without near-return checks')
+        if self.cfg['resume_on_clear'] and not self.cfg['radar_required']:
+            raise ValueError('resume_on_clear requires the lidar guard')
         self.safety = SafetyConfig(**{f.name:self.cfg[f.name] for f in fields(SafetyConfig)})
         external_linear = self.cfg['external_max_linear_mps']
         external_reverse = self.cfg['external_max_reverse_mps']
@@ -120,9 +125,9 @@ class MotionGuard(Node):
         self.wheel_odom = None
         self.wheel_odom_at = -math.inf
         self.last_direction_at = {}
-        self.request_lock = threading.Lock()
-        # Only velocity input is concurrent. Authorization, STOP, ESTOP, fall
-        # handling and final publication remain serialized in the default group.
+        self.request_lock = threading.RLock()
+        # Velocity input runs concurrently with graph/TF checks. Serialize its
+        # emergency zero with authority changes and the final output commit.
         self.request_group = MutuallyExclusiveCallbackGroup()
         self.received = {}
         self.buffer = Buffer()
@@ -191,8 +196,9 @@ class MotionGuard(Node):
             response.success, response.message = False, 'Execution mode holds the vehicle stationary'
             return response
         try:
-            self.authority.select_mode(request.mode)
-            self.clear_requests()
+            with self.request_lock:
+                self.authority.select_mode(request.mode)
+                self.clear_requests()
             response.success, response.message = True, 'Disarmed; fresh zero request and explicit arm required'
             response.authority_epoch = self.authority.epoch
         except AuthorityError as exc:
@@ -216,12 +222,13 @@ class MotionGuard(Node):
     def latch_fault(self, reason):
         # A recoverable target fault must not hide a later non-target failure.
         # Preserve an existing non-target latch (and ESTOP) until explicit reset.
-        if (self.authority.armed or (self.authority.state == 'FAULT'
-                and self.authority.reason in TARGET_REASONS and reason not in TARGET_REASONS)):
-            self.authority.fault(reason)
-            self.last_fault = reason
-            return True
-        return False
+        with self.request_lock:
+            if (self.authority.armed or (self.authority.state == 'FAULT'
+                    and self.authority.reason in TARGET_REASONS and reason not in TARGET_REASONS)):
+                self.authority.fault(reason)
+                self.last_fault = reason
+                return True
+            return False
 
     def on_estop(self, message):
         if message.data:
@@ -231,7 +238,8 @@ class MotionGuard(Node):
         del request
         self.publish(0., 0.)
         try:
-            self.authority.estop()
+            with self.request_lock:
+                self.authority.estop()
             response.success, response.message = True, 'ESTOP latched; explicit reset then re-arm required'
         except AuthorityError as exc:
             response.success, response.message = False, str(exc)
@@ -254,8 +262,9 @@ class MotionGuard(Node):
         self.publish(0., 0.)
         try:
             ready = self.emergency_healthy() if self.command_mode == 'IDLE' else self.check()[0]
-            self.authority.reset_fault(ready)
-            self.clear_requests()
+            with self.request_lock:
+                self.authority.reset_fault(ready)
+                self.clear_requests()
             response.success, response.message = True, 'FAULT cleared; DISARMED'
         except (AuthorityError, ValueError) as exc:
             response.success, response.message = False, str(exc)
@@ -297,9 +306,23 @@ class MotionGuard(Node):
 
     def accept_request(self, msg, source):
         with self.request_lock:
-            if (self.authority.state != 'ESTOP' and self.command_mode == source
-                    and seconds(msg.header.stamp) > self.mode_since):
-                self.request=msg; self.received['request']=time.monotonic()
+            if self.authority.state == 'ESTOP' or self.command_mode != source:
+                return
+            stamp = seconds(msg.header.stamp)
+            age = self.get_clock().now().nanoseconds * 1e-9 - stamp
+            if (msg.header.stamp.nanosec >= 1_000_000_000 or stamp <= 0.
+                    or stamp <= self.mode_since or not 0. <= age <= self.safety.request_timeout_s):
+                # The navigation adapter deliberately sends a zero stamp on fault.
+                # Never keep driving on the previous sample, even for one more tick.
+                self.request = None
+                self.received.pop('request', None)
+                self.last_cmd, self.last_ok_at = (0., 0.), -math.inf
+                if self.latch_fault('request_timestamp'):
+                    self.reason = 'request_timestamp'
+                    self.publish(0., 0.)
+                return
+            self.request = msg
+            self.received['request'] = time.monotonic()
 
     def on_request(self,msg):
         self.accept_request(msg, 'FOLLOW')
@@ -465,8 +488,9 @@ class MotionGuard(Node):
 
     def stop_service(self, request, response):
         del request
-        self.authority.stop()  # STOP cannot clear an ESTOP or FAULT latch.
-        self.clear_requests()
+        with self.request_lock:
+            self.authority.stop()  # STOP cannot clear an ESTOP or FAULT latch.
+            self.clear_requests()
         self.reason = self.authority.reason
         self.publish(0., 0.)
         response.success, response.message = True, 'Stopped and disarmed'
@@ -514,6 +538,13 @@ class MotionGuard(Node):
             ready, reason, v, w = self.check()
         except Exception as exc:
             ready, reason, v, w = False, 'guard_exception:' + type(exc).__name__, 0., 0.
+        with self.request_lock:
+            # A request callback can invalidate a snapshot while check() is busy.
+            if self.request is None and (ready or self.authority.reason == 'request_timestamp'):
+                ready, reason, v, w = False, 'request_timestamp', 0., 0.
+            self._commit_velocity(ready, reason, v, w)
+
+    def _commit_velocity(self, ready, reason, v, w):
         now = time.monotonic()
         follow = self.command_mode == 'FOLLOW' and self.cfg['motion_enabled']
         if follow and ready and self.cfg['auto_arm'] and self.authority.state == 'DISARMED':
@@ -542,7 +573,9 @@ class MotionGuard(Node):
             k = 0. if self.cfg['radar_required'] else max(0., 1.-(now-self.last_ok_at)/grace)
             v, w = self.last_cmd[0]*k, self.last_cmd[1]*k
             reason = 'target_grace:'+reason
-        elif not ready and reason not in SOFT_STOPS:
+        waiting = obstacle_pause(self.cfg['resume_on_clear'],
+                                 self.authority.armed and self.command_mode == 'EXTERNAL', ready, reason)
+        if not waiting and not in_grace and not ready and reason not in SOFT_STOPS:
             self.latch_fault(reason)
         if self.authority.armed and ready:
             self.last_ok_at, self.last_cmd = now, (v, w)
@@ -553,6 +586,7 @@ class MotionGuard(Node):
             mode=self.mode, authority_state=self.authority.state,
             authority_epoch=self.authority.epoch, command_mode=self.command_mode,
             ready=ready, reason=reason, last_fault=self.last_fault, fall_paused=fall_blocked,
+            obstacle_waiting=waiting,
             motion_enabled=self.cfg['motion_enabled'], emergency_healthy=self.emergency_healthy(),
             target_recovery_pending=(follow and self.cfg['target_auto_recover']
                                      and self.authority.state == 'FAULT'

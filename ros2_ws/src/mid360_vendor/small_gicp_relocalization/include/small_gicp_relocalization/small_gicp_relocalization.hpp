@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
+#include "nav_msgs/msg/odometry.hpp"
 #include "pcl/io/pcd_io.h"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
@@ -47,12 +48,19 @@ private:
   void loadGlobalMap(const std::string & file_name);
   void performRegistration();
   void publishTransform();
+  void onOdometry(nav_msgs::msg::Odometry::ConstSharedPtr msg);
+  void sendCorrection(const rclcpp::Time & stamp);
+  bool validResult();
   void invalidateResult();
   void initialPoseCallback(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg);
 
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr pcd_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr initial_pose_sub_;
 
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
+  rclcpp::Time last_correction_{0, 0, RCL_ROS_TIME};
+  int max_iterations_;
+  double tracking_dist_sq_;
   int num_threads_;
   int num_neighbors_;
   float global_leaf_size_;
@@ -87,7 +95,6 @@ private:
   pcl::PointCloud<pcl::PointCovariance>::Ptr source_;
 
   std::shared_ptr<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>> target_tree_;
-  std::shared_ptr<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>> source_tree_;
   std::shared_ptr<
     small_gicp::Registration<small_gicp::GICPFactor, small_gicp::ParallelReductionOMP>>
     register_;

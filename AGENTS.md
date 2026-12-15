@@ -16,7 +16,9 @@
 
 - Demo 按需开机入口为 `scripts/run_demo_onboard.sh` → `run_demo_runtime.sh`；语音、唯一底盘驱动和 Foxglove bridge（可选进程，`DEMO_FOXGLOVE` 默认 true，用户 12-04 要求）常驻，`/robot/set_mode` 与拍照门面互斥管理重型模块。唯一 guard 由 `roscar-demo-guard.service` 管理，默认 camera，导航切 lidar。换 guard 前确认旧速度和状态发布者消失，两配置共用急停锁存。异常退出进入 ERROR，FAULT 需显式复位后才可换 guard。开机 IDLE/DISARMED、不录制，禁止叠加旧整车或 capture 服务。接口见 `docs/interfaces/Demo按需模式ROS接口.md`。
 
-- Demo 手柄 LB+START 接管时保留感知或导航模块，LB+X / LB+Y 交还跟随 / 导航。接管确认后先收到回中的手柄数据，再按摇杆发速度。导航保留且停车时，扫描恢复后可由一次新 LB+START 复位扫描时效故障再请求接管。按住 LB+A 两秒（摇杆回中、`/joy` 连续）按 guard 状态复位急停或故障，只回到 DISARMED、不授权；启动器仍不自动清急停。B 停车保留导航，显式 IDLE 卸载全部模块。每次交接必须用新的 guard epoch 授权。导航使用估计的 MID360 外参与安全配置，实测后替换。更改 `ROSCAR-current`、重启 `roscar-robot.service`、实车运动或合并 PR 前须另行确认。切换服务时保留板端私有 `robot.env` 的 `DEMO_GAMEPAD`、`DEMO_GAMEPAD_HIGH_GEAR`、`CHASSIS_SERIAL_TX_TRACE`。
+- Demo 手柄 LB+START 接管时保留感知或导航模块，LB+X / LB+Y 交还跟随 / 导航。接管成功后可一直按住 LB 推杆，无须松键等候。接管或重新按 LB 时只检查前后杆空挡，不继承已有油门，不以转向杆偏移阻止接管。导航保留且停车时，扫描恢复后可由一次新 LB+START 复位扫描时效故障再请求接管。按住 LB 再按一下 A（不计时、不查摇杆，用户 12-14 要求）按 guard 状态复位急停或故障，只回到 DISARMED、不授权；启动器仍不自动清急停。Demo 摇杆回中，LB+十字键左/右保持一秒分别调用 /robot/relocalize 全局重定位、/robot/new_map 新建图，均先停车撤权，成功后不自动授权。保存不切换原配置地图。建图时按住 LB+十字键上或下一秒（摇杆回中）经 `/navigation/save_map` 存图到板端 `~/ROSCAR-maps/`，不影响模式和运动。B 停车保留导航，显式 IDLE 卸载全部模块。每次交接必须用新的 guard epoch 授权。导航使用估计的 MID360 外参与安全配置，实测后替换。更改 `ROSCAR-current`、重启 `roscar-robot.service`、实车运动或合并 PR 前须另行确认。切换服务时保留板端私有 `robot.env` 的 `DEMO_GAMEPAD`、`DEMO_GAMEPAD_HIGH_GEAR`、`CHASSIS_SERIAL_TX_TRACE`。
+
+- 底盘串口仅供唯一底盘驱动独占。禁止启用 ip_serial_sender.service 或由其他进程向底盘串口发送 IP、状态及调试帧。底盘库改动后须独立构建并用 tests/test_chassis_exclusive.py 在隔离域 197 的虚拟串口复核。
 
 ## 项目概况
 
@@ -41,6 +43,8 @@
 - 板端 `ROBOT_MODE=navigation` 选择 MID360 目标点导航，整机入口互斥，默认仍为 follow。导航目标绑定当前授权 epoch；MID360 定位需新鲜、通过质量门限的配准，失效后停车。Gemini 深度障碍默认关闭，guard 扫描停车包络不变。用户 12-03 要求导航入口默认用估计配置 `mid360_estimate.yaml` / `safety_estimate.yaml`（确认项与 `allow_infinite_clear` 打开、矩形规划轮廓开启，均非实测），实测后改指私有配置；包内 `mid360.yaml` 与 motion_guard `safety.yaml` 保持未确认。`NAV_GAMEPAD`（默认随 `DEMO_GAMEPAD`）启用 `nav_runtime` 作为唯一 `/chassis/cmd_vel` 发布者，手柄 ROS_CONTROL 与 NAVIGATION 互斥。
 
 - Demo 开机入口 `scripts/run_demo_onboard.sh` 默认按需模式；`ROBOT_MODE=navigation` 走独立导航整机、`NAV_MOTION_ENABLED=false` 默认运动关闭，`ROBOT_MODE=follow` 走固定跟随。三种开机入口互斥。选用 Demo 按需入口时可在同一进程内切换跟随与导航。
+
+- Demo 配置已有地图（`NAV_MAP`/`NAV_CLOUD_MAP`）时，按用户 2026-12-12 决定默认用 `safety_urdf.yaml`（厂商 URDF 车身，未实测）、方向停车保护、0.10 m/s 巡航，以及障碍等待：被挡时保持授权停车，检查通过且有新鲜有效请求就继续原目标（NAV_RESUME_ON_CLEAR=true，不额外计时），120 秒无进展放弃目标。只有障碍类停车可自动继续，急停、传感器过期、定位丢失仍锁存。建图和其他入口默认不变。MID360 已有地图目标导航经整车网关授权后，Foxglove 可用 map 系 /clicked_point 单击导航或 /navigation/goal_pose 拖动指定朝向。不得重放旧点击。
 
 - MID360 目标点导航可显式用 `NAV_DIRECTIONAL_CLEARANCE=true` 试用方向停车保护，默认用原全向包络。方向保护依赖新鲜车轮 `/odom`、最后已发运动方向及当前扫描，Nav2 使用静止车身轮廓。旧方向制动结束前换向输出零速，真实制动范围内障碍和反馈故障沿用锁存规则。实车使用前核对车身、扫描覆盖和制动模型。见 `docs/MID360导航接入.md`。
 

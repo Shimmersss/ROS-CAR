@@ -1,6 +1,6 @@
 # Demo 按需模式 ROS 接口调用文档
 
-更新日期 2026-12-03。双切换版本由 PR #34 提交至 main 审查。
+2026-12-15 按工作区源码核对外部调用。实际部署版本、运动开关和可选功能以运行图与状态为准。另见[调用速查](Agent控制接口速查.md)。
 
 Demo 按需入口为 `scripts/run_demo_onboard.sh` → `run_demo_runtime.sh`。语音、文字播报和唯一底盘驱动常驻。调度器通过独立的 guard 单元管理 camera 和 lidar 两种配置，每次只运行一种。感知、MID360 导航和检测执行器按需启动。默认关闭录制。
 
@@ -16,7 +16,7 @@ source /home/wheeltec/ROSCAR-current/install/setup.bash
 set -a
 source "$HOME/.config/roscar/robot.env"
 set +a
-export ROS_DOMAIN_ID=182 ROS_LOCALHOST_ONLY=0
+export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-182}" ROS_LOCALHOST_ONLY="${ROS_LOCALHOST_ONLY:-0}"
 ```
 
 先检查服务和模式。服务已经自启动，不要再启动第二套 launch：
@@ -30,7 +30,7 @@ ros2 service list -t
 
 正常待机为 `/robot/state` 的 `mode=IDLE, phase=IDLE`，以及 `/control/state` 的 `command_mode=IDLE, authority_state=DISARMED`。`motion_enabled=true` 仅表示底盘运动能力已打开，不代表当前正在运动。首次启动可能短暂为 BOOTING，等到 IDLE 再调用。
 
-其他 Linux ROS 2 Humble 客户端也可接入，但必须构建同一版本的接口包、配置可通信的 DDS 与 domain 182；不要将 Jetson 的 aarch64 install 直接用于 x86 电脑。以下命令默认在小车 SSH 终端执行。
+其他 Linux ROS 2 Humble 客户端也可接入，但必须构建同一版本的接口包、配置可通信的 DDS 与相同域号（默认 182）；不要将 Jetson 的 aarch64 install 直接用于 x86 电脑。以下命令默认在小车 SSH 终端执行。
 
 ## 2. 跟随、跌倒与模式切换
 
@@ -56,7 +56,7 @@ ros2 service call /robot/set_mode demo_interfaces/srv/SetRuntimeMode '{mode: IDL
 | `IDLE` | 停车、撤销授权、卸载当前模块并换回 camera guard |
 | `FOLLOW` | 启动真实 RGB-D、Pose、ReID/VitTrack、跌倒检测，认领主人并开启跟随 |
 | `PERCEPTION` | 启动同一感知链，但不认领、不授权运动 |
-| `NAVIGATION` | 启动 MID360 与 Nav2，lidar guard 授权后接受 `/navigation/goal_pose` |
+| `NAVIGATION` | 启动 MID360 与 Nav2，lidar guard 授权后接受 `/navigation/goal_pose`。已有地图时也接受 `map` 系 `/clicked_point`（PointStamped），一次点击可发起行驶或替换目标 |
 | `ROS_CONTROL` | 保留正在运行的感知或导航，接受 `/robot/cmd_vel` 流式控制 |
 | `RELATIVE` | 不开相机，加载 `/demo/*` 距离/角度闭环接口，按每个动作授权 |
 | `FACE` | 预热面诊原图采集，不调用模型 |
@@ -73,9 +73,38 @@ ros2 service call /robot/set_mode demo_interfaces/srv/SetRuntimeMode '{mode: IDL
 
 跟随沿用本轮用户确认的固定机位配置：1.3 m、最高 0.2 m/s、角速度最高 0.5 rad/s、Ackermann 最小软件半径 0.4 m、ReID 丢失找回、主人 20 秒保留、跌倒暂停与当前快速下降规则。三项几何确认仍是原现场临时配置，不代表正式测距/机械半径标定。
 
+### 2.1 地图管理和目标导航
+
+以下为独立操作，按任务选择。重定位会卸载当前建图会话，**先存图**。重定位和新建图只接受 IDLE、ROS_CONTROL、NAVIGATION，且当前模块为空或 NAVIGATION。保留感知时先显式切 IDLE。
+
+| 服务（均为 `std_srvs/srv/Trigger`） | 成功结果 | 失败时检查 |
+|---|---|---|
+| `/robot/new_map` | 先停车撤权，进入 MAPPING，完成后 `mapping_ok`、`mapping=true`。需要手动行驶时另申请 ROS_CONTROL | `already_mapping` 表示已有建图会话，不会清空地图 |
+| `/navigation/save_map` | 建图时保存 YAML、PGM、PCD，message 返回路径和规模。保留当前模式、授权和原地图配置 | 检查新鲜 /map 和 LIO 点云，未保存前勿卸载 |
+| `/robot/relocalize` | 停车撤权，在配置地图上进入 RELOCALIZING，完成后 `relocalization_ok`。核对实际位姿后重新申请 NAVIGATION | `saved_map_required` 需同时配置 NAV_MAP、NAV_CLOUD_MAP。新建图后直接申请导航可能返回 `relocalization_required` |
+| `/navigation/cancel_goal` | 取消目标并清导航器自身故障，保留模式。需要撤权时另调 /robot/stop | 不清 guard 的 FAULT 或 ESTOP |
+
+新建图和重定位成功后均为 `mode=IDLE, phase=IDLE, module=NAVIGATION, source=none, authority_epoch=null`。Trigger 请求为 `{}`，检查 `success/message`。例如在建图期间保存：
+
+```bash
+ros2 service call /navigation/save_map std_srvs/srv/Trigger '{}'
+```
+
+已有地图的目标导航按以下顺序调用：
+
+1. 切换 NAVIGATION 成功后，核对新鲜的 `/robot/state`（NAVIGATION、ACTIVE、source=navigation）和 `/control/state`（EXTERNAL、ARMED_MANUAL）。两者的 authority_epoch 与 `/navigation/state` 的 armed_epoch 应一致且非空，导航状态应为 `ready=true, fault=false`。
+2. 只发一次新目标。指定朝向用 `/navigation/goal_pose`（`geometry_msgs/msg/PoseStamped`），frame_id 为 `map`，平面位置单位米，z=0，四元数为 (0, 0, sin(yaw/2), cos(yaw/2))。该入口由导航器重写时间戳，客户端须避免重放。启用点选时也可发 `/clicked_point`（`geometry_msgs/msg/PointStamped`），朝向按当前位置指向目标计算。点击时间戳须在本次授权订阅建立后、严格递增，与车端时差不超过 2 秒。
+3. 发布话题没有服务回执。核对 `/navigation/active_goal`（PoseStamped）及 `/navigation/state`（String JSON）的 active、reason、distance_remaining、last_failure。新有效目标可替换旧目标，拒绝新目标不保证旧目标已取消。跟踪本次目标直至 `reason=goal_reached`，单看 active=false 不能判定到达。`waiting_for_clear_path` 表示等待通路，勿重复发点。
+4. 交接或撤权后丢弃旧目标。需整车停车用 `/robot/stop`。不要直接调用 Nav2 action 或发布内部速度请求。
+
+```bash
+ros2 topic echo /navigation/state --once
+ros2 service call /navigation/cancel_goal std_srvs/srv/Trigger '{}'
+```
+
 ## 3. ROS 前进、后退与转向
 
-`ROS_CONTROL` 下发布 `/robot/cmd_vel`，类型 `geometry_msgs/msg/TwistStamped`，`header.frame_id=base_link`，时间戳必须是当前 ROS 时间。推荐 20 Hz 持续发送；输入超过 0.2 秒未更新、未来/过期时间戳、不支持轴、NaN 均输出零。退出再进入不复用旧请求。正 linear.x 前进，负值后退，正 angular.z 左转，负值右转。仅支持 linear.x/angular.z，默认线速度上限 ±0.20 m/s，camera 配置显式启用高档时为 +0.50 / −0.30 m/s，lidar 配置为 +0.20 / −0.10 m/s。角速度限 ±0.50 rad/s，并按 `|w| <= |v| / 0.4` 限制转弯，零车速不原地转向。
+`ROS_CONTROL` 下发布 `/robot/cmd_vel`，类型 `geometry_msgs/msg/TwistStamped`，`header.frame_id=base_link`，时间戳必须是当前 ROS 时间。推荐 20 Hz 持续发送；输入超过 0.2 秒未更新、未来/过期时间戳、不支持轴、NaN 均输出零。退出再进入不复用旧请求。正 linear.x 前进，负值后退，正 angular.z 左转，负值右转。仅支持 linear.x/angular.z，从新鲜 `/control/state.external_limits` 读取 max_linear、max_reverse、max_angular，不硬编码历史上限。按 `|w| <= |v| / R` 限制转弯，camera 的 R 为 0.4 m，lidar 读取 NAV_MIN_TURN_RADIUS_M（默认 0.4 m）。零车速不原地转向。
 
 ```bash
 # 在 ROS_CONTROL 成功后，示例：低速前进；Ctrl-C 停止发布后会制动
@@ -109,17 +138,25 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 
 | 操作（Xbox 布局） | 作用 |
 |---|---|
-| 按住 LB + 按 START（两摇杆回中） | `/robot/set_mode ROS_CONTROL`。接管确认后需再收到一帧回中的手柄数据，随后推杆才可驾驶 |
+| 按住 LB + 按 START（前后杆空挡） | `/robot/set_mode ROS_CONTROL`。保持 LB 按下，接管成功后从空挡推前后杆即可行驶。无需松键或等待，转向杆偏移不阻止接管。接管时或重新按 LB 时已有的前后杆偏量不会直接发车 |
 | 按住 LB + 左摇杆上下 | 前进/后退，低档 0.15 / 0.10 m/s，高档 0.50 / 0.30 m/s |
 | 按住 LB + 点按 RB（两摇杆回中） | 已接管且启用高档配置时切换低档/高档，每次接管从低档开始 |
+| 导航中按住 LB + 点按 RB（摇杆回中） | 仅启用 `NAV_SPEED_GEARS` 时生效。按中速 0.30 → 高速 0.50 → 低速 0.10 → 中速循环，单位 m/s，变更后播报。手动档位独立 |
 | 按住 LB + 右摇杆左右 | 按曲率转向，最小半径 0.4 m、角速度上限 0.50 rad/s，车速为零时不转 |
 | 松开 LB | 立即输出零，保持 ROS_CONTROL |
 | 按住 LB + X / LB + Y | 交还跟随 / 导航 |
 | B | `/robot/stop` 停车，保留已运行的导航模块 |
 | BACK | `/robot/estop` 停车并请求当前 guard 锁存急停 |
-| 按住 LB + 按住 A 两秒（两摇杆回中） | 按 `/control/state` 复位锁存的急停（`/control/reset_estop`）或故障（`/control/reset_fault`），只回到 DISARMED，不授权；短按、单按 A、摇杆不回中或中途 `/joy` 中断都不会复位。播报「急停已解除」/「故障已复位」 |
+| 按住 LB + 按一下 A（不计时、不查摇杆） | 按 `/control/state` 复位锁存的急停（`/control/reset_estop`）或故障（`/control/reset_fault`），只回到 DISARMED，不授权；不按住 LB 单按 A 不会复位，同时按 B 或 BACK 时以停车为准。播报「急停已解除」/「故障已复位」 |
+| LB + 十字键左，保持 1 秒 | `/robot/relocalize`（Trigger）。在已配置的地图上重新定位。定位成功后仍未授权，确认位姿后按 LB + Y |
+| LB + 十字键右，保持 1 秒 | `/robot/new_map`（Trigger）。停车撤权，创建独立建图会话。就绪后按 LB + START 手动接管，重复请求不会清空正在建的图 |
+| 按住 LB + 按住十字键上或下一秒（两摇杆回中） | MID360 建图时调用 `/navigation/save_map`，在板端 `~/ROSCAR-maps/` 写入 `map_日期_时间.yaml/pgm/pcd`，不覆盖旧图，不改变模式和运动。播报「地图已保存」「没有在建图，无法保存」或「地图保存失败」；结果同时发布到 `/gamepad/map_save` |
 
-启动前已有的按键不会触发动作。接管期间，`/joy` 超过 0.5 秒没有更新，或接收到格式不符的输入时，手柄节点发零并调用 `/robot/stop`。语音、API 或冲突导致调度器离开 `ROS_CONTROL` 时，手柄节点释放发布者，需重新按 LB+START。Demo 启动时设 `follow_button=2`、`navigation_button=3`。单独启动手柄节点时，两键默认关闭。
+导航三档仅在已有地图且启用 NAV_SPEED_GEARS 时使用，源码默认关闭，未据此确认车端可用。手柄使用 `/navigation/gear_request`（String JSON，`epoch`、`stamp_ns`）。速度适配器只接受当前授权、300 ms 内的新请求，按档位发布 `/navigation/speed_limit`（nav2_msgs/SpeedLimit，绝对 m/s），同步限制输出。Foxglove 可读 `/navigation/speed_gear`（String JSON，`epoch`、`gear` 1 至 3、`speed_mps`、`stamp_ns`、`changed`）。播报节点只处理当前授权的变档事件，不重复播报心跳。切档不申请运动授权，不发导航目标。
+
+十字键操作时回中摇杆，只按住 LB 和一个方向。重新连接后先松开十字键。左右操作只用于 Demo 待机、手动控制或导航场景，先撤销旧授权和目标。准备阶段 `/robot/state.phase` 分别为 `RELOCALIZING`、`MAPPING`，成功后为 `IDLE`，`module=NAVIGATION`，`source=none`，`authority_epoch=null`，`detail` 为 `relocalization_ok` 或 `mapping_ok`，`mapping` 区分建图会话。失败时查看服务消息和 `detail`。B 或 BACK 可中断。普通停车保留模块，重新定位会卸载当前会话，请先存图。
+
+启动前已有的按键不会触发动作。接管期间，`/joy` 超过 0.5 秒没有更新，或接收到格式不符的输入时，手柄节点发零并调用 `/robot/stop`。语音、API 或冲突导致调度器离开 `ROS_CONTROL` 时，手柄节点释放发布者，需重新按 LB+START。Demo 启动时设 `follow_button=2`、`navigation_button=3`、`map_action_axis=6`、`save_map_axis=7`。单独启动手柄节点时这些功能默认关闭。
 
 导航模块保留且车辆因 `scan_timeout` 或 `scan_timestamp` 停在 IDLE 时，等扫描恢复后重新按 LB+START。手柄通过 `/control/recover_scan_fault` 复位这两种扫描故障，随后按新授权流程接管。持续按住 START 不会自动重试。急停和其他故障仍按上表复位。
 
@@ -278,10 +315,10 @@ ros2 topic hz /voice/audio
 ```bash
 ros2 topic echo /perception/owner_state
 ros2 topic echo /perception/fall_alarm
-# 普通停车：取消模式并释放资源
+# 普通停车：撤权，保留导航模块
 ros2 service call /robot/stop std_srvs/srv/Trigger '{}'
 # 显式急停：锁存，普通模式切换不会清除
-ros2 service call /control/estop std_srvs/srv/Trigger '{}'
+ros2 service call /robot/estop std_srvs/srv/Trigger '{}'
 ```
 
 有意复位前应先检查 `/control/state` 的故障原因。`/control/reset_estop`、`/control/reset_fault` 均为 Trigger，复位成功仍不代表已授权；排除原因后再显式调用所需模式。不要用反复启动模式代替故障处理。具体锁存与授权规则沿用 [既有接口手册](ROS接口使用文档.md)。
@@ -300,11 +337,11 @@ ros2 service call /control/estop std_srvs/srv/Trigger '{}'
 
 ## 8. 自启动、日志与资源管理
 
-`/robot/state` 为 JSON：mode、phase、detail、generation、recording=false。phase 包含 BOOTING/IDLE/STARTING/ACTIVE/STOPPING/ERROR。最终运动状态仍读 `/control/state`，跟随细节读 `/control/follow_state`，主人和跌倒沿用原 `/perception/*` 契约。
+`/robot/state` 为 JSON：mode、phase、detail、generation、module、guard、source、mapping、authority_epoch、recording=false。phase 包含 BOOTING/IDLE/STARTING/RELOCALIZING/MAPPING/ACTIVE/STOPPING/ERROR。最终运动状态仍读 `/control/state`，跟随细节读 `/control/follow_state`，主人和跌倒沿用原 `/perception/*` 契约。
 
 开机 `roscar-robot.service` 只启动常驻核心，完成 STOP 后进入 IDLE/DISARMED；不启动相机、推理、跟随或录像。核心同时启动 Foxglove bridge（2026-12-04 用户要求，`DEMO_FOXGLOVE` 默认 true，端口 8765，日志 `artifacts/demo-runtime/foxglove.log`）：它是可选进程，只转发话题和 Foxglove 点选的目标点，不发运动指令，退出不会停掉核心。Mac 连接 `ws://<小车 Wi-Fi 地址>:8765`，导航用 `foxglove/mid360-navigation-layout.json`；Wi-Fi 下建议关闭两路原始点云。重型模式归属唯一 `roscar-demo-module.service`，整个 cgroup 绑定核心服务；模式切换等待旧进程全部退出、相机发布者消失、TaskHold 释放。核心退出连带停止模块，进程故障不重启授权。保留显式 ESTOP 和所有非目标故障锁存；普通停止不清锁存。
 
-FOLLOW/PERCEPTION 才加载 Pose/ReID/VitTrack；采集模式只开 RGB，关闭深度流、配准和本机检测模型；ROS_CONTROL/RELATIVE 不开相机。不调用 empty_cache 伪装卸载，直接终止模型进程释放 CUDA 内存。语音持续占用的内存是常驻基线。原 `roscar-capture-inference.service` 和旧全栈/适配服务必须停用，避免额外执行器和相机所有者。
+FOLLOW/PERCEPTION 才加载 Pose/ReID/VitTrack；采集模式只开 RGB，关闭深度流、配准和本机检测模型；RELATIVE 不开相机，ROS_CONTROL 不新开相机，但接管时可保留既有感知或导航模块。不调用 empty_cache 伪装卸载，直接终止模型进程释放 CUDA 内存。语音持续占用的内存是常驻基线。原 `roscar-capture-inference.service` 和旧全栈/适配服务必须停用，避免额外执行器和相机所有者。
 
 部署、实测数据及验证边界见 WORKLOG 的 2026-10-19 按需模式记录。模式集成验证不替代新一轮实车移动、检测准确率或绝对测距验收。
 

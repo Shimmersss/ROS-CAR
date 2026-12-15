@@ -13,8 +13,11 @@ set +u
 source /opt/ros/humble/setup.bash
 set -u
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-182}"
-ros2 run nav2_map_server map_saver_cli -f "$1" --ros-args -p save_map_timeout:=10.0
-if ros2 service list | grep -qx /navigation/save_cloud_map; then
+# 0.196: with the default 0.25 map_server loads the unknown gray (205) as free space.
+ros2 run nav2_map_server map_saver_cli -f "$1" --free 0.196 --ros-args -p save_map_timeout:=10.0
+# Read the whole list first: grep -q closing the pipe early fails ros2, and pipefail hid the service.
+services=$(ros2 service list)
+if grep -qx /navigation/save_cloud_map <<<"$services"; then
   ros2 param set /cloud_map_recorder output_path "$1.pcd"
   result=$(ros2 service call /navigation/save_cloud_map std_srvs/srv/Trigger '{}')
   echo "$result"

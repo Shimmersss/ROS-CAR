@@ -9,7 +9,7 @@ from navigation_bringup.mid360_core import MountConfig, scan_ranges
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent/'motion_guard'))
-from motion_guard.safety import SafetyConfig  # noqa: E402
+from motion_guard.safety import SafetyConfig, directional_bounds, stopping_distance  # noqa: E402
 
 
 def safety_params():
@@ -63,6 +63,22 @@ def test_crop_removes_observed_self_returns_but_keeps_outside_obstacles():
                                (s['body_length_m'], s['body_width_m']), s['body_padding_m'])
     finite = ranges[np.isfinite(ranges)]
     assert len(finite) == 1 and abs(finite[0]-.6) < .01
+
+
+def test_urdf_profile_gives_the_requested_gaps_and_headroom():
+    p = yaml.safe_load((ROOT/'config/safety_urdf.yaml').read_text())['/**']['ros__parameters']
+    assert 'ESTIMATE, NOT MEASURED' in (ROOT/'config/safety_urdf.yaml').read_text()
+    assert p['motion_enabled'] is False
+    cfg = SafetyConfig(**{k: p[k] for k in SafetyConfig.__dataclass_fields__})
+    front, side, rear = .169, .095, .103  # mini_akm_robot.urdf meshes around base_link
+    assert cfg.length_m/2 >= front and cfg.width_m/2 >= side
+    assert cfg.max_linear_mps >= .119  # 0.10 Nav2 cruise plus wheel-odometry noise
+    lo, hi, half = directional_bounds(cfg, 1, math.radians(1))
+    assert stopping_distance(cfg.max_linear_mps, cfg) < hi-front < .25
+    assert .10 < half-side < .20 and .10 < -lo-rear < .20
+    # The blind disk of either known mount stays inside the body, as the guard requires.
+    assert .0085+mid360()['scan']['range_min'] <= cfg.length_m/2
+    assert mid360()['scan']['range_min'] <= cfg.width_m/2
 
 
 def test_estimated_turn_radius_from_urdf_is_below_the_software_radius():

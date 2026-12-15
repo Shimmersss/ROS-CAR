@@ -21,7 +21,7 @@ from monotonic_ros_clock import MonotonicRosClock
 from motion_guard.node import MotionGuard
 
 
-def run_trial(executor, fixture, guard, obstacle_distance):
+def run_trial(executor, fixture, guard, obstacle_distance, resume_on_clear):
     clock = MonotonicRosClock(fixture)
     req_pub = fixture.create_publisher(TwistStamped, '/chassis/cmd_vel', 1)
     scan_pub = fixture.create_publisher(LaserScan, '/scan', 1)
@@ -101,6 +101,29 @@ def run_trial(executor, fixture, guard, obstacle_distance):
 
     rear_range = obstacle_distance
     wheels.twist.twist.linear.x = -.08
+    if resume_on_clear:
+        wait(lambda: reason('obstacle_in_stopping_envelope') and output[-1].linear.x == 0.)
+        wheels.twist.twist.linear.x = 0.
+        for _ in range(2):
+            rear_range = 3.
+            output.clear()
+            wait(lambda: output and output[-1].linear.x < 0., timeout=1.)
+            assert states[-1]['authority_state'] == 'ARMED_MANUAL' and states[-1]['authority_epoch'] == epoch
+            rear_range = obstacle_distance
+            wait(lambda: states[-1]['obstacle_waiting'] and output[-1].linear.x == 0.)
+        print('PASS immediate clear and reblock twice under the same epoch', flush=True)
+        wheel_fresh = False  # any other failure still latches
+        rear_range = obstacle_distance
+        wait(lambda: states[-1]['authority_state'] == 'FAULT')
+        assert states[-1]['last_fault'] == 'wheel_feedback_stale', states[-1]
+        wheel_fresh = True
+        rear_range = 3.
+        output.clear()
+        hold = time.monotonic()+1.
+        wait(lambda: time.monotonic() > hold, timeout=3.)
+        assert output and all(m.linear.x == 0. for m in output) and states[-1]['authority_state'] == 'FAULT'
+        print('PASS a non-obstacle failure latched and never resumed by itself', flush=True)
+        return
     wait(lambda: states and states[-1]['last_fault'] == 'obstacle_in_stopping_envelope')
     rear_range = 3.
     request.twist.linear.x = .15
@@ -109,7 +132,7 @@ def run_trial(executor, fixture, guard, obstacle_distance):
     print('PASS obstruction while already backing latches a fault and retains zero after obstacle removal', flush=True)
 
 
-def main(calibrated_geometry):
+def main(calibrated_geometry, resume_on_clear):
     with TemporaryDirectory() as temp:
         rclpy.init()
         fixture = Node('directional_clearance_fixture', parameter_overrides=[Parameter('use_sim_time', value=True)])
@@ -118,6 +141,8 @@ def main(calibrated_geometry):
                           radar_required=True, emergency_kws_required=False, scan_frame='mid360_scan',
                           width_m=.5, margin_m=.05, max_reverse_mps=.1, reaction_s=.86,
                           deceleration_mps2=.5, estop_latch_path=str(Path(temp)/'estop.json'))
+        if resume_on_clear:
+            parameters['resume_on_clear'] = resume_on_clear
         if calibrated_geometry:
             parameters.update(directional_min_turn_radius_m=.35, directional_rear_axle_x_m=-.07)
         guard = MotionGuard(parameter_overrides=[Parameter(k, value=v) for k, v in parameters.items()])
@@ -125,7 +150,7 @@ def main(calibrated_geometry):
         executor.add_node(guard)
         executor.add_node(fixture)
         try:
-            run_trial(executor, fixture, guard, .40 if calibrated_geometry else .50)
+            run_trial(executor, fixture, guard, .40 if calibrated_geometry else .50, resume_on_clear)
         finally:
             executor.shutdown()
             guard.destroy_node()
@@ -136,4 +161,6 @@ def main(calibrated_geometry):
 if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('--calibrated-geometry', action='store_true')
-    main(parser.parse_args().calibrated_geometry)
+    parser.add_argument('--resume-on-clear', action='store_true')
+    options = parser.parse_args()
+    main(options.calibrated_geometry, options.resume_on_clear)

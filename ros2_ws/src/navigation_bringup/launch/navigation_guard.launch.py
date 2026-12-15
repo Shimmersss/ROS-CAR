@@ -22,7 +22,8 @@ def start(context):
     params = guard_parameters(safety, follow, lidar='mid360', task='goal', scan='auto',
                               motion_enabled=get('motion_enabled') == 'true',
                               emergency_kws_required=get('emergency_kws_required') == 'true',
-                              directional_clearance=get('directional_clearance') == 'true')
+                              directional_clearance=get('directional_clearance') == 'true',
+                              resume_on_clear=get('resume_on_clear') == 'true')
     params.append({
         'ignore_near_returns': get('ignore_near_returns') == 'true',
         'ignore_scan_age': get('ignore_scan_age') == 'true',
@@ -37,6 +38,7 @@ def generate_launch_description():
         DeclareLaunchArgument('motion_enabled', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('emergency_kws_required', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('directional_clearance', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('resume_on_clear', default_value='false', choices=['true','false']),
         DeclareLaunchArgument('ignore_near_returns', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('ignore_scan_age', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('ignore_scan_timeout', default_value='false', choices=['true', 'false']),

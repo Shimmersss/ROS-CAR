@@ -44,7 +44,7 @@ class Plan:
     steps: tuple
 
 
-def plan(current_module, target_mode, *, stop=False, current_guard=None):
+def plan(current_module, target_mode, *, stop=False, current_guard=None, restart_navigation=False):
     """Steps from the running module to target_mode.
 
     current_module: the module now running (None when none). stop=True plans a plain stop:
@@ -59,14 +59,18 @@ def plan(current_module, target_mode, *, stop=False, current_guard=None):
         raise ValueError('unknown_module')
     if stop and target_mode != 'IDLE':
         raise ValueError('stop_plans_target_idle')
-    if target_mode == 'ROS_CONTROL':
+    if restart_navigation:
+        if target_mode != 'IDLE' or stop or current_module not in (None, 'NAVIGATION'):
+            raise ValueError('restart_requires_idle_or_navigation')
+        module = 'NAVIGATION'
+    elif target_mode == 'ROS_CONTROL':
         module = current_module if current_module in TAKEOVER_KEEPS else None
     elif target_mode == 'IDLE':
         module = current_module if stop and current_module in STOP_KEEPS else None
     else:
         module = MODULE_FOR_MODE[target_mode]
     steps = ['zero_and_stop']
-    if module != current_module and current_module is not None:
+    if (restart_navigation or module != current_module) and current_module is not None:
         steps.append('stop_module')
     if current_guard not in (None, 'camera', 'lidar'):
         raise ValueError('unknown_guard_profile')
@@ -74,7 +78,7 @@ def plan(current_module, target_mode, *, stop=False, current_guard=None):
     new_guard = guard_profile(module)
     if new_guard != old_guard:
         steps += ['stop_guard', 'start_guard:'+new_guard]
-    if module != current_module and module is not None:
+    if (restart_navigation or module != current_module) and module is not None:
         steps.append('start_module:'+module)
     if target_mode == 'FOLLOW':
         steps.append('claim_owner')

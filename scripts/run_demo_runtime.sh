@@ -19,6 +19,10 @@ if [[ "$DEMO_GAMEPAD_HIGH_GEAR" == true ]]; then
   [[ "$DEMO_GAMEPAD" == true ]] || { echo 'High gear requires DEMO_GAMEPAD=true' >&2; exit 2; }
   export CHASSIS_MAX_LINEAR_MPS=0.50
 fi
+if [[ "${NAV_SPEED_GEARS:-false}" == true ]]; then
+  # The navigation guard still owns the limit. Do not enable manual high gear here.
+  export CHASSIS_MAX_LINEAR_MPS=0.50
+fi
 # Foxglove bridge on port 8765 (user request 2026-12-04): view the map and click navigation
 # goals. Optional: it never commands motion and its exit leaves the core running.
 DEMO_FOXGLOVE="${DEMO_FOXGLOVE:-true}"
@@ -52,15 +56,15 @@ start manager ros2 run demo_motion runtime_manager --ros-args -p project_root:="
   -p nav_min_turn_radius_m:="${NAV_MIN_TURN_RADIUS_M:-0.4}"
 if [[ "$DEMO_GAMEPAD" == true ]]; then
   # Gamepad -> /robot/set_mode ROS_CONTROL + /robot/cmd_vel; LB+START to drive, B stop, BACK ESTOP,
-  # hold LB+A 2 s to reset a latched ESTOP/FAULT (disarmed only).
+  # LB+A to reset a latched ESTOP/FAULT (disarmed only), hold LB+D-pad 1 s: left relocalize, right new map, up/down save.
   setsid ros2 launch gamepad_teleop gamepad.launch.py device_id:="${GAMEPAD_DEVICE_ID:-0}" \
-    follow_button:=2 navigation_button:=3 reset_button:=0 estop_service:=/robot/estop \
-    high_gear_enabled:="$DEMO_GAMEPAD_HIGH_GEAR" \
+    follow_button:=2 navigation_button:=3 reset_button:=0 save_map_axis:=7 map_action_axis:=6 estop_service:=/robot/estop \
+    nav_gears:="${NAV_SPEED_GEARS:-false}" high_gear_enabled:="$DEMO_GAMEPAD_HIGH_GEAR" \
     >"$ROOT/artifacts/demo-runtime/gamepad.log" 2>&1 &
   OPTIONAL+=("$!")
 fi
 if [[ "$DEMO_FOXGLOVE" == true ]]; then
-  setsid bash "$ROOT/scripts/run_foxglove.sh" >"$ROOT/artifacts/demo-runtime/foxglove.log" 2>&1 &
+  setsid nice -n 19 bash "$ROOT/scripts/run_foxglove.sh" >"$ROOT/artifacts/demo-runtime/foxglove.log" 2>&1 &
   OPTIONAL+=("$!")
 fi
 wait -n "${PIDS[@]}"

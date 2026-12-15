@@ -1,6 +1,9 @@
 """Resident demo facade: one heavy mode, one velocity gateway, voice stays resident."""
 import json
 import math
+import os
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -12,6 +15,9 @@ from rclpy.node import Node
 from rclpy.clock import Clock, ClockType
 from rcl_interfaces.msg import ParameterDescriptor
 from geometry_msgs.msg import TwistStamped
+from nav_msgs.msg import Odometry, OccupancyGrid
+from sensor_msgs.msg import PointCloud2
+from rclpy.qos import qos_profile_sensor_data
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from roscar_interfaces.msg import VoiceCommand
@@ -58,6 +64,11 @@ class RuntimeManager(Node):
         self.manual, self.manual_at = None, 0.
         self.manual_since_ros = float('inf')
         self.stop_pending = False
+        self.preparing_map = False
+        self.mapping = False
+        self.map_at = self.cloud_at = -math.inf
+        self.localization_required = False
+        self.stationary_since, self.wheel_at = None, -math.inf
         self.group = ReentrantCallbackGroup()
         self.set_control = self.create_client(SetControlMode, '/control/set_mode', callback_group=self.group)
         self.arm = self.create_client(AuthorizeMotion, '/control/authorize', callback_group=self.group)
@@ -79,6 +90,12 @@ class RuntimeManager(Node):
                                      ('/robot/cmd_vel', self.on_manual, TwistStamped),
                                      ('/voice/command', self.on_voice, VoiceCommand)]:
             self.create_subscription(typ, topic, callback, 10, callback_group=self.group)
+        self.create_subscription(Odometry, '/odom', self.on_wheel, qos_profile_sensor_data)
+        self.save_map = self.create_client(Trigger, '/navigation/save_map', callback_group=self.group)
+        self.create_subscription(OccupancyGrid, '/map', self.on_map, qos_profile_sensor_data, raw=True)
+        self.create_subscription(PointCloud2, '/navigation/lio_cloud', self.on_cloud, qos_profile_sensor_data, raw=True)
+        self.create_service(Trigger, '/robot/new_map', self.new_map, callback_group=self.group)
+        self.create_service(Trigger, '/robot/relocalize', self.relocalize, callback_group=self.group)
         self.create_service(SetRuntimeMode, '/robot/set_mode', self.set_mode, callback_group=self.group)
         self.create_service(Trigger, '/robot/estop', self.estop, callback_group=self.group)
         self.create_service(Trigger, '/robot/stop', self.stop, callback_group=self.group)
@@ -127,6 +144,31 @@ class RuntimeManager(Node):
                             and self.control.get('authority_epoch') == self.epoch + 1):
                         return
                 self.request_stop('authority_changed')
+
+    def on_map(self, raw):
+        self.map_at = time.monotonic()
+
+    def on_cloud(self, raw):
+        self.cloud_at = time.monotonic()
+
+    def on_wheel(self, message):
+        now = time.monotonic()
+        v = message.twist.twist
+        stamp = message.header.stamp
+        age = (self.get_clock().now().nanoseconds - stamp.sec*10**9 - stamp.nanosec)*1e-9
+        with self.gate:
+            if not (0 <= age <= .3 and abs(v.linear.x) <= .005 and abs(v.angular.z) <= .03):
+                self.stationary_since = None
+            elif self.stationary_since is None or now-self.wheel_at > .3:
+                self.stationary_since = now
+            self.wheel_at = now
+
+    def stationary_disarmed(self):
+        now = time.monotonic()
+        return (self.fresh_control() and self.control.get('authority_state') == 'DISARMED'
+                and self.control.get('command_mode') == 'IDLE' and self.count_publishers('/odom') == 1
+                and self.stationary_since is not None and now-self.stationary_since >= .5
+                and now-self.wheel_at < .3)
 
     def on_owner(self, message):
         self.owner, self.owner_at = message, time.monotonic()
@@ -200,6 +242,7 @@ class RuntimeManager(Node):
     def stop_module(self, ticket):
         previous = self.module_name
         self.module.stop()
+        self.mapping = False
         self.module_name = None
         self.owner, self.owner_at = None, 0.
         topics = (NAV_REQUEST, '/scan') if previous == 'NAVIGATION' else (
@@ -264,9 +307,9 @@ class RuntimeManager(Node):
     def clean(self, ticket, *, stop=False):
         self.activate('IDLE', '', ticket, stop=stop)
 
-    def activate(self, mode, target_id, ticket, *, stop=False):
+    def activate(self, mode, target_id, ticket, *, stop=False, prepare=None):
         validate_mode(mode, target_id)
-        switch = plan(self.module_name, mode, stop=stop, current_guard=self.guard_profile)
+        switch = plan(self.module_name, mode, stop=stop, current_guard=self.guard_profile, restart_navigation=bool(prepare))
         epoch = None
         preserve_estop = False
         for step in switch.steps:
@@ -278,6 +321,9 @@ class RuntimeManager(Node):
             if action == 'zero_and_stop':
                 self.zero_and_stop(ticket)
                 self.mode, self.phase = mode, 'STOPPING' if mode == 'IDLE' else 'STARTING'
+                if prepare:
+                    self.phase, self.detail = ('MAPPING' if prepare == 'mapping' else 'RELOCALIZING'), ''
+                    self.until(self.stationary_disarmed, ticket, 5., 'stationary_disarmed_required')
             elif action == 'stop_module':
                 self.stop_module(ticket)
             elif action == 'stop_guard':
@@ -299,7 +345,9 @@ class RuntimeManager(Node):
                     raise RuntimeError(self.detail)
             elif action == 'start_module':
                 self.capture_state, self.capture_at = {}, 0.
-                self.module.start(argument)
+                self.map_at = self.cloud_at = -math.inf
+                self.module.start('MAPPING' if prepare == 'mapping' else argument)
+                self.mapping = argument == 'NAVIGATION' and (prepare == 'mapping' or not os.getenv('NAV_MAP'))
                 self.module_name = argument
                 self.wait_for_module(argument, ticket)
             elif action == 'claim_owner':
@@ -310,28 +358,98 @@ class RuntimeManager(Node):
                 if mode == 'NAVIGATION' and self.count_publishers(NAV_REQUEST) != 1:
                     raise RuntimeError('navigation_velocity_adapter_missing_or_conflict')
                 epoch = self.authorize(argument, ticket)
+        if prepare == 'relocalization':
+            self.run_localization(ticket)
+        elif prepare == 'mapping':
+            self.until(lambda: self.save_map.service_is_ready() and time.monotonic()-self.cloud_at < 1.
+                       and time.monotonic()-self.map_at < 6., ticket, 30., 'mapping_not_ready')
         with self.gate:
             self.check(ticket)
+            if prepare:
+                if not self.stationary_disarmed():
+                    raise RuntimeError('not_stationary')
+                self.localization_required = prepare == 'mapping'
             self.epoch = epoch
             self.manual_since_ros = self.get_clock().now().nanoseconds*1e-9
             self.phase = 'IDLE' if mode == 'IDLE' else 'ACTIVE'
             self.detail = 'capture_only;model_not_integrated' if mode == 'FACE' else 'ready' if mode != 'IDLE' else ''
 
-    def transition(self, mode, target_id='', *, stop=False, ticket=None):
+            if prepare:
+                self.detail = prepare + '_ok'
+
+    def run_localization(self, ticket):
+        # A short-lived worker only publishes an initial pose. Never inherit a previous goal.
+        self.check(ticket)
+        env = dict(os.environ, OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
+        with subprocess.Popen([sys.executable, '-m', 'navigation_bringup.global_relocalize', str(ticket)],
+                              env=env) as child:
+            try:
+                end = time.monotonic()+65.
+                while child.poll() is None:
+                    self.check(ticket)
+                    if not self.stationary_disarmed():
+                        raise RuntimeError('stationary_disarmed_required')
+                    if time.monotonic() >= end:
+                        raise RuntimeError('global_search_timeout')
+                    time.sleep(.05)
+                if child.returncode or not self.module.active():
+                    raise RuntimeError('global_match_failed')
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+    def relocalize(self, request, response):
+        return self.prepare_navigation('relocalization', response)
+
+    def new_map(self, request, response):
+        return self.prepare_navigation('mapping', response)
+
+    def prepare_navigation(self, kind, response):
+        with self.gate:
+            try:
+                self.require_operational()
+                if self.preparing_map or self.phase not in ('ACTIVE', 'IDLE') or self.stop_pending:
+                    raise RuntimeError('runtime_busy')
+                if self.module_name not in (None, 'NAVIGATION') or self.mode not in ('IDLE', 'NAVIGATION', 'ROS_CONTROL'):
+                    raise RuntimeError('not_in_navigation')
+                if self.mapping and kind == 'mapping':
+                    raise RuntimeError('already_mapping')
+                if kind == 'relocalization' and not all(os.environ.get(k) for k in ('NAV_MAP', 'NAV_CLOUD_MAP')):
+                    raise RuntimeError('saved_map_required')
+                ticket = self.ticket()
+                self.preparing_map = self.localization_required = True
+            except Exception as exc:
+                response.message = str(exc)
+                return response
+        try:
+            self.transition('IDLE', ticket=ticket, prepare=kind)
+            response.success, response.message = True, kind+'_ok'
+        except Exception as exc:
+            response.message = str(exc)
+        finally:
+            with self.gate:
+                self.preparing_map = False
+        return response
+
+    def transition(self, mode, target_id='', *, stop=False, ticket=None, prepare=None):
         validate_mode(mode, target_id)
         if ticket is None:
             with self.gate:
                 self.require_operational()
+                if mode != 'IDLE' and self.preparing_map:
+                    raise RuntimeError('relocalization_in_progress')
+                if mode == 'NAVIGATION' and (self.localization_required or self.mapping):
+                    raise RuntimeError('relocalization_required')
                 ticket = self.ticket()
         if not self.operation.acquire(timeout=45.):
             raise RuntimeError('previous_operation_still_stopping')
         try:
             self.check(ticket)
-            self.activate(mode, target_id, ticket, stop=stop)
+            self.activate(mode, target_id, ticket, stop=stop, prepare=prepare)
         except Exception as exc:
             self.fail_cleanup(ticket)
             if ticket == self.sequence and not self.guard_failed:
-                self.detail = str(exc)
+                self.detail = (prepare+'_failed:' if prepare else '') + str(exc)
             raise
         finally:
             self.operation.release()
@@ -460,7 +578,7 @@ class RuntimeManager(Node):
                 self.external_pub.publish(output)
             self.state_pub.publish(String(data=json.dumps(dict(
                 mode=self.mode, phase=self.phase, detail=self.detail, generation=self.sequence,
-                module=self.module_name, guard=self.guard_profile, source=source,
+                module=self.module_name, guard=self.guard_profile, source=source, mapping=self.mapping,
                 authority_epoch=self.epoch, recording=False))))
 
     def require_operational(self):

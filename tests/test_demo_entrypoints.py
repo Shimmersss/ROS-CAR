@@ -9,6 +9,21 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 class DemoEntry(unittest.TestCase):
+    def test_mapping_only_overrides_saved_map_for_one_child(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copy(ROOT/'scripts/run_demo_module.sh', root)
+            (root/'demo_runtime_env.sh').write_text(
+                'ROOT="$PWD"\nMID360_CONFIG=lidar NAV_SAFETY_CONFIG=guard NAV_MAP=grid NAV_CLOUD_MAP=cloud\n')
+            (root/'scripts').mkdir()
+            (root/'scripts/run_navigation.sh').write_text('echo "$@"\n')
+            def arguments(mode):
+                return subprocess.check_output(['bash', 'run_demo_module.sh', mode], cwd=root, text=True).split()
+            self.assertIn('mode:=mapping', arguments('MAPPING'))
+            self.assertNotIn('map:=grid', arguments('MAPPING'))
+            self.assertIn('mode:=localization', arguments('NAVIGATION'))
+            self.assertIn('cloud_map:=cloud', arguments('NAVIGATION'))
+
     def run_wrapper(self, **overrides):
         with tempfile.TemporaryDirectory() as directory:
             scripts = Path(directory)/'scripts'; scripts.mkdir()

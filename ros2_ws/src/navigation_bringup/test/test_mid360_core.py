@@ -1,7 +1,7 @@
 import math
 import unittest
 import numpy as np
-from navigation_bringup.mid360_core import (DeviceClock, MountConfig, OdomAnchor, VoxelMap, cloud_xyz,
+from navigation_bringup.mid360_core import (DeviceClock, MountConfig, OdomAnchor, VoxelMap, cloud_xyz, grid_files,
                                             invert, make_transform, matrix_to_quat, matrix_to_rpy,
                                             pack_pcd_header_check, pcd_bytes, quat_to_matrix,
                                             rpy_to_matrix, scan_ranges, stamp_from_seconds, xyz_payload)
@@ -103,6 +103,9 @@ class Anchor(unittest.TestCase):
         self.assertIsNone(a.update(1.1, lifted))
         self.assertEqual(a.fault, 'lio_nonplanar_pose')
         self.assertIsNone(a.update(1.2, imu_pose(m, 0, 0, 0)))
+        self.assertAlmostEqual(a.fault_pose['z_m'], .5)
+        self.assertAlmostEqual(a.fault_pose['stamp_s'], 1.1)
+        self.assertAlmostEqual(a.fault_pose['max_tilt_deg'], 6.)
         b = OdomAnchor(m)
         b.update(1., imu_pose(m, 0, 0, 0))
         self.assertIsNone(b.update(1.1, imu_pose(m, 1., 0, 0)))  # 10 m/s
@@ -179,6 +182,21 @@ class MapCloud(unittest.TestCase):
         v = VoxelMap(leaf_m=1., max_voxels=1)
         v.add([[0, 0, 0], [5, 5, 5]])
         self.assertEqual(len(v), 1)
+
+
+class GridFiles(unittest.TestCase):
+    def test_trinary_pgm_is_flipped_and_matches_map_saver(self):
+        # Row 0 is the bottom of the grid, the last row of the image.
+        pgm, yaml = grid_files(3, 2, .05, (-14.1, -5.8, 0.), [0, 100, -1, 25, 65, 50], 'room.pgm')
+        self.assertEqual(pgm, b'P5\n3 2\n255\n'+bytes([254, 0, 205, 254, 0, 205]))
+        self.assertEqual(yaml.decode(), 'image: room.pgm\nmode: trinary\nresolution: 0.05\n'
+                         'origin: [-14.1, -5.8, 0]\nnegate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n')
+        rows, _ = grid_files(1, 2, .05, (0., 0., 0.), [0, 100], 'a.pgm')
+        self.assertEqual(rows[-2:], bytes([0, 254]))
+
+    def test_size_mismatch_rejected(self):
+        with self.assertRaises(ValueError):
+            grid_files(3, 2, .05, (0., 0., 0.), [0], 'a.pgm')
 
 
 class Cloud(unittest.TestCase):

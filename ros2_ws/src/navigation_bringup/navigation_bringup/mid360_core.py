@@ -169,6 +169,7 @@ class OdomAnchor:
         self.reference = None
         self.min_dt = .05
         self.fault = ''
+        self.fault_pose = None
 
     def update(self, stamp_s, world_imu):
         if self.fault:
@@ -183,6 +184,9 @@ class OdomAnchor:
         x, y, z = odom_base[:3, 3]
         max_h, max_tilt, max_v, max_w = self.limits
         if abs(z) > max_h or abs(roll) > max_tilt or abs(pitch) > max_tilt:
+            self.fault_pose = dict(stamp_s=float(stamp_s), z_m=float(z),
+                                   roll_deg=math.degrees(roll), pitch_deg=math.degrees(pitch),
+                                   max_height_m=max_h, max_tilt_deg=math.degrees(max_tilt))
             self.fault = 'lio_nonplanar_pose'
             return None
         # Compare against a reference at least min_dt old: millimetre jitter between
@@ -280,6 +284,22 @@ def pcd_bytes(points):
               'TYPE F F F\nCOUNT 1 1 1\nWIDTH %d\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS %d\n'
               'DATA binary\n' % (len(pts), len(pts)))
     return header.encode('ascii')+pts.tobytes()
+
+
+def grid_files(width, height, resolution, origin, data, image):
+    """(pgm, yaml) bytes of an occupancy grid, as nav2 map_saver's trinary mode.
+
+    free_thresh is 0.196, not map_saver's 0.25: map_server reads the unknown gray 205 as
+    (255-205)/255 = 0.19608, which 0.25 would turn into free space.
+    """
+    grid = np.asarray(data, dtype=np.int8).reshape(height, width)
+    pixels = np.full(grid.shape, 205, np.uint8)
+    pixels[(grid >= 0) & (grid <= 25)] = 254
+    pixels[grid >= 65] = 0
+    yaml = ('image: %s\nmode: trinary\nresolution: %.6g\norigin: [%.6g, %.6g, %.6g]\nnegate: 0\n'
+            'occupied_thresh: 0.65\nfree_thresh: 0.196\n' % ((image, resolution)+tuple(origin)))
+    pgm = b'P5\n%d %d\n255\n' % (width, height)+pixels[::-1].tobytes()
+    return pgm, yaml.encode('utf-8')
 
 
 _DTYPES = {1: 'i1', 2: 'u1', 3: 'i2', 4: 'u2', 5: 'i4', 6: 'u4', 7: 'f4', 8: 'f8'}

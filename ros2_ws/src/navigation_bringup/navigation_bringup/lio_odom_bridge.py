@@ -90,7 +90,10 @@ class LioOdomBridge(Node):
         except ValueError:
             self.reason = 'invalid_lio_pose'
             return
+        previous_fault = self.anchor.fault
         pose = self.anchor.update(stamp, world_imu)
+        if not previous_fault and self.anchor.fault_pose is not None:
+            self.get_logger().error('lio_nonplanar_pose ' + json.dumps(self.anchor.fault_pose))
         if pose is None:
             self.reason = self.anchor.fault or 'stale_lio_sample'
             return
@@ -146,7 +149,7 @@ class LioOdomBridge(Node):
         age = time.monotonic()-self.published_at
         self.state_pub.publish(String(data=json.dumps(dict(
             ok=self.reason == 'ok' and age < .5, reason=self.reason, fault=self.anchor.fault,
-            clock_valid=self.clock.valid(), odom_age_s=None if not math.isfinite(age) else round(age, 3)))))
+            fault_pose=self.anchor.fault_pose, clock_valid=self.clock.valid(), odom_age_s=None if not math.isfinite(age) else round(age, 3)))))
 
 
 def main(args=None):

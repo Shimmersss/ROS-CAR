@@ -102,7 +102,8 @@ def run(directory):
         spin_for(.35)
         assert all(msg.twist.linear.x == 0. for msg in manual), 'A deflected stick must not start the car on handover'
         axes[1] = 0.
-        spin_for(.25)
+        buttons[7] = 0  # LB remains held after successful recovery
+        spin_for(.15)
         axes[1] = 1.
         spin_for(.35)
         assert any(msg.twist.linear.x > 0. for msg in manual)

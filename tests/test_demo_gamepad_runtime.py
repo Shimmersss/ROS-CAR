@@ -114,6 +114,14 @@ def arm():
     press(LB); press(LB, START); press(LB)
     until(lambda: manager.mode == 'ROS_CONTROL' and manager.phase == 'ACTIVE')
     until(lambda: guard.authority.state == 'ARMED_MANUAL')
+    press(LB)  # LB stays held through takeover, with no release or timed dwell.
+    press(LB, linear=.8)
+    until(lambda: vel and vel[-1].linear.x > .03)
+    press()
+    until(lambda: vel[-1].linear.x == 0.)
+    press(LB, linear=-1.)
+    assert all(m.linear.x == 0. for m in vel[-3:]), 'do not inherit throttle on LB press'
+    press(LB)
 
 
 try:
@@ -188,10 +196,10 @@ try:
     until(lambda: guard.authority.state == 'ESTOP')
     press(LB); press(LB, START); press()
     time.sleep(1.); assert guard.authority.state == 'ESTOP' and not guard.authority.armed
-    # Gamepad reset: a short LB+A is ignored; a 2 s hold with centered sticks only disarms.
-    press(LB); press(LB, A); press(LB); press()
-    time.sleep(.5); assert guard.authority.state == 'ESTOP', 'a short LB+A must not reset'
-    press(LB); pad_state['buttons'][A] = 1
+    # Gamepad reset: A alone is ignored; one LB+A press only disarms (no hold time, 2026-12-14).
+    press(A); press()
+    time.sleep(.5); assert guard.authority.state == 'ESTOP', 'A without LB must not reset'
+    press(LB); press(LB, A)
     until(lambda: guard.authority.state == 'DISARMED', 4.)
     assert guard.authority.reason == 'estop_reset_disarmed' and not guard.authority.armed
     assert manager.mode == 'IDLE' and producers() == 0
@@ -202,7 +210,7 @@ try:
     until(lambda: manager.phase == 'IDLE' and guard.authority.state == 'DISARMED')
     print('PASS: deadman/centered arming, Ackermann-bounded drive, release brakes, B stop, '
           'joy loss stop, external stop releases producer, clock rollback latches a zero-output fault, '
-          'BACK latches ESTOP, held LB+A resets it to DISARMED without arming')
+          'BACK latches ESTOP, one LB+A press resets it to DISARMED without arming')
 finally:
     stop_flag.set()
     joy_thread.join()

@@ -36,11 +36,15 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   this->declare_parameter("global_leaf_size", 0.25);
   this->declare_parameter("registered_leaf_size", 0.25);
   this->declare_parameter("max_dist_sq", 1.0);
+  const auto odom_topic = this->declare_parameter<std::string>("correction_odom_topic", "");
+  max_iterations_ = this->declare_parameter("max_iterations", 10);
+  tracking_dist_sq_ = this->declare_parameter("tracking_dist_sq", 0.0);
   min_inliers_ = this->declare_parameter("min_inliers", 50);
   min_inlier_ratio_ = this->declare_parameter("min_inlier_ratio", 0.35);
   max_mean_error_ = this->declare_parameter("max_mean_error", 0.25);
   max_result_age_s_ = this->declare_parameter("max_result_age_s", 1.25);
-  if (min_inliers_ <= 0 || !std::isfinite(min_inlier_ratio_) ||
+  if (!std::isfinite(tracking_dist_sq_) || tracking_dist_sq_ < 0.0 ||
+    max_iterations_ <= 0 || max_iterations_ > 50 || min_inliers_ <= 0 || !std::isfinite(min_inlier_ratio_) ||
     min_inlier_ratio_ <= 0.0 || min_inlier_ratio_ > 1.0 ||
     !std::isfinite(max_mean_error_) || max_mean_error_ <= 0.0 ||
     !std::isfinite(max_result_age_s_) || max_result_age_s_ <= 0.0)
@@ -111,6 +115,11 @@ SmallGicpRelocalizationNode::SmallGicpRelocalizationNode(const rclcpp::NodeOptio
   initial_pose_sub_ = this->create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
     "initialpose", 10,
     std::bind(&SmallGicpRelocalizationNode::initialPoseCallback, this, std::placeholders::_1));
+
+  if (!odom_topic.empty()) {
+    odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
+      odom_topic, 1, std::bind(&SmallGicpRelocalizationNode::onOdometry, this, std::placeholders::_1));
+  }
 
   register_timer_ = this->create_wall_timer(
     std::chrono::milliseconds(500),  // 2 Hz
@@ -202,18 +211,25 @@ void SmallGicpRelocalizationNode::performRegistration()
 
   small_gicp::estimate_covariances_omp(*source_, num_neighbors_, num_threads_);
 
-  source_tree_ = std::make_shared<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>>(
-    source_, small_gicp::KdTreeBuilderOMP(num_threads_));
-
-  if (!source_ || !source_tree_) {
-    return;
-  }
-
+  // align() searches target_tree_ only. estimate_covariances_omp already
+  // builds its own neighborhood index for the source.
   register_->reduction.num_threads = num_threads_;
-  register_->rejector.max_dist_sq = max_dist_sq_;
-  register_->optimizer.max_iterations = 10;
+  // LIO has already compensated vehicle motion in the odom frame. Only
+  // tighten correspondences while tracking a fresh, verified correction.
+  const bool tracking = tracking_dist_sq_ > 0.0 && tracking_dist_sq_ < max_dist_sq_ && validResult();
+  register_->rejector.max_dist_sq = tracking ? tracking_dist_sq_ : max_dist_sq_;
+  register_->optimizer.max_iterations = max_iterations_;
 
   auto result = register_->align(*target_, *source_, *target_tree_, previous_result_t_);
+
+  if (tracking && !result.converged && result.T_target_source.matrix().allFinite() &&
+    result.num_inliers >= static_cast<size_t>(min_inliers_) && validResult())
+  {
+    // One bounded retry on the same cloud, from the last verified seed.
+    // Exclude more distant pairs that can alternate between adjacent surfaces.
+    register_->rejector.max_dist_sq = tracking_dist_sq_ * (4.0 / 9.0);
+    result = register_->align(*target_, *source_, *target_tree_, previous_result_t_);
+  }
 
   const double inlier_ratio = static_cast<double>(result.num_inliers) / source_->size();
   const double mean_error = result.num_inliers ? result.error / result.num_inliers : INFINITY;
@@ -223,8 +239,8 @@ void SmallGicpRelocalizationNode::performRegistration()
   {
     invalidateResult();
     RCLCPP_WARN(
-      this->get_logger(), "GICP rejected: converged=%d, inliers=%zu, ratio=%.3f, mean error=%.3f",
-      result.converged, result.num_inliers, inlier_ratio, mean_error);
+      this->get_logger(), "GICP rejected: converged=%d, iterations=%d, inliers=%zu, ratio=%.3f, mean error=%.3f",
+      result.converged, static_cast<int>(result.iterations + 1), result.num_inliers, inlier_ratio, mean_error);
     return;
   }
 
@@ -241,16 +257,24 @@ void SmallGicpRelocalizationNode::invalidateResult()
   health_pub_->publish(status);
 }
 
-void SmallGicpRelocalizationNode::publishTransform()
+bool SmallGicpRelocalizationNode::validResult()
 {
   if (accepted_scan_time_.nanoseconds() == 0) {
-    return;
+    return false;
   }
   const double age = (this->now() - accepted_scan_time_).seconds();
   const double steady_age =
     std::chrono::duration<double>(std::chrono::steady_clock::now() - accepted_scan_received_).count();
   if (age < 0.0 || age > max_result_age_s_ || steady_age > max_result_age_s_) {
     invalidateResult();
+    return false;
+  }
+  return true;
+}
+
+void SmallGicpRelocalizationNode::publishTransform()
+{
+  if (!validResult()) {
     return;
   }
 
@@ -259,10 +283,31 @@ void SmallGicpRelocalizationNode::publishTransform()
   status.stamp = accepted_scan_time_;
   health_pub_->publish(status);
 
+  if (!odom_sub_) {
+    sendCorrection(last_scan_time_ + rclcpp::Duration::from_seconds(0.1));
+  }
+}
+
+void SmallGicpRelocalizationNode::onOdometry(nav_msgs::msg::Odometry::ConstSharedPtr msg)
+{
+  // Apply the accepted rigid map correction at the exact odom->base sample.
+  // This does not advance the independently checked registration evidence.
+  const rclcpp::Time stamp(msg->header.stamp);
+  const double age = (this->now() - stamp).seconds();
+  if (msg->header.frame_id != odom_frame_ || msg->child_frame_id != robot_base_frame_ ||
+    stamp <= last_correction_ || stamp < accepted_scan_time_ ||
+    age < 0.0 || age > 0.5 || !validResult())
+  {
+    return;
+  }
+  last_correction_ = stamp;
+  sendCorrection(stamp);
+}
+
+void SmallGicpRelocalizationNode::sendCorrection(const rclcpp::Time & stamp)
+{
   geometry_msgs::msg::TransformStamped transform_stamped;
-  // TF serves current odometry while the accepted registration is valid.
-  // Health carries the evidence timestamp separately and never refreshes it.
-  transform_stamped.header.stamp = last_scan_time_ + rclcpp::Duration::from_seconds(0.1);
+  transform_stamped.header.stamp = stamp;
   transform_stamped.header.frame_id = map_frame_;
   transform_stamped.child_frame_id = odom_frame_;
 

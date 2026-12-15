@@ -4,6 +4,7 @@ Run in a Humble overlay that built navigation_bringup and motion_guard. Checks t
 estimate configs pass the launch-time validation and that runtime_gateway reroutes the
 velocity adapter and gates the goal navigator."""
 import importlib.util
+from tempfile import TemporaryDirectory
 from pathlib import Path
 import yaml
 from ament_index_python.packages import get_package_share_directory
@@ -47,11 +48,55 @@ def nav2_config(nodes):
 estimate = dict(task='goal', mode='mapping', mid360_config=str(share/'config/mid360_estimate.yaml'),
                 safety_config=str(share/'config/safety_estimate.yaml'), rectangular_footprint='true')
 nodes = evaluate(**estimate, runtime_gateway='true')
+assert 'command_loss_s' not in params(nodes, 'velocity_adapter')
+assert params(nodes, 'goal_navigator')['accept_clicked_point'] is False
+with TemporaryDirectory() as tmp:
+    cloud = Path(tmp)/'test.pcd'
+    cloud.touch()
+    profile = Path(tmp)/'profile.yaml'
+    cfg = yaml.safe_load(Path(estimate['safety_config']).read_text())
+    for timeout, expected in ((.2, .2), (.5, .5), (.7, .5)):
+        cfg['/**']['ros__parameters'].update(request_timeout_s=timeout, reaction_s=1.5)
+        profile.write_text(yaml.safe_dump(cfg))
+        scoped = dict(estimate, mode='localization', map=str(profile), cloud_map=str(cloud),
+                      safety_config=str(profile))
+        trial = evaluate(**scoped, runtime_gateway='true', with_guard='false')
+        assert params(trial, 'velocity_adapter')['command_loss_s'] == expected
+        assert params(trial, 'goal_navigator')['accept_clicked_point'] is True
+        registration = params(trial, 'small_gicp_relocalization_node')
+        assert registration['correction_odom_topic'] == params(trial, 'goal_navigator')['odom_topic']
+        assert registration['tracking_dist_sq'] == 0.0225 and registration['max_dist_sq'] == 1.0
+        assert registration['max_iterations'] == 20 and registration['max_result_age_s'] == 1.25
+        assert params(evaluate(**scoped), 'goal_navigator')['accept_clicked_point'] is False
+        assert 'command_loss_s' not in params(evaluate(**scoped), 'velocity_adapter')
+    # Synthetic launch configuration only. The field profile stays unchanged.
+    opts = dict(scoped, runtime_gateway='true', with_guard='false', nav_gears='true',
+                directional_clearance='true', nav_speed_mps='0.10')
+    for maximum, confirmed in ((.12, True), (.5, True), (.52, False)):
+        cfg['/**']['ros__parameters'].update(max_linear_mps=maximum, stopping_model_confirmed=confirmed)
+        profile.write_text(yaml.safe_dump(cfg))
+        try:
+            evaluate(**opts)
+            raise AssertionError('insufficient or unconfirmed gear profile was accepted')
+        except ValueError:
+            pass
+    cfg['/**']['ros__parameters']['stopping_model_confirmed'] = True
+    profile.write_text(yaml.safe_dump(cfg))
+    geared = evaluate(**opts)
+    assert params(geared, 'velocity_adapter')['nav_gears'] is True
+    control = nav2_config(geared)['controller_server']['ros__parameters']
+    assert control['speed_limit_topic'] == '/navigation/speed_limit'
+    assert control['FollowPath']['desired_linear_vel'] == .5
+    assert control['FollowPath']['min_approach_linear_velocity'] == .08
 guard_overrides = params(nodes, 'guard')
 assert guard_overrides['radar_required'] and guard_overrides['scan_frame'] == 'mid360_scan'
 assert params(nodes, 'velocity_adapter')['output_topic'] == '/navigation/cmd_vel_request'
 assert params(nodes, 'goal_navigator')['runtime_state_topic'] == '/robot/state'
+assert params(nodes, 'goal_navigator')['odom_topic'] == '/navigation/lio_odom'
+assert params(nodes, 'goal_navigator')['odom_timeout_s'] == 1.0
 nodes = evaluate(**estimate)
+assert params(nodes, 'guard')['resume_on_clear'] is False and params(nodes, 'goal_navigator')['blocked_wait_s'] == 0.
+assert (params(nodes, 'mid360_scan')['body_length_m'], params(nodes, 'mid360_scan')['body_width_m']) == (.5, .5)
 assert params(nodes, 'velocity_adapter')['output_topic'] == '/chassis/cmd_vel'
 assert 'runtime_state_topic' not in params(nodes, 'goal_navigator')
 config = nav2_config(nodes)
@@ -89,6 +134,30 @@ for overrides in ({'lidar': 'n10p'}, {'guard_scan_required': 'false'}, {'with_gu
     except ValueError:
         pass
 
+# Goal navigation on a saved map: URDF body, slow cruise, pause-and-resume.
+urdf = {**estimate, 'safety_config': str(share/'config/safety_urdf.yaml')}
+close = evaluate(**urdf, directional_clearance='true', nav_speed_mps='0.10', resume_on_clear='true',
+                 blocked_wait_s='120.0')
+config = nav2_config(close)
+follow_path = config['controller_server']['ros__parameters']['FollowPath']
+assert follow_path['desired_linear_vel'] == .1 and follow_path['min_approach_linear_velocity'] == .08
+assert params(close, 'guard')['resume_on_clear'] is True
+assert params(close, 'goal_navigator')['blocked_wait_s'] == 120.
+assert 'resume_wait_s' not in params(close, 'goal_navigator')
+scan_body = params(close, 'mid360_scan')
+assert (scan_body['body_length_m'], scan_body['body_width_m']) == (.34, .22)
+for costmap in ('local_costmap', 'global_costmap'):
+    c = config[costmap][costmap]['ros__parameters']
+    assert c['obstacle_layer']['scan']['inf_is_valid'] is True
+    x, y = yaml.safe_load(c['footprint'])[0]
+    assert .2 < x < .25 and .15 < y < .2, (x, y)
+for overrides in ({'nav_speed_mps': '0.2'}, {'resume_on_clear': 'true', 'lidar': 'n10p'}):
+    try:
+        evaluate(**{**urdf, **overrides})
+        raise AssertionError(f'invalid close-quarters configuration accepted: {overrides}')
+    except ValueError:
+        pass
+
 split = evaluate(**estimate, runtime_gateway='true', with_guard='false')
 assert all(getattr(node, 'node_executable', None) != 'guard' for node in split)
 assert params(split, 'velocity_adapter')['output_topic'] == '/navigation/cmd_vel_request'
@@ -101,7 +170,8 @@ context = LaunchContext()
 context.launch_configurations.update(safety_config=estimate['safety_config'],
                                      motion_enabled='false', emergency_kws_required='true',
                                      directional_clearance='false', ignore_near_returns='false',
-                                     ignore_scan_age='false', ignore_scan_timeout='false')
+                                     ignore_scan_age='false', ignore_scan_timeout='false',
+                                     resume_on_clear='false')
 standalone = params(guard_launch.start(context), 'guard')
 for key in ('ignore_near_returns', 'ignore_scan_age', 'ignore_scan_timeout'):
     assert standalone.pop(key) is False

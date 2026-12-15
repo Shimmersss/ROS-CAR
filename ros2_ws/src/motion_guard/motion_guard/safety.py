@@ -5,6 +5,12 @@ import math
 STATIONARY_LINEAR_MPS = .005
 STATIONARY_YAW_RPS = .03
 SOFT_STOPS = frozenset(('requested_direction_blocked', 'direction_change_wait'))
+OBSTACLE_STOPS = frozenset(('obstacle_in_stopping_envelope', 'requested_direction_blocked'))
+
+
+def obstacle_pause(enabled, armed_external, ready, reason):
+    """Suppress only obstacle faults while blocked. No state survives a clear check."""
+    return enabled and armed_external and not ready and reason in OBSTACLE_STOPS
 
 
 @dataclass(frozen=True)

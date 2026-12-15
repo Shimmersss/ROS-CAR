@@ -236,6 +236,18 @@
       "date": "2026-12-02",
       "sha256": "2359eda574a265037ecb10476e107227cb5db342dc19758f59acd1727b68f671",
       "reason": "增加默认关闭的串口速度帧诊断，完整写入后记录时间戳及实际编码值。"
+    },
+    {
+      "path": "serial/src/impl/unix.cc",
+      "date": "2026-12-14",
+      "sha256": "00d8362124b9b32a6af16f9a4c549d1c5389a1032dded55f4908bfa319efd244",
+      "reason": "底盘串口在配置前对真实设备加非阻塞独占锁，Linux 使用 TIOCEXCL 拒绝后续打开；获取失败即退出。"
+    },
+    {
+      "path": "turn_on_wheeltec_robot/src/wheeltec_robot.cpp",
+      "date": "2026-12-14",
+      "sha256": "2c1cdc18d06f3c833b430d1713981fbb5cd02531e20c0c2562c312f6926c5dd4",
+      "reason": "整车启动器运动关闭时不订阅速度，保留零帧看门狗。串口读取后检查退出状态，避免 ROS 关闭后继续 spin。"
     }
   ]
 }

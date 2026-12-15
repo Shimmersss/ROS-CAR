@@ -8,7 +8,9 @@ case "${1:-}" in
     export WITH_CAPTURE_TASKS=false WITH_TONGUE_MODE=false WITH_RADAR=false
     export FOLLOW_AUTO_ARM=false FOLLOW_TARGET_AUTO_RECOVER=false MOTION_ENABLED=false
     exec bash "$ROOT/scripts/start_c.sh" ;;
-  NAVIGATION)
+  NAVIGATION|MAPPING)
+    # Only override the child process. Never change the selected map in robot.env.
+    if [[ "$1" == MAPPING ]]; then unset NAV_MAP NAV_CLOUD_MAP; fi
     if [[ -n "${DEMO_MOTION_FASTDDS_PROFILE:-}" ]]; then
       [[ -r "$DEMO_MOTION_FASTDDS_PROFILE" ]] || { echo 'Cannot read DEMO_MOTION_FASTDDS_PROFILE' >&2; exit 2; }
       export FASTRTPS_DEFAULT_PROFILES_FILE="$DEMO_MOTION_FASTDDS_PROFILE"
@@ -24,7 +26,9 @@ case "${1:-}" in
     if [[ -n "${NAV_MAP:-}${NAV_CLOUD_MAP:-}" ]]; then
       : "${NAV_MAP:?Require NAV_MAP and NAV_CLOUD_MAP together}"
       : "${NAV_CLOUD_MAP:?Require NAV_MAP and NAV_CLOUD_MAP together}"
-      args+=(mode:=localization "map:=$NAV_MAP" "cloud_map:=$NAV_CLOUD_MAP")
+      args+=(mode:=localization "map:=$NAV_MAP" "cloud_map:=$NAV_CLOUD_MAP"
+             "nav_gears:=${NAV_SPEED_GEARS:-false}" "nav_speed_mps:=${NAV_SPEED_MPS:-0.0}" "resume_on_clear:=${NAV_RESUME_ON_CLEAR:-false}"
+             "blocked_wait_s:=${NAV_BLOCKED_WAIT_S:-0.0}")
     else
       args+=(mode:=mapping "check_lio_pose_jump:=${NAV_MAPPING_CHECK_LIO_POSE_JUMP:-true}")
     fi

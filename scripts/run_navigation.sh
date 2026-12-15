@@ -17,6 +17,11 @@ if [[ -f "$ROOT/ros2_ws/mid360_install/setup.bash" ]]; then
   # shellcheck disable=SC1091
   source "$ROOT/ros2_ws/mid360_install/setup.bash"
 fi
+# A board with a shared MID360 install can override only the registration node.
+if [[ -f "$ROOT/ros2_ws/gicp_install/local_setup.bash" ]]; then
+  # shellcheck disable=SC1091
+  source "$ROOT/ros2_ws/gicp_install/local_setup.bash"
+fi
 set -u
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-182}"
 exec ros2 launch navigation_bringup navigation.launch.py "$@"

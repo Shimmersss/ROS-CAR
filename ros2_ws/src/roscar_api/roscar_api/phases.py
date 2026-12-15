@@ -119,6 +119,15 @@ def failure_reason(detail, estop=False):
     return '请检查'
 
 
+def map_save_text(result):
+    """Outcome of a gamepad map save (/gamepad/map_save)."""
+    if result.get('ok') is True:
+        return '地图已保存'
+    if result.get('message') == 'unavailable':
+        return '没有在建图，无法保存'
+    return '地图保存失败'
+
+
 class RuntimeTransitions:
     """One announcement per runtime switch outcome; observation only, never motion."""
     def __init__(self):
@@ -143,6 +152,19 @@ class RuntimeTransitions:
                 return None
             self.reported = True
             return '运动保护异常，已停车，请检查'
+        if phase == 'MAPPING':
+            self.active = None
+            return '正在启动新建图，请保持小车静止'
+        if phase == 'IDLE' and detail.startswith('mapping_') and not estop:
+            self.active = None
+            return '建图已就绪，等待手柄接管' if detail == 'mapping_ok' else '建图启动失败'
+        if phase == 'RELOCALIZING':
+            self.active = None
+            return '正在重新定位，请保持小车静止'
+        if phase == 'IDLE' and detail.startswith('relocalization_') and not estop:
+            self.active = None
+            return ('定位成功，等待导航授权' if detail == 'relocalization_ok'
+                    else '定位失败，请检查地图和小车位置')
         if phase == 'STARTING':
             if self.target == mode:
                 return None

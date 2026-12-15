@@ -111,6 +111,56 @@ def trial(concurrent):
             guard.destroy_node(); sender.destroy_node()
 
 
+def invalid_request_during_check():
+    with tempfile.TemporaryDirectory() as temp:
+        guard = MotionGuard(parameter_overrides=[Parameter(k, value=v) for k, v in dict(
+            motion_enabled=True, radar_required=False, geometry_confirmed=True, mount_calibrated=True,
+            stopping_model_confirmed=True, emergency_kws_required=False, request_timeout_s=.5,
+            estop_latch_path=str(Path(temp)/'estop.json')).items()])
+        try:
+            guard.authority.select_mode('EXTERNAL')
+            guard.clear_requests()
+            guard.count_publishers = lambda _: 1
+            out = []
+            guard.publish = lambda v, w: out.append((v, w))
+            def command(v):
+                msg = TwistStamped()
+                msg.header.frame_id = 'base_link'
+                msg.header.stamp = guard.get_clock().now().to_msg()
+                msg.twist.linear.x = v
+                return msg
+            guard.on_external(command(0.))
+            assert guard._arm(AuthorizeMotion.Response()).success
+            guard.on_external(command(.1))
+            guard.tick()
+            assert out[-1] == (.1, 0.)
+            guard.on_request(TwistStamped())  # wrong source
+            assert guard.authority.armed and out[-1] == (.1, 0.)
+            checked = guard.check
+            def racing_check():
+                snapshot = checked()
+                assert snapshot[0] and snapshot[2] == .1
+                worker = threading.Thread(target=guard.on_external, args=(TwistStamped(),))
+                worker.start()
+                worker.join(timeout=1.)
+                assert not worker.is_alive()
+                assert guard.request is None and out[-1] == (0., 0.)
+                assert guard.authority.reason == 'request_timestamp'
+                guard.on_external(command(.1))
+                return snapshot
+            guard.check = racing_check
+            guard.tick()
+            guard.check = checked
+            guard.tick()
+            assert guard.authority.state == 'FAULT'
+            assert out[1:] and all(v == (0., 0.) for v in out[1:])
+            guard.authority.estop()
+            guard.on_external(TwistStamped())
+            assert guard.authority.state == 'ESTOP'
+        finally:
+            guard.destroy_node()
+
+
 # Guard and producer share one process. The Colima VM wall clock steps back
 # ~0.2 s every few seconds; a 200 ms request watchdog then correctly sees
 # producer stamps in its future (request_timestamp) or rejects requests stamped
@@ -119,6 +169,7 @@ def trial(concurrent):
 with patch.object(Node, 'get_clock', return_value=Clock(clock_type=ClockType.STEADY_TIME)):
     rclpy.init()
     try:
+        invalid_request_during_check()
         trial(False)
         trial(True)
         print('PASS: serialized executor reproduces false request timeout; concurrent input survives 270ms check; true request loss still latches; all final velocities zero')

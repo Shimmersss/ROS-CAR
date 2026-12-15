@@ -1187,15 +1187,15 @@
     },
     {
       "path": "small_gicp_relocalization/src/small_gicp_relocalization.cpp",
-      "change": "Validate map and odom-frame sensor input; gate accepted GICP results by convergence, inlier count and ratio, residual, and age. Invalidate on failure, dropout, or reseed; publish independent evidence time for navigation."
+      "change": "Validate map and odom-frame sensor input; gate accepted GICP results by convergence, inlier count and ratio, residual, and age. Invalidate on failure, dropout, or reseed; publish independent evidence time for navigation. Support bounded iterations, tighter correspondences during verified tracking, one same-cloud refinement on non-convergence and LIO-stamped corrections without building an unused source index."
     },
     {
       "path": "small_gicp_relocalization/include/small_gicp_relocalization/small_gicp_relocalization.hpp",
-      "change": "Store quality limits, accepted observation times and localization health publisher."
+      "change": "Store quality limits, accepted observation times and localization health publisher. Track correction odometry and its timestamp."
     },
     {
       "path": "small_gicp_relocalization/package.xml",
-      "change": "Declare the std_msgs dependency for localization health."
+      "change": "Declare the std_msgs dependency for localization health and nav_msgs for LIO odometry."
     }
   ]
 }

@@ -24,10 +24,15 @@ class GamepadConfig:
     estop_button: int = 6
     follow_button: int = -1  # -1 disables; deadman+button asks the runtime for FOLLOW
     navigation_button: int = -1  # -1 disables; deadman+button asks the runtime for NAVIGATION
-    # -1 disables. Holding deadman+button with centered sticks for reset_hold_s of continuous
-    # /joy resets a latched ESTOP/FAULT (user request 2026-12-04). Reset only disarms.
+    # -1 disables. Pressing this button with deadman held resets a latched ESTOP/FAULT
+    # (user request 2026-12-04; hold time and centered sticks dropped 2026-12-14). Reset only disarms.
     reset_button: int = -1
-    reset_hold_s: float = 2.0
+    # -1 disables. Holding deadman + this axis (D-pad up or down) with centered sticks asks to
+    # save the map (user request 2026-12-11). A pad without the axis keeps driving normally.
+    map_action_axis: int = -1  # Xbox hat X, positive = left
+    save_map_axis: int = -1
+    save_map_hold_s: float = 1.0
+    nav_gears: bool = False
     high_gear_enabled: bool = False
     gear_button: int = 5  # RB toggles the gear, with LB held and both sticks centered
     max_linear_mps: float = 0.15
@@ -46,11 +51,16 @@ class GamepadConfig:
                 raise ValueError(name + ' must be a valid index')
         if self.axis_linear == self.axis_angular:
             raise ValueError('Linear and angular axes must differ')
+        if self.map_action_axis >= 0 and self.map_action_axis in (
+                self.axis_linear, self.axis_angular, self.save_map_axis):
+            raise ValueError('map_action_axis conflicts with another axis')
+        if self.save_map_axis >= 0 and self.save_map_axis in (self.axis_linear, self.axis_angular):
+            raise ValueError('save_map_axis must not be a driving axis')
         buttons = [self.deadman_button, self.arm_button, self.stop_button, self.estop_button]
         for optional in (self.follow_button, self.navigation_button, self.reset_button):
             if optional >= 0:
                 buttons.append(optional)
-        if self.high_gear_enabled:
+        if self.high_gear_enabled or self.nav_gears:
             if self.gear_button < 0:
                 raise ValueError('gear_button must be a valid index')
             buttons.append(self.gear_button)
@@ -59,7 +69,7 @@ class GamepadConfig:
         values = [self.deadzone, self.max_linear_mps, self.max_reverse_mps,
                   self.high_linear_mps, self.high_reverse_mps, self.max_angular_rps,
                   self.min_turn_radius_m, self.linear_accel_mps2, self.angular_accel_rps2, self.joy_timeout_s,
-                  self.reset_hold_s]
+                  self.save_map_hold_s]
         if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
             raise ValueError('Gamepad limits must be finite numbers')
         if not 0 <= self.deadzone < 0.5:
@@ -77,8 +87,8 @@ class GamepadConfig:
             raise ValueError('Acceleration limits must be positive')
         if not 0.1 <= self.joy_timeout_s <= 1.0:
             raise ValueError('joy_timeout_s must be within [0.1, 1.0] seconds')
-        if not 1.0 <= self.reset_hold_s <= 5.0:
-            raise ValueError('reset_hold_s must be within [1, 5] seconds')
+        if not 0.5 <= self.save_map_hold_s <= 5.0:
+            raise ValueError('save_map_hold_s must be within [0.5, 5] seconds')
         return self
 
     @classmethod
@@ -119,8 +129,10 @@ class TeleopLogic:
         self.previous = set()
         self.output = (0., 0.)
         self.output_at = None
-        self.reset_since = None  # start of the current continuous reset hold
-        self.reset_sent = False  # one RESET per hold; release to send another
+        self.hat_since, self.hat_neutral = None, False
+        self.save_since = None
+        self.save_sent = False
+        self.save_released = False  # the axis counts only after it was seen at rest once
 
     def _pressed(self, index):
         return 0 <= index < len(self.buttons) and self.buttons[index] == 1
@@ -132,15 +144,18 @@ class TeleopLogic:
         needed_axes = max(cfg.axis_linear, cfg.axis_angular)
         needed_buttons = max(cfg.deadman_button, cfg.arm_button, cfg.stop_button,
                              cfg.estop_button, cfg.follow_button, cfg.navigation_button, cfg.reset_button,
-                             cfg.gear_button if cfg.high_gear_enabled else -1)
+                             cfg.gear_button if cfg.high_gear_enabled or cfg.nav_gears else -1)
         self.valid = (len(axes) > needed_axes and len(buttons) > needed_buttons
-                      and all(math.isfinite(a) for a in axes))
+                      and all(math.isfinite(a) and abs(a) <= 1.001 for a in axes)
+                      and all(b in (0, 1) for b in buttons))
         gap = now - self.joy_at
         self.joy_at = now
+        if not self.valid or gap > cfg.joy_timeout_s:
+            self.hat_since, self.hat_neutral = None, False
         if not self.valid:
             self.axes, self.buttons = (), ()
             self.previous = set()
-            self.reset_since, self.reset_sent = None, False
+            self.save_since, self.save_sent = None, False
             return []
         self.axes, self.buttons = axes, buttons
         pressed = {i for i, b in enumerate(buttons) if b == 1}
@@ -148,44 +163,71 @@ class TeleopLogic:
         rising = {i for i in pressed - self.previous if i in self.released}
         self.previous = pressed
         events = []
+        hat = axes[cfg.map_action_axis] if 0 <= cfg.map_action_axis < len(axes) else None
+        if hat is None or abs(hat) <= .5:
+            self.hat_since, self.hat_neutral = None, hat is not None
+        else:
+            self.save_since = None
+            diagonal = 0 <= cfg.save_map_axis < len(axes) and abs(axes[cfg.save_map_axis]) > .5
+            if pressed != {cfg.deadman_button} or diagonal or not self.sticks_centered():
+                self.hat_since = None
+            elif self.hat_neutral:
+                direction = 'RELOCALIZE' if hat > .5 else 'NEW_MAP'
+                if self.hat_since is None or self.hat_since[0] != direction:
+                    self.hat_since = direction, now
+                elif now-self.hat_since[1] >= 1.:
+                    self.hat_neutral, self.hat_since = False, None
+                    return [direction]
+            # Never combine a localization gesture with reset, arm or map save.
+            return [label for button, label in ((cfg.estop_button, 'ESTOP'), (cfg.stop_button, 'STOP'))
+                    if button in rising]
         if cfg.estop_button in rising:
             events.append('ESTOP')
         if cfg.stop_button in rising:
             events.append('STOP')
         deadman = cfg.deadman_button in pressed
-        if deadman and cfg.arm_button in rising and self.sticks_centered():
+        if deadman and cfg.arm_button in rising and self.throttle_idle():
             events.append('ARM')
         if deadman and cfg.follow_button >= 0 and cfg.follow_button in rising:
             events.append('FOLLOW')
         if deadman and cfg.navigation_button >= 0 and cfg.navigation_button in rising:
             events.append('NAVIGATION')
-        if not events and deadman and cfg.high_gear_enabled and cfg.gear_button in rising and self.sticks_centered():
+        if (not events and (cfg.high_gear_enabled or cfg.nav_gears)
+                and pressed == {cfg.deadman_button, cfg.gear_button} and cfg.gear_button in rising
+                and self.sticks_centered() and not (0 <= cfg.save_map_axis < len(axes)
+                                                   and abs(axes[cfg.save_map_axis]) > .5)):
             events.append('GEAR')
         if 'ESTOP' in events or 'STOP' in events:
-            self.reset_since = None  # a stop restarts any reset hold
+            self.save_since = None  # a stop restarts the map-save hold
             return [e for e in events if e in ('ESTOP', 'STOP')]
-        if self.reset_held(pressed, deadman, now, gap):
-            events.append('RESET')
+        if deadman and cfg.reset_button >= 0 and cfg.reset_button in rising:
+            events.append('RESET')  # one press, any stick position: reset never arms
+        if self.save_held(pressed == {cfg.deadman_button}, now, gap):
+            events.append('SAVE_MAP')
         return events
 
-    def reset_held(self, pressed, deadman, now, gap):
-        """True once per continuous deadman+reset hold of reset_hold_s with centered sticks."""
+    def save_held(self, deadman, now, gap):
+        """True once per continuous deadman + D-pad hold of save_map_hold_s."""
         cfg = self.cfg
-        holding = (cfg.reset_button >= 0 and deadman and cfg.reset_button in pressed
-                   and cfg.reset_button in self.released and self.sticks_centered())
-        if not holding:
-            self.reset_since, self.reset_sent = None, False
+        deflected = 0 <= cfg.save_map_axis < len(self.axes) and abs(self.axes[cfg.save_map_axis]) > .5
+        if not deflected:
+            self.save_released = True
+        if not (deflected and self.save_released and deadman and self.sticks_centered()):
+            self.save_since, self.save_sent = None, False
             return False
-        if self.reset_since is None or gap > cfg.joy_timeout_s:
-            self.reset_since = now  # a /joy gap restarts the hold
+        if self.save_since is None or gap > cfg.joy_timeout_s:
+            self.save_since = now
             return False
-        if self.reset_sent or now - self.reset_since < cfg.reset_hold_s:
+        if self.save_sent or now - self.save_since < cfg.save_map_hold_s:
             return False
-        self.reset_sent = True
+        self.save_sent = True
         return True
 
+    def throttle_idle(self):
+        return self.valid and shape(self.axes[self.cfg.axis_linear], self.cfg.deadzone) == 0
+
     def sticks_centered(self):
-        return (shape(self.axes[self.cfg.axis_linear], self.cfg.deadzone) == 0
+        return (self.throttle_idle()
                 and shape(self.axes[self.cfg.axis_angular], self.cfg.deadzone) == 0)
 
     def fresh(self, now):

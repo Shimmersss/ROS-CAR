@@ -14,6 +14,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from motion_guard.safety import SafetyConfig, directional_bounds
 from navigation_bringup import mid360_launch
+from navigation_bringup.speed_gears import SPEEDS, check_profile
 from navigation_bringup.guard_profile import guard_parameters, read_safety
 
 LIO_ODOM='/navigation/lio_odom'
@@ -43,6 +44,23 @@ def start(context):
     if not math.isfinite(turn_radius) or not .1<=turn_radius<=5.:
         raise ValueError('min_turn_radius_m must be within [0.1, 5] m for the car-like chassis')
     safety=read_safety(get('safety_config'))
+    nav_speed=float(get('nav_speed_mps')) or float(safety['max_linear_mps'])
+    gears = get('nav_gears') == 'true'
+    if gears:
+        if not (mid360 and task == 'goal' and get('mode') == 'localization'
+                and get('runtime_gateway') == 'true' and directional):
+            raise ValueError('Navigation gears require saved-map MID360 goals and directional clearance')
+        check_profile(safety)
+        nav_speed = SPEEDS[-1]  # controller ceiling; adapter enforces the active gear
+    resume_on_clear=get('resume_on_clear') == 'true';blocked_wait=float(get('blocked_wait_s'))
+    if not math.isfinite(nav_speed) or not 0.<nav_speed<=float(safety['max_linear_mps']):
+        raise ValueError('nav_speed_mps must not exceed the guard max_linear_mps')
+    if resume_on_clear and (not mid360 or task!='goal'):
+        raise ValueError('resume_on_clear requires MID360 goal navigation')
+    if mid360:
+        # Returns hidden from Nav2 and the guard as "vehicle" never exceed the guarded body.
+        for key in ('length_m','width_m'):
+            cfg['scan']['body_'+key]=min(float(cfg['scan']['body_'+key]),float(safety[key]))
     follow=yaml.safe_load(Path(get('follow_config')).read_text())['navigation_follow_goal']['ros__parameters']
     if follow.get('base_frame','base_footprint')!='base_footprint':
         raise ValueError('Navigation base_frame must match chassis base_footprint')
@@ -74,6 +92,10 @@ def start(context):
         c['inflation_layer']['inflation_radius']=radius+.15
         if use_rectangle:
             c['footprint']=str([[x,y],[x,-y],[-x,-y],[-x,y]])
+        if resume_on_clear:
+            # A +inf MID360 bin (nothing within range) also erases an obstacle that has left;
+            # otherwise a person seen against a long corridor stays in the costmap for good.
+            c['obstacle_layer']['scan']['inf_is_valid']=True
         if use_depth:
             layer=c['obstacle_layer']
             layer['observation_sources']='scan gemini'
@@ -82,14 +104,17 @@ def start(context):
                              'min_obstacle_height':.035,'max_obstacle_height':.8,
                              'obstacle_min_range':.10,'obstacle_max_range':2.5}
     controller=nav['controller_server']['ros__parameters']
+    if gears:
+        controller['speed_limit_topic'] = '/navigation/speed_limit'
     if get('check_progress')=='false':
         # Humble's SimpleProgressChecker uses distance > radius. Reset the
         # progress baseline even at zero displacement when disabled.
         controller['progress_checker']['required_movement_radius']=-1.0
     f=controller['FollowPath']
-    f.update(desired_linear_vel=float(safety['max_linear_mps']),
-             regulated_linear_scaling_min_speed=min(.05,float(safety['max_linear_mps'])),
-             min_approach_linear_velocity=min(.05,float(safety['max_linear_mps'])))
+    # 0.05 m/s did not move the car (WORKLOG); a reduced speed keeps its floor at 0.08.
+    floor=min(.08 if gears or float(get('nav_speed_mps')) else .05,nav_speed)
+    f.update(desired_linear_vel=nav_speed,regulated_linear_scaling_min_speed=floor,
+             min_approach_linear_velocity=floor)
     # Path curvature never tighter than the steering; the adapter enforces the same bound.
     planner=nav['planner_server']['ros__parameters']['GridBased']
     planner['minimum_turning_radius']=turn_radius
@@ -157,6 +182,7 @@ def start(context):
                                'map_frame':'map','odom_frame':'odom','base_frame':'base_footprint',
                                'lidar_frame':'base_footprint','robot_base_frame':'base_footprint',
                                'prior_pcd_file':str(cloud.resolve()),'input_cloud_topic':'/navigation/lio_cloud',
+                               'correction_odom_topic':LIO_ODOM, 'max_iterations':20, 'tracking_dist_sq':0.0225,
                                'init_pose':[0.]*6, 'max_result_age_s':1.25}])])
         managed=['map_server']+managed
     elif mode=='localization':
@@ -187,6 +213,8 @@ def start(context):
                           arguments=[str(v) for v in values]+[s['parent'],s['child']],output='screen'))
     odom_topic=LIO_ODOM if mid360 else '/odom'
     adapter={'min_turn_radius_m':turn_radius,'max_angular_rps':float(safety['max_angular_rps'])}
+    if gears:
+        adapter['nav_gears'] = True
     if maneuvers:
         adapter['max_reverse_mps']=float(safety['max_reverse_mps'])
     localization={'localization_health_timeout_s':1.25} if mid360 and mode=='localization' else {}
@@ -198,13 +226,18 @@ def start(context):
         gateway=get('runtime_gateway')=='true'
         adapter.update(output_topic='/navigation/cmd_vel_request' if gateway else '/chassis/cmd_vel',
                        base_frame='base_link')
+        if gateway and mid360 and mode == 'localization':
+            # Only the zero-output interval may use the guard's larger request budget.
+            adapter['command_loss_s'] = max(.2, min(.5, float(safety.get('request_timeout_s', .2))))
         runtime_gate={'runtime_state_topic':'/robot/state'} if gateway else {}
         goal_options={'retry_aborted_goal':True} if maneuvers else {}
+        goal_options.update(blocked_wait_s=blocked_wait,
+                            accept_clicked_point=gateway and mid360 and mode=='localization')
         nodes.extend([
             Node(package='tf2_ros',executable='static_transform_publisher',name='base_link_on_footprint',
                  arguments=['--frame-id','base_footprint','--child-frame-id','base_link'],output='screen'),
             Node(package='navigation_bringup',executable='goal_navigator',
-                 parameters=[{'odom_topic':odom_topic,'odom_timeout_s':float(follow.get('odom_timeout_s',.5)),
+                 parameters=[{'odom_topic':odom_topic,'odom_timeout_s':1.0 if mid360 else float(follow.get('odom_timeout_s',.5)),
                               **localization, **runtime_gate, **goal_options}],
                  output='screen')])
     else:
@@ -216,7 +249,8 @@ def start(context):
         params=guard_parameters(get('safety_config'), follow, lidar=lidar, task=task, scan=scan_arg,
                                 motion_enabled=get('motion_enabled')=='true',
                                 emergency_kws_required=get('emergency_kws_required')=='true',
-                                directional_clearance=directional)
+                                directional_clearance=directional,
+                                resume_on_clear=resume_on_clear)
         nodes.append(Node(package='motion_guard',executable='guard',parameters=params,output='screen'))
     elif get('runtime_gateway')=='true':
         # The demo owns this launch as one module. Surface loss of any resident process
@@ -245,6 +279,13 @@ def generate_launch_description():
           DeclareLaunchArgument('min_turn_radius_m',default_value='0.4'),
           DeclareLaunchArgument('ackermann_maneuvers',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('directional_clearance',default_value='false',choices=['true','false']),
+          # task:=goal: pause (not FAULT) for an obstacle, resume after this many clear seconds; 0 = off.
+          DeclareLaunchArgument('resume_on_clear',default_value='false', choices=['true','false']),
+          # task:=goal: keep retrying a goal Nav2 gave up on for this long without progress; 0 = off.
+          DeclareLaunchArgument('blocked_wait_s',default_value='0.0'),
+          # Nav2 cruise speed; 0 = the guard max_linear_mps.
+          DeclareLaunchArgument('nav_gears',default_value='false',choices=['true','false']),
+          DeclareLaunchArgument('nav_speed_mps',default_value='0.0'),
           DeclareLaunchArgument('goal_xy_tolerance_m',default_value='0.08'),
           DeclareLaunchArgument('check_progress',default_value='true',choices=['true','false']),
           DeclareLaunchArgument('check_lio_pose_jump',default_value='true',choices=['true','false']),

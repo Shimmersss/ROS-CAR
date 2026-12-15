@@ -28,4 +28,18 @@ export CAPTURE_TOKEN_FILE="${CAPTURE_TOKEN_FILE:-$HOME/.config/roscar/c518-captu
 # The demo navigation module and lidar guard read the same safety profile.
 NAV_SHARE="$ROOT/install/navigation_bringup/share/navigation_bringup/config"
 export MID360_CONFIG="${MID360_CONFIG:-$NAV_SHARE/mid360_estimate.yaml}"
+if [[ -n "${NAV_MAP:-}${NAV_CLOUD_MAP:-}" ]]; then
+  # Goal navigation on a saved map (user request 2026-12-12): URDF-sized body, direction-aware
+  # clearance, slow cruise, and pause-and-resume for obstacles. Mapping keeps the wider profile.
+  export NAV_SAFETY_CONFIG="${NAV_SAFETY_CONFIG:-$NAV_SHARE/safety_urdf.yaml}"
+  export NAV_DIRECTIONAL_CLEARANCE="${NAV_DIRECTIONAL_CLEARANCE:-true}"
+  # The legacy single-speed profile is retained until a verified fast profile is installed.
+  export NAV_SPEED_GEARS="${NAV_SPEED_GEARS:-false}"
+  export NAV_SPEED_MPS="${NAV_SPEED_MPS:-0.10}"
+  # Never silently enable automatic restart on an unmigrated private profile.
+  if [[ -n "${NAV_OBSTACLE_WAIT_S:-}" && -z "${NAV_RESUME_ON_CLEAR:-}" ]]; then
+    NAV_RESUME_ON_CLEAR=false
+  fi
+  export NAV_RESUME_ON_CLEAR="${NAV_RESUME_ON_CLEAR:-true}" NAV_BLOCKED_WAIT_S="${NAV_BLOCKED_WAIT_S:-120.0}"
+fi
 export NAV_SAFETY_CONFIG="${NAV_SAFETY_CONFIG:-$NAV_SHARE/safety_estimate.yaml}"

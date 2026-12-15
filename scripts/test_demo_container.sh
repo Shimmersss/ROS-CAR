@@ -8,7 +8,7 @@ docker run --rm -e ROS_LOCALHOST_ONLY=1 -e ROS_DOMAIN_ID=214 \
   "${ROSCAR_C_TEST_IMAGE:-roscar-humble-test}" bash -c '
     set -e
     source /opt/ros/humble/setup.bash
-    colcon build --base-paths /workspace/ros2_ws/src --packages-up-to demo_motion motion_guard yolo_person_tracker capture_task gamepad_teleop navigation_bringup roscar_api
+    colcon build --base-paths /workspace/ros2_ws/src --packages-up-to demo_motion motion_guard yolo_person_tracker capture_task gamepad_teleop joy_rate_limiter navigation_bringup roscar_api
     source install/setup.bash
     PYTHONPATH=/workspace/ros2_ws/src/demo_motion python3 -m pytest -q -p no:cacheprovider /workspace/ros2_ws/src/demo_motion/test
     python3 -m pytest -q -p no:cacheprovider /workspace/ros2_ws/src/roscar_api/test/test_phases.py
@@ -16,7 +16,11 @@ docker run --rm -e ROS_LOCALHOST_ONLY=1 -e ROS_DOMAIN_ID=214 \
     ROS_DOMAIN_ID=229 python3 /workspace/tests/test_demo_gamepad_runtime.py
     ROS_DOMAIN_ID=188 python3 /workspace/tests/test_gamepad_scan_recovery.py
     ROS_DOMAIN_ID=230 python3 /workspace/tests/test_nav_gamepad_runtime.py
+    ROS_DOMAIN_ID=183 python3 /workspace/tests/test_navigation_gears_runtime.py
+    ROS_DOMAIN_ID=187 python3 /workspace/tests/test_gamepad_save_map_runtime.py
+    ROS_DOMAIN_ID=186 python3 /workspace/tests/test_joy_rate_limiter_runtime.py
     ROS_DOMAIN_ID=231 python3 /workspace/tests/test_demo_nav_follow_switch.py
+    ROS_DOMAIN_ID=231 python3 /workspace/tests/test_demo_nav_follow_switch.py --map-actions
     python3 /workspace/tests/test_nav_estimate_launch.py
     python3 /workspace/tests/test_demo_launch.py
     python3 /workspace/tests/test_demo_relative_motion_runtime.py

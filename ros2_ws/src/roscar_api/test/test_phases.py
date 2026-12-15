@@ -157,3 +157,11 @@ def test_runtime_leaves_follow_and_estop_to_the_guard_announcements():
     assert _runtime(phases, (4, 'NAVIGATION', 'STOPPING', 'ready', 'NAVIGATION'),
                     (4, 'IDLE', 'IDLE', '', 'NAVIGATION'), estop=True) == []  # guard says 已紧急制动
     assert _runtime(phases, (5, 'IDLE', 'ERROR', 'guard_lost_or_conflict', None)) == ['运动保护异常，已停车，请检查']
+
+
+def test_map_save_outcomes_are_short_and_distinct():
+    from roscar_api.phases import map_save_text
+    texts = [map_save_text(dict(ok=True, message='x')), map_save_text(dict(ok=False, message='unavailable')),
+             map_save_text(dict(ok=False, message='Save failed: disk'))]
+    assert texts == ['地图已保存', '没有在建图，无法保存', '地图保存失败']
+    assert map_save_text({}) == '地图保存失败'

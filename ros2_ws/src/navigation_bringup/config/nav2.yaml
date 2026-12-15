@@ -45,7 +45,7 @@ bt_navigator:
     global_frame: map
     robot_base_frame: base_footprint
     odom_topic: /odom
-    bt_loop_duration: 10
+    bt_loop_duration: 25
     default_server_timeout: 20
     wait_for_service_timeout: 1000
     plugin_lib_names:
@@ -123,7 +123,8 @@ controller_server:
       max_lookahead_dist: 0.9
       lookahead_time: 2.0
       use_velocity_scaled_lookahead_dist: true
-      transform_tolerance: 0.2
+      # 2026-12-14 Jetson: the LIO odom TF lags ~0.2 s under load; 0.2 stalled the first real goals.
+      transform_tolerance: 0.5
       min_approach_linear_velocity: 0.05
       approach_velocity_scaling_dist: 0.6
       use_collision_detection: true

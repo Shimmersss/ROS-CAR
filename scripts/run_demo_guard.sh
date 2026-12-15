@@ -15,14 +15,18 @@ if [[ "$1" == lidar ]]; then
   ignore_near_returns=false
   ignore_scan_age=false
   ignore_scan_timeout=false
+  resume_on_clear=false
   if [[ -z "${NAV_MAP:-}${NAV_CLOUD_MAP:-}" ]]; then
     ignore_near_returns="${NAV_MAPPING_IGNORE_NEAR_RETURNS:-false}"
     ignore_scan_age="${NAV_MAPPING_IGNORE_SCAN_AGE:-false}"
     ignore_scan_timeout="${NAV_MAPPING_IGNORE_SCAN_TIMEOUT:-false}"
+  else
+    resume_on_clear="${NAV_RESUME_ON_CLEAR:-false}"
   fi
   exec ros2 launch navigation_bringup navigation_guard.launch.py \
     safety_config:="$NAV_SAFETY_CONFIG" motion_enabled:="$MOTION_ENABLED" \
     directional_clearance:="${NAV_DIRECTIONAL_CLEARANCE:-false}" \
+    resume_on_clear:="$resume_on_clear" \
     ignore_near_returns:="$ignore_near_returns" \
     ignore_scan_age:="$ignore_scan_age" \
     ignore_scan_timeout:="$ignore_scan_timeout" \

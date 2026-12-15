@@ -25,6 +25,8 @@
 
 #include <sys/select.h>
 #include <sys/time.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #ifdef __MACH__
 #include <AvailabilityMacros.h>
@@ -136,7 +138,7 @@ Serial::SerialImpl::open ()
     throw SerialException ("Serial port already open.");
   }
 
-  fd_ = ::open (port_.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
+  fd_ = ::open (port_.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
 
   if (fd_ == -1) {
     switch (errno) {
@@ -152,8 +154,29 @@ Serial::SerialImpl::open ()
     }
   }
 
-  reconfigurePort();
-  is_open_ = true;
+  // The process lock in wheeltec_robot only coordinates ROSCAR drivers.
+  // Lock the actual tty too, before changing termios or flushing any data.
+  bool exclusive = false;
+  try {
+    if (::flock(fd_, LOCK_EX | LOCK_NB) != 0) {
+      THROW (IOException, errno);
+    }
+#ifdef __linux__
+    if (::ioctl(fd_, TIOCEXCL) != 0) {
+      THROW (IOException, errno);
+    }
+    exclusive = true;
+#endif
+    reconfigurePort();
+    is_open_ = true;
+  } catch (...) {
+#ifdef __linux__
+    if (exclusive) ::ioctl(fd_, TIOCNXCL);
+#endif
+    ::close(fd_);
+    fd_ = -1;
+    throw;
+  }
 }
 
 void
@@ -460,6 +483,9 @@ Serial::SerialImpl::close ()
   if (is_open_ == true) {
     if (fd_ != -1) {
       int ret;
+#ifdef __linux__
+      ::ioctl(fd_, TIOCNXCL);
+#endif
       ret = ::close (fd_);
       if (ret == 0) {
         fd_ = -1;

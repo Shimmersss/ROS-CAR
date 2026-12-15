@@ -37,7 +37,7 @@ tmp = tempfile.TemporaryDirectory()
 params = lambda **kw: [Parameter(k, value=v) for k, v in kw.items()]
 guard = MotionGuard(parameter_overrides=params(motion_enabled=True, geometry_confirmed=True, mount_calibrated=True,
     stopping_model_confirmed=True, emergency_kws_required=False, radar_required=False, expected_source='yolo',
-    target_frame='camera_color_optical_frame', command_mode='IDLE', estop_latch_path=tmp.name + '/latch.json'))
+    target_frame='camera_color_optical_frame', command_mode='IDLE', request_timeout_s=.5, estop_latch_path=tmp.name + '/latch.json'))
 runtime = NavRuntime()
 pad = GamepadTeleop(parameter_overrides=params(follow_button=3, follow_mode='NAVIGATION'))
 navigator = GoalNavigator(parameter_overrides=params(runtime_state_topic='/robot/state'))
@@ -60,8 +60,11 @@ def loops():  # joy_node autorepeat and the adapter both run at 20 Hz
         m = Joy(); m.header.stamp = probe.get_clock().now().to_msg()
         m.axes, m.buttons = list(pad_state['axes']), list(pad_state['buttons'])
         joy_pub.publish(m)
-        t = TwistStamped(); t.header.stamp = probe.get_clock().now().to_msg(); t.header.frame_id = 'base_link'
-        t.twist.linear.x = adapter['v']
+        t = TwistStamped()
+        t.header.frame_id = 'base_link'
+        if adapter['v'] is not None:
+            t.header.stamp = probe.get_clock().now().to_msg()
+            t.twist.linear.x = adapter['v']
         adapter_pub.publish(t)
 
 
@@ -102,6 +105,14 @@ try:
     press(LB); press(LB, START); press(LB)
     until(lambda: runtime.mode == 'ROS_CONTROL' and runtime.phase == 'ACTIVE')
     until(lambda: guard.authority.state == 'ARMED_MANUAL')
+    press(LB)  # LB stays held through takeover, with no release or timed dwell.
+    press(LB, linear=.8)
+    until(lambda: vel and vel[-1].linear.x > .03)
+    press()
+    until(lambda: vel[-1].linear.x == 0.)
+    press(LB, linear=-1.)
+    assert all(m.linear.x == 0. for m in vel[-3:]), 'do not inherit throttle on LB press'
+    press(LB)
     time.sleep(.3)
     assert all(m.linear.x == 0. for m in vel[-5:]), 'adapter output must not pass in ROS_CONTROL'
     press(LB, linear=1.)
@@ -135,6 +146,19 @@ try:
     until(lambda: runtime.phase == 'IDLE' and runtime.detail == 'navigation_publisher_conflict', 3.)
     probe.destroy_publisher(rogue)
     until(lambda: vel[-1].linear.x == 0.)
+    # On navigator cancellation the adapter publishes an unstamped zero.
+    until(lambda: probe.count_publishers('/navigation/cmd_vel_request') == 1)
+    press(LB); press(LB, Y); press()
+    until(lambda: runtime.phase == 'ACTIVE' and vel[-1].linear.x > .05)
+    adapter['v'] = None
+    until(lambda: guard.authority.state == 'FAULT' and vel[-1].linear.x == 0., .4)
+    assert guard.last_fault == 'request_timestamp'
+    adapter['v'] = .1
+    stopped = len(vel)
+    time.sleep(.3)
+    assert len(vel) > stopped and all(m.linear.x == m.angular.z == 0. for m in vel[stopped:])
+    assert guard.authority.state == 'FAULT'
+    print('PASS: invalid stamp stops the previous 0.10 m/s before request timeout and stays latched')
     print('PASS: single /chassis/cmd_vel owner, gamepad ROS_CONTROL ignores the adapter and refuses goals, '
           'LB+Y NAVIGATION forwards the adapter with a new epoch, B stops, publisher conflict stops')
 finally:

@@ -1,7 +1,7 @@
 import math
 from types import SimpleNamespace
 import unittest
-from motion_guard.safety import SafetyConfig, clearance, directional_bounds, stopping_distance
+from motion_guard.safety import obstacle_pause, SafetyConfig, clearance, directional_bounds, stopping_distance
 
 
 def scan(value=3.):
@@ -128,6 +128,18 @@ class SafetyTest(unittest.TestCase):
                          (False,'sensor_blind_zone_outside_body'))
         self.assertFalse(clearance(scan(),(0,.1,0),.1,0,SafetyConfig())[0])
         self.assertTrue(clearance(scan(),(.05,0,0),.1,0,SafetyConfig())[0])
+
+    def test_obstacle_pause_ends_on_first_clear_check(self):
+        for reason in ('obstacle_in_stopping_envelope', 'requested_direction_blocked'):
+            self.assertTrue(obstacle_pause(True, True, False, reason))
+            self.assertFalse(obstacle_pause(True, True, True, 'clear'))
+            self.assertFalse(obstacle_pause(False, True, False, reason))
+            self.assertFalse(obstacle_pause(True, False, False, reason))
+
+    def test_obstacle_pause_never_covers_other_failures(self):
+        for reason in ('scan_timeout', 'scan_timestamp', 'wheel_feedback_stale', 'unknown_scan_return',
+                       'request_timeout', 'emergency_channel_unhealthy', 'direction_change_wait'):
+            self.assertFalse(obstacle_pause(True, True, False, reason))
 
     def test_configuration(self):
         for kwargs in ({'length_m':0.},{'deceleration_mps2':math.nan},{'request_timeout_s':-1.},

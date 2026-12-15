@@ -9,7 +9,7 @@ ROSCAR 是一台室内小车，能跟随人、检测跌倒、建图导航和拍�
 | 模块 | 状态 |
 |---|---|
 | 整车 | 开机 IDLE/DISARMED，语音、底盘、Foxglove 和唯一 guard 常驻。跟随、导航、ROS 控制及拍照任务按需切换。当前板端已验证导航启动、无线出图及手柄接管，视觉跟随与导航双向切换仍待联验 |
-| 手柄 | LB+START 接管，回中确认后按住 LB 并推杆才发速度，B 停车。12-10 实车接管的回中指令全部为零。扫描恢复后单次 LB+START 重新授权已在 Jetson 隔离 ROS 域验证 |
+| 手柄 | LB+START 接管，保持 LB 按下，接管成功后从空挡推前后杆行驶，松 LB 归零，B 停车。12-10 实车接管的回中指令全部为零。扫描恢复后单次 LB+START 重新授权已在 Jetson 隔离 ROS 域验证 |
 | 跌倒检测 | 已在 Mac 上用车载机位重拍并人工标注 20 次跌倒和 19 个反例动作，离线复评并调整规则；10-19 用户现场确认跌倒效果，但未做系统化的真人跌倒验收。见 [整体逻辑](docs/跌倒检测整体逻辑.md)、[评估记录](docs/跌倒检测评估记录.md) |
 | 定位、三维姿态、ReID | 软件已实现，安装外参、重力和地面确认开关默认关闭；整车用 ReID 找回主人，身份锁定关闭 |
 | 人体检测与跟踪 | Jetson 上 YOLO26s/ByteTrack 有真人在线检测；RGB-D 配准、外参和绝对测距精度待验收 |
@@ -29,7 +29,7 @@ ROSCAR 是一台室内小车，能跟随人、检测跌倒、建图导航和拍�
 bash scripts/run_demo_onboard.sh
 ```
 
-由 `roscar-robot.service` 启动，开机 IDLE/DISARMED、不录制，并开 Foxglove bridge（端口 8765，`DEMO_FOXGLOVE=false` 可关）。用 `/follow/start` 开始跟随，`/robot/set_mode` 切到 NAVIGATION 等模式；手柄 LB+START 接管，LB+X / LB+Y 交还跟随 / 导航，B 停车，显式 IDLE 卸载全部模块。设 `ROBOT_MODE=navigation` 可只开导航（`NAV_MOTION_ENABLED` 默认 false），`ROBOT_MODE=follow` 只开跟随，三者互斥。详见[整车文档](docs/demo/README.md)与 [MID360 导航接入](docs/MID360导航接入.md)。
+由 `roscar-robot.service` 启动，开机 IDLE/DISARMED、不录制，并开 Foxglove bridge（端口 8765，`DEMO_FOXGLOVE=false` 可关）。用 `/follow/start` 开始跟随，`/robot/set_mode` 切到 NAVIGATION 等模式；手柄 LB+START 接管，LB+X / LB+Y 交还跟随 / 导航，建图时按住 LB+十字键上或下一秒保存地图，B 停车，显式 IDLE 卸载全部模块。设 `ROBOT_MODE=navigation` 可只开导航（`NAV_MOTION_ENABLED` 默认 false），`ROBOT_MODE=follow` 只开跟随，三者互斥。详见[整车文档](docs/demo/README.md)与 [MID360 导航接入](docs/MID360导航接入.md)。
 
 **单独调试视觉（Jetson）**
 
@@ -137,6 +137,7 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 - [底盘物理串口协议](docs/interfaces/物理串口协议说明.md) · [云台跟随设计与串口协议](docs/interfaces/云台跟随设计与串口协议.md)（草案）
 
 **整车、跟随与导航**（入口 [docs/demo/](docs/demo/README.md)）
+- [导航实机调试计划](docs/demo/导航实机调试计划.md) · 已有地图定位、分段试跑与随车测量
 - [导航/跟随双切换设计](docs/demo/导航跟随双切换设计.md) · [MID360 导航接入](docs/MID360导航接入.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md)
 - [内存性能优化与进度](docs/demo/内存性能优化与进度.md) · [Codex 任务清单](docs/demo/Codex任务清单.md) · [相对运动 ROS 接口](docs/demo/相对运动ROS接口.md) · [车端部署与补录](docs/demo/车端部署与补录.md)
 - 跟随：[阿克曼跟随与测距核对](docs/demo/20261019阿克曼跟随与测距核对.md) · [跟随请求超时修复](docs/demo/20261019跟随请求超时修复.md) · [主人连续跟随与丢失找回](docs/demo/主人连续跟随与丢失找回.md) · [主人找回优化](docs/demo/20261019主人找回优化.md) · [ReID 确认链修复](docs/demo/20261019ReID低帧率修复.md) · [跟随实录分析](docs/demo/20261019跟随实录分析.md)

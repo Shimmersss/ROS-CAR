@@ -1,0 +1,34 @@
+# ESTIMATE, NOT MEASURED. Close-quarters profile for goal navigation on a saved map. On 2026-12-12
+# the user chose the vendor URDF size and a 10-20 cm class gap. Mapping keeps safety_estimate.yaml.
+#
+# - Body: mini_akm_robot.urdf meshes span x -0.103..0.169 m, y +-0.095 m around base_link. The box is
+#   symmetric, so length is twice the 0.169 m front; width keeps the LiDAR 0.1 m blind disk inside.
+#   Wires, brackets or a mast outside this box are NOT covered: they show up as obstacles (the car
+#   waits) or, below the LiDAR's view, not at all.
+# - Speed: the guard envelope grows with max_linear_mps. Nav2 cruises at 0.10 (NAV_SPEED_MPS); the
+#   0.02 headroom keeps wheel-odometry noise inside the guard's model. Angular: 0.1 m/s / 0.4 m
+#   radius = 0.25 rad/s plus the same kind of headroom.
+# - Stopping: as safety_estimate.yaml (reaction is the guard minimum, deceleration is a guess).
+/**:
+  ros__parameters:
+    motion_enabled: false
+    geometry_confirmed: true          # ESTIMATE (URDF, user decision 2026-12-12)
+    stopping_model_confirmed: true    # ESTIMATE
+    mount_calibrated: true            # ESTIMATE
+    expected_source: astra
+    target_frame: astra_depth_optical_frame
+    base_frame: base_link
+    scan_frame: laser
+    length_m: 0.34
+    width_m: 0.22
+    margin_m: 0.03
+    max_linear_mps: 0.12
+    max_reverse_mps: 0.12
+    max_angular_rps: 0.35
+    reaction_s: 0.86
+    deceleration_mps2: 0.5
+    scan_timeout_s: 0.3
+    request_timeout_s: 0.2
+    target_timeout_s: 0.5
+    sampling_margin_m: 0.02
+    allow_infinite_clear: true

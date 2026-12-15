@@ -81,3 +81,14 @@ def test_explicit_idle_can_retry_guard_swap_after_module_is_gone():
         'zero_and_stop', 'stop_guard', 'start_guard:camera')
     with pytest.raises(ValueError, match='unknown_guard_profile'):
         plan(None, 'IDLE', current_guard='invalid')
+
+
+def test_fresh_navigation_stack_without_motion():
+    p = plan('NAVIGATION', 'IDLE', restart_navigation=True)
+    assert p.steps == ('zero_and_stop', 'stop_module', 'start_module:NAVIGATION')
+    assert p.source == 'none' and p.guard == 'lidar'
+    assert plan(None, 'IDLE', restart_navigation=True).steps == (
+        'zero_and_stop', 'stop_guard', 'start_guard:lidar', 'start_module:NAVIGATION')
+    for target in ('NAVIGATION', 'ROS_CONTROL', 'FOLLOW'):
+        with pytest.raises(ValueError):
+            plan('NAVIGATION', target, restart_navigation=True)

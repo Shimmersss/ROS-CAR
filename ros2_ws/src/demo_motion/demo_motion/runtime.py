@@ -95,7 +95,7 @@ class ModuleOwner(UnitOwner):
     script = 'scripts/run_demo_module.sh'
 
     def start(self, mode):
-        self.start_unit(validate_mode(mode))
+        self.start_unit('MAPPING' if mode == 'MAPPING' else validate_mode(mode))
 
 
 class GuardOwner(UnitOwner):

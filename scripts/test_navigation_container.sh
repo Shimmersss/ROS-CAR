@@ -19,4 +19,9 @@ docker run --rm --platform linux/arm64 -e ROS_LOCALHOST_ONLY=1 -e ROS_DOMAIN_ID=
     ROS_DOMAIN_ID=173 python3 /workspace/tests/test_ackermann_maneuvers_runtime.py || { cat /tmp/ackermann-maneuvers-test.log; exit 1; }
     ROS_DOMAIN_ID=174 python3 /workspace/tests/test_directional_clearance_runtime.py
     ROS_DOMAIN_ID=175 python3 /workspace/tests/test_directional_clearance_runtime.py --calibrated-geometry
+    ROS_DOMAIN_ID=176 python3 /workspace/tests/test_directional_clearance_runtime.py --resume-on-clear
+    gcc -fPIC -shared -o /tmp/nav_test_clock.so /workspace/tests/nav_test_clock.c
+    LD_PRELOAD=/tmp/nav_test_clock.so ROS_DOMAIN_ID=184 python3 /workspace/tests/test_navigation_gears_rpp.py
+    LD_PRELOAD=/tmp/nav_test_clock.so ROS_DOMAIN_ID=178 python3 /workspace/tests/test_obstacle_wait_navigation_runtime.py --detour || { cat /tmp/obstacle-wait-test-detour.log; exit 1; }
+    LD_PRELOAD=/tmp/nav_test_clock.so ROS_DOMAIN_ID=177 python3 /workspace/tests/test_obstacle_wait_navigation_runtime.py || { cat /tmp/obstacle-wait-test.log; exit 1; }
   ' 2>&1 | tee "$ROOT/artifacts/navigation-test.log"

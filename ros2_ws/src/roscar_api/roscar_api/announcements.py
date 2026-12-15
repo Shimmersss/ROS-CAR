@@ -9,7 +9,7 @@ from rclpy.node import Node
 from person_interfaces.msg import OwnerState, FallAlarm
 from roscar_interfaces.srv import SayText
 from std_msgs.msg import String
-from .phases import PhaseTransitions, FallTransitions, RuntimeTransitions
+from .phases import PhaseTransitions, FallTransitions, RuntimeTransitions, map_save_text
 
 
 class PhaseAnnouncements(Node):
@@ -32,6 +32,10 @@ class PhaseAnnouncements(Node):
         self.create_subscription(FallAlarm, '/perception/fall_alarm', self.on_fall, 10)
         # Demo on-demand runtime only; absent elsewhere, so this stays silent there.
         self.create_subscription(String, '/robot/state', self.on_runtime, 10)
+        self.gear_stamp = 0
+        self.nav_epoch = None
+        self.create_subscription(String, '/navigation/speed_gear', self.on_nav_gear, 1)
+        self.create_subscription(String, '/gamepad/map_save', self.on_map_save, 10)
         self.create_timer(.1, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
 
     def enqueue(self, source, phase, text):
@@ -71,8 +75,38 @@ class PhaseAnnouncements(Node):
         except (ValueError, TypeError):
             return
         if isinstance(state, dict):
+            epoch = (state.get('authority_epoch') if state.get('mode') == 'NAVIGATION'
+                     and state.get('phase') == 'ACTIVE' else None)
+            if self.nav_epoch != epoch:
+                self.current.pop('nav_gear', None)
+                self.pending.pop('nav_gear', None)
+                self.nav_epoch = epoch
             phase = ':'.join(str(state.get(k, '')) for k in ('generation', 'mode', 'phase', 'detail'))
             self.enqueue('runtime', phase, self.runtime.update(state, estop=self.estop))
+
+    def on_nav_gear(self, msg):
+        try:
+            report = json.loads(msg.data)
+            if not isinstance(report, dict) or report.get('changed') is not True:
+                return
+            gear, stamp = report['gear'], report['stamp_ns']
+            if (type(self.nav_epoch) is not int or report.get('epoch') != self.nav_epoch or self.estop
+                    or type(gear) is not int or not 1 <= gear <= 3 or type(stamp) is not int
+                    or stamp <= self.gear_stamp or not 0 <= self.get_clock().now().nanoseconds-stamp <= 500_000_000):
+                return
+        except (ValueError, TypeError, KeyError):
+            return
+        self.gear_stamp = stamp
+        self.enqueue('nav_gear', str(stamp), ('导航低速档，每秒零点一米',
+                     '导航中速档，每秒零点三米', '导航高速档，每秒零点五米')[gear-1])
+
+    def on_map_save(self, msg):
+        try:
+            result = json.loads(msg.data)
+        except (ValueError, TypeError):
+            return
+        if isinstance(result, dict):
+            self.enqueue('map_save', msg.data, map_save_text(result))
 
     def on_fall(self, msg):
         stamp_ns = msg.header.stamp.sec*10**9+msg.header.stamp.nanosec

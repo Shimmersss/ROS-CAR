@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>涂地图</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f5f7,#1d1f23);--panel:light-dark(#fff,#282b31);--line:light-dark(#d9dce1,#3a3e46);--text:light-dark(#1e2227,#e8eaed);--dim:light-dark(#5d6570,#a2a9b4);--on:light-dark(#1f5fd0,#7aa7ff);--onbg:light-dark(#e6eefc,#2b3a55)}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,"PingFang SC",sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+.g{display:flex;gap:6px;align-items:center}.g>span{color:var(--dim)}
+button,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:6px 11px;cursor:pointer}
+button:hover{border-color:var(--on)}button[aria-pressed=true]{border-color:var(--on);background:var(--onbg);color:var(--on);font-weight:600}
+button:disabled{opacity:.4;cursor:default}button.save{background:#1f5fd0;border-color:#1f5fd0;color:#fff;font-weight:600}
+:focus-visible{outline:2px solid var(--on);outline-offset:1px}
+i.sw{display:inline-block;width:14px;height:14px;border:1px solid #888;border-radius:3px;vertical-align:-2px;margin-right:6px}
+#stage{flex:1;position:relative;min-height:0;overflow:hidden}canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+canvas.pan{cursor:grab}
+footer{display:flex;flex-wrap:wrap;gap:4px 18px;padding:7px 14px;background:var(--panel);border-top:1px solid var(--line);color:var(--dim);font-size:13px}
+#msg{color:var(--text);font-weight:600}#msg.bad{color:light-dark(#b3261e,#ff8a80)}
+input[type=range]{width:120px}.n{font-variant-numeric:tabular-nums;min-width:52px}
+</style></head><body>
+<header>
+ <div class="g" id="vals"><span>涂成</span>
+  <button data-v="254" aria-pressed="true" title="快捷键 1"><i class="sw" style="background:#fff"></i>能走</button>
+  <button data-v="0" title="快捷键 2"><i class="sw" style="background:#000"></i>障碍</button>
+  <button data-v="205" title="快捷键 3"><i class="sw" style="background:#cdcdcd"></i>未知</button></div>
+ <div class="g" id="tools"><span>工具</span>
+  <button data-t="brush" aria-pressed="true" title="快捷键 B">画笔</button><button data-t="line" title="快捷键 L">直线</button>
+  <button data-t="rect" title="快捷键 R">方框</button><button data-t="pan" title="快捷键 H，或按住空格">移动</button></div>
+ <div class="g"><label for="size" class="g"><span>粗细</span></label><input id="size" type="range" min="1" max="40" value="6"><span class="n" id="sizeText"></span></div>
+ <div class="g"><button id="undo" title="⌘Z">撤销</button><button id="redo" title="⇧⌘Z">重做</button><button id="cmp">按住看原图</button></div>
+ <div class="g"><button id="out" aria-label="缩小">−</button><button id="fit">适应窗口</button><button id="in" aria-label="放大">＋</button></div>
+ <div class="g" style="margin-left:auto"><select id="pick" aria-label="选择地图"></select><button class="save" id="save" title="⌘S">保存</button></div>
+</header>
+<div id="stage"><canvas id="c"></canvas></div>
+<footer><span id="msg">正在打开…</span><span id="pos" class="n"></span><span>绿圈是建图起点</span><span>双指滑动＝移动，双指捏合＝缩放，右键拖动＝移动</span><span>障碍和未知，导航都不会走</span></footer>
+<script>
+const $=id=>document.getElementById(id),c=$('c'),x=c.getContext('2d'),off=document.createElement('canvas'),ox=off.getContext('2d');
+let m=null,px=null,orig=null,saved=null,undo=[],redo=[],tool='brush',val=254,view={s:1,x:0,y:0},drag=null,mouse=null,compare=false,space=false,busy=false;
+const size=()=>+$('size').value,dirty=()=>!!px&&px.some((v,i)=>v!==saved[i]);
+function msg(t,bad){$('msg').textContent=t;$('msg').className=bad?'bad':''}
+function blit(){const d=ox.createImageData(m.width,m.height),s=compare?orig:px;for(let i=0;i<s.length;i++){const k=i*4;d.data[k]=d.data[k+1]=d.data[k+2]=s[i];d.data[k+3]=255}ox.putImageData(d,0,0)}
+function draw(){const r=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(c.width!==Math.round(w*r)||c.height!==Math.round(h*r)){c.width=Math.round(w*r);c.height=Math.round(h*r)}
+ x.setTransform(r,0,0,r,0,0);x.clearRect(0,0,w,h);if(!m)return;x.imageSmoothingEnabled=false;x.drawImage(off,view.x,view.y,m.width*view.s,m.height*view.s);
+ x.strokeStyle='#8a8f98';x.lineWidth=1;x.strokeRect(view.x-.5,view.y-.5,m.width*view.s+1,m.height*view.s+1);
+ const sx=view.x-m.origin[0]/m.resolution*view.s,sy=view.y+(m.height+m.origin[1]/m.resolution)*view.s;x.strokeStyle='#0a9a3c';x.lineWidth=2;x.beginPath();x.arc(sx,sy,7,0,7);x.stroke();
+ const meters=[.5,1,2,5,10,20].find(v=>v/m.resolution*view.s>=70)||20,len=meters/m.resolution*view.s;x.fillStyle='#d93025';x.fillRect(16,h-20,len,3);x.font='13px -apple-system,sans-serif';x.fillText(meters+' 米',16,h-26);
+ if(mouse&&tool!=='pan'&&!space){const n=tool==='rect'?1:size();x.strokeStyle='#1f6feb';x.lineWidth=1.5;x.beginPath();x.arc(view.x+mouse.x*view.s,view.y+mouse.y*view.s,Math.max(n*view.s/2,3),0,7);x.stroke()}}
+function fit(){const w=c.clientWidth-40,h=c.clientHeight-60;view.s=Math.min(w/m.width,h/m.height);view.x=(c.clientWidth-m.width*view.s)/2;view.y=(c.clientHeight-m.height*view.s)/2;draw()}
+function zoom(f,cx=c.clientWidth/2,cy=c.clientHeight/2){if(!m)return;const s=Math.min(60,Math.max(.3,view.s*f));view.x=cx-(cx-view.x)*s/view.s;view.y=cy-(cy-view.y)*s/view.s;view.s=s;draw()}
+const at=e=>{const b=c.getBoundingClientRect(),a=e.clientX-b.left,d=e.clientY-b.top;return{cx:a,cy:d,x:(a-view.x)/view.s,y:(d-view.y)/view.s}};
+function cell(i,j){if(i>=0&&j>=0&&i<m.width&&j<m.height)px[j*m.width+i]=val}
+function stamp(p){const n=size(),a=Math.round(p.x-n/2),b=Math.round(p.y-n/2),q=n*n/4+.01;for(let j=0;j<n;j++)for(let i=0;i<n;i++)if((i+.5-n/2)**2+(j+.5-n/2)**2<=q)cell(a+i,b+j)}
+function line(p,q){const n=Math.ceil(Math.max(Math.abs(q.x-p.x),Math.abs(q.y-p.y))*2)+1;for(let k=0;k<=n;k++)stamp({x:p.x+(q.x-p.x)*k/n,y:p.y+(q.y-p.y)*k/n})}
+function rect(p,q){for(let j=Math.floor(Math.min(p.y,q.y));j<=Math.floor(Math.max(p.y,q.y));j++)for(let i=Math.floor(Math.min(p.x,q.x));i<=Math.floor(Math.max(p.x,q.x));i++)cell(i,j)}
+function state(){$('undo').disabled=!undo.length;$('redo').disabled=!redo.length;if(!m||busy)return;msg(dirty()?'有改动，还没保存':m.edited?'已保存：'+m.name:'原图：'+m.name)}
+c.onpointerdown=e=>{if(!m||compare||drag||busy)return;const p=at(e);c.setPointerCapture(e.pointerId);if(e.button||space||tool==='pan'){drag={pan:1,cx:p.cx,cy:p.cy};return}
+ drag={from:p,last:p,base:px.slice()};if(tool==='brush')stamp(p);else if(tool==='line')line(p,p);else rect(p,p);blit();draw()};
+c.onpointermove=e=>{if(!m)return;const p=at(e);mouse=p;$('pos').textContent=(m.origin[0]+p.x*m.resolution).toFixed(2)+', '+(m.origin[1]+(m.height-p.y)*m.resolution).toFixed(2)+' 米';
+ if(drag&&drag.pan){view.x+=p.cx-drag.cx;view.y+=p.cy-drag.cy;drag.cx=p.cx;drag.cy=p.cy}else if(drag){if(tool==='brush'){line(drag.last,p);drag.last=p}else{px.set(drag.base);(tool==='line'?line:rect)(drag.from,p)}blit()}draw()};
+function finish(){if(drag&&!drag.pan&&drag.base.some((v,i)=>v!==px[i])){undo.push(drag.base);if(undo.length>100)undo.shift();redo=[]}drag=null;state()}
+c.onpointerup=finish;c.onpointercancel=finish;c.onpointerleave=()=>{mouse=null;draw()};c.oncontextmenu=e=>e.preventDefault();
+c.addEventListener('wheel',e=>{e.preventDefault();if(!m)return;if(e.ctrlKey||e.metaKey){const p=at(e);zoom(Math.exp(-e.deltaY*.01),p.cx,p.cy)}else{view.x-=e.deltaX;view.y-=e.deltaY;draw()}},{passive:false});
+function step(a,b){if(!a.length||drag||busy)return;b.push(px);px=a.pop();blit();draw();state()}
+function choose(box,key,v){for(const b of $(box).querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset[key]===String(v)))}
+function setTool(t){if(drag)return;tool=t;choose('tools','t',t);c.className=t==='pan'?'pan':'';draw()}function setVal(v){val=v;choose('vals','v',v);if(tool==='pan')setTool('brush')}
+function sizeText(){$('sizeText').textContent=m?Math.round(size()*m.resolution*100)+' 厘米':'';draw()}
+$('vals').onclick=e=>{const b=e.target.closest('button');if(b)setVal(+b.dataset.v)};$('tools').onclick=e=>{const b=e.target.closest('button');if(b)setTool(b.dataset.t)};
+$('size').oninput=sizeText;$('undo').onclick=()=>step(undo,redo);$('redo').onclick=()=>step(redo,undo);$('fit').onclick=()=>m&&fit();$('in').onclick=()=>zoom(1.4);$('out').onclick=()=>zoom(1/1.4);
+const look=on=>{if(m&&!drag&&compare!==on){compare=on;blit();draw()}};$('cmp').onpointerdown=()=>look(true);addEventListener('pointerup',()=>look(false));addEventListener('blur',()=>{look(false);space=false});
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(e.metaKey||e.ctrlKey){if(k==='z'){e.preventDefault();e.shiftKey?step(redo,undo):step(undo,redo)}else if(k==='s'){e.preventDefault();save()}return}
+ if(e.target.tagName==='SELECT')return;if(k===' '){e.preventDefault();space=true}else if(k==='1')setVal(254);else if(k==='2')setVal(0);else if(k==='3')setVal(205);else if(k==='b')setTool('brush');else if(k==='l')setTool('line');else if(k==='r')setTool('rect');else if(k==='h')setTool('pan');
+ else if(k==='['||k===']'){$('size').value=size()+(k===']'?1:-1);sizeText()}});
+addEventListener('keyup',e=>{if(e.key===' '){space=false;draw()}});
+async function api(path,opt){const r=await fetch(path,opt),d=await r.json();if(!r.ok)throw Error(d.error||r.status);return d}
+async function list(sel){const d=await api('/api/maps');$('pick').replaceChildren(...d.names.map(n=>new Option(n,n)));$('pick').value=sel||d.first;return d}
+async function open(name){const d=await api('/api/map?name='+encodeURIComponent(name));m=d;px=Uint8Array.from(atob(d.pixels),v=>v.charCodeAt(0));orig=px.slice();saved=px.slice();undo=[];redo=[];off.width=d.width;off.height=d.height;blit();fit();sizeText();state()}
+$('pick').onchange=async()=>{const n=$('pick').value;if(dirty()&&!confirm('还有改动没保存，确定打开另一张吗？')){$('pick').value=m.name;return}try{await open(n)}catch(e){$('pick').value=m.name;msg('打不开：'+e.message,1)}};
+async function save(){if(!m||drag||busy)return;busy=true;$('save').disabled=true;msg('正在保存…');const sent=px.slice();try{const d=await api('/api/save?name='+encodeURIComponent(m.name),{method:'POST',headers:{'X-Map-Editor':'1'},body:sent});m.name=d.name;m.edited=true;saved=sent;busy=false;await list(d.name);state();msg('已保存：'+d.name+'（原图没动）')}catch(e){msg('没有保存成功：'+e.message+'。编辑器可能已经关了，先别关这个页面',1)}finally{busy=false;$('save').disabled=false}}
+$('save').onclick=save;addEventListener('beforeunload',e=>{if(dirty()){e.preventDefault();e.returnValue=''}});new ResizeObserver(()=>draw()).observe(c);
+list().then(d=>open(d.first)).catch(e=>msg('打不开地图：'+e.message,1));
+</script></body></html>

@@ -674,11 +674,14 @@ void turn_on_robot::Control()
       try
       {
           rclcpp::spin_some(this->get_node_base_interface());
+          if (!rclcpp::ok()) break;
           Watchdog();
           _Now = this->now();
             Sampling_Time = std::max(0.0, std::min(0.1, (_Now - _Last_Time).seconds()));  //Retrieves time interval, which is used to integrate velocity to obtain displacement (mileage)
                                                       //获取时间间隔，用于积分速度获得位移(里程)
-          if (true == Get_Sensor_Data()) //The serial port reads and verifies the data sent by the lower computer, and then the data is converted to international units
+          const bool received = Get_Sensor_Data();
+          if (!rclcpp::ok()) break;
+          if (received) //The serial port reads and verifies the data sent by the lower computer, and then the data is converted to international units
                                         //通过串口读取并校验下位机发送过来的数据，然后数据转换为国际单位
           {
             
@@ -723,7 +726,7 @@ void turn_on_robot::Control()
               Publish_distance();  //发布超声波数据
               distance_flag = false;
           }
-          rclcpp::spin_some(this->get_node_base_interface());   //The loop waits for the callback function //循环等待回调函数
+          // The next iteration services callbacks before the watchdog.
       }
       catch (const std::exception & e )
       {
@@ -846,8 +849,12 @@ turn_on_robot::turn_on_robot():rclcpp::Node ("wheeltec_robot")
 
   // This deployment supports only the verified basic velocity protocol.
   // No arm, recharge, light or security command subscriptions are installed.
-  Cmd_Vel_Sub = create_subscription<geometry_msgs::msg::Twist>(
-      "/cmd_vel", 2, std::bind(&turn_on_robot::Cmd_Vel_Callback, this, std::placeholders::_1));
+  if (declare_parameter<bool>("accept_velocity_commands", true)) {
+    Cmd_Vel_Sub = create_subscription<geometry_msgs::msg::Twist>(
+        "/cmd_vel", 2, std::bind(&turn_on_robot::Cmd_Vel_Callback, this, std::placeholders::_1));
+  } else {
+    RCLCPP_INFO(get_logger(), "Velocity subscription disabled, zero output only");
+  }
 
   RCLCPP_INFO(this->get_logger(),"wheeltec_robot Data ready"); //Prompt message //提示信息
 

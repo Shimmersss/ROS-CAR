@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import time
 
 import rclpy
+from nav_msgs.msg import Odometry
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py.point_cloud2 import create_cloud_xyz32
 from std_msgs.msg import Header
@@ -22,6 +23,8 @@ def main():
     rclpy.init()
     node = rclpy.create_node('mid360_registration_fixture')
     cloud = node.create_publisher(PointCloud2, '/pr33/cloud', 2)
+    odom = node.create_publisher(Odometry, '/pr33/odom', 2)
+    stamps = set()
     health, transforms = [], []
     node.create_subscription(Header, '/navigation/localization_health',
                              lambda msg: health.append(msg.stamp.sec), 10)
@@ -35,6 +38,10 @@ def main():
             if data:
                 cloud.publish(create_cloud_xyz32(Header(
                     frame_id='odom', stamp=node.get_clock().now().to_msg()), data))
+            stamp = node.get_clock().now().to_msg()
+            stamps.add((stamp.sec, stamp.nanosec))
+            odom.publish(Odometry(header=Header(frame_id='odom', stamp=stamp),
+                                  child_frame_id='base_footprint'))
             rclpy.spin_once(node, timeout_sec=.04)
             time.sleep(.03)
             if predicate and predicate():
@@ -53,6 +60,8 @@ def main():
                 'ros2', 'run', 'small_gicp_relocalization', 'small_gicp_relocalization_node',
                 '--ros-args', '-p', f'prior_pcd_file:={pcd}', '-p', 'base_frame:=base_footprint',
                 '-p', 'lidar_frame:=base_footprint', '-p', 'input_cloud_topic:=/pr33/cloud',
+                '-p', 'correction_odom_topic:=/pr33/odom', '-p', 'max_iterations:=20', '-p', 'tracking_dist_sq:=0.0225',
+                '-p', 'robot_base_frame:=base_footprint',
             ], start_new_session=True)
             try:
                 drive(disjoint, 2.5)
@@ -66,6 +75,12 @@ def main():
                 assert len(transforms) == count, 'Rejected scans republished an old transform'
                 drive(points, 4., lambda: health and health[-1] > 0 and len(transforms) > count)
                 drive(None, 4., lambda: health and health[-1] == 0)
+                drive(None, .45)
+                count = len(transforms)
+                drive(None, .75)
+                assert len(transforms) == count, 'Odom extended stale registration'
+                times = [(tf.header.stamp.sec, tf.header.stamp.nanosec) for tf in transforms]
+                assert set(times) <= stamps and times == sorted(set(times)), 'Wrong correction times'
                 print('PASS small_gicp rejects invalid initial scans, invalidates on rejection and dropout, and recovers')
             finally:
                 if process.poll() is None:
