@@ -157,13 +157,13 @@ class GamepadTeleop(Node):
         except ValueError:
             return
 
-    def input_fault(self, reason):
+    def input_fault(self, reason, detail):
         self.scan_recovery = None
         # Require new release edges for mode changes. Preserve emergency buttons.
         self.logic.released.intersection_update((self.cfg.estop_button, self.cfg.stop_button))
         self.logic.update([], [], time.monotonic())
         if self.owning:
-            self.get_logger().error(f'Gamepad input unsafe: {reason}; stopping ROS_CONTROL')
+            self.get_logger().error(f'Gamepad input unsafe: {reason}; stopping ROS_CONTROL ({detail})')
             self.release(reason)
             self.call(self.stop_client, Trigger.Request(), 'STOP(' + reason + ')')
 
@@ -171,11 +171,18 @@ class GamepadTeleop(Node):
         now = time.monotonic()
         continuous = self.logic.fresh(now)
         stamp = message.header.stamp
-        valid_stamp = self.watchdog.valid_stamp(
-            stamp.sec*1_000_000_000 + stamp.nanosec, self.get_clock().now().nanoseconds)
+        stamp_ns = stamp.sec*1_000_000_000 + stamp.nanosec
+        clock_ns = self.get_clock().now().nanoseconds
+        previous_ns = self.watchdog.last_stamp
+        gap = now - self.logic.joy_at
+        valid_stamp = self.watchdog.valid_stamp(stamp_ns, clock_ns)
         events = self.logic.update(message.axes, message.buttons, now)
         if (not valid_stamp or not self.logic.valid or (self.owning and not continuous)):
-            self.input_fault('joy_timestamp' if not valid_stamp else 'joy_lost')
+            self.input_fault('joy_timestamp' if not valid_stamp else 'joy_lost',
+                             f'source=callback gap_ms={gap*1000:.1f} '
+                             f'age_ms={(clock_ns-stamp_ns)/1e6:.1f} '
+                             f'stamp_delta_ms={(stamp_ns-previous_ns)/1e6:.1f} '
+                             f'valid_axes_buttons={self.logic.valid}')
             events = [event for event in events if event in ('STOP', 'ESTOP')]
         # Held LB is fine. Never inherit throttle from a pending handover or reconnect.
         if (not continuous or not self.logic.valid or not self.owning
@@ -359,11 +366,16 @@ class GamepadTeleop(Node):
     # --- 20 Hz output -----------------------------------------------------------------------
     def tick(self):
         now = time.monotonic()
-        if self.owning and (not self.logic.fresh(now) or (
-                self.drive_ready and not self.logic.throttle_idle() and
-                not 0 <= self.get_clock().now().nanoseconds - self.watchdog.last_stamp <= 200_000_000)):
-            self.input_fault('joy_lost')
-            return
+        if self.owning:
+            fresh = self.logic.fresh(now)
+            age_ns = self.get_clock().now().nanoseconds - self.watchdog.last_stamp
+            if not fresh or (self.drive_ready and not self.logic.throttle_idle()
+                             and not 0 <= age_ns <= 200_000_000):
+                cause = 'drive_stamp' if fresh else 'input_timeout'
+                self.input_fault('joy_lost', f'source=timer cause={cause} '
+                                 f'gap_ms={(now-self.logic.joy_at)*1000:.1f} '
+                                 f'age_ms={age_ns/1e6:.1f}')
+                return
         if self.scan_recovery is not None and (now > self.scan_recovery[0]
                 or not self.logic.deadman(now) or not self.logic.throttle_idle()):
             self.scan_recovery = None

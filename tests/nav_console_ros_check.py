@@ -18,6 +18,7 @@ from geometry_msgs.msg import TwistStamped, PointStamped
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from demo_interfaces.srv import SetRuntimeMode
+from nav2_msgs.srv import LoadMap
 from gamepad_teleop.node import GamepadTeleop
 
 rclpy.init()
@@ -51,6 +52,15 @@ def trigger(name):
 
 
 n.create_service(SetRuntimeMode, "/robot/set_mode", mode)
+
+
+def resume(req, res):
+    calls.append(req.map_url)
+    res.result = LoadMap.Response.RESULT_SUCCESS
+    return res
+
+
+n.create_service(LoadMap, "/navigation/resume_mapping", resume)
 from relay import SERVICES
 
 for key, topic in SERVICES.items():
@@ -117,6 +127,15 @@ try:
     until("ticket")
     time.sleep(0.9)
     assert not calls and not vel
+    send("resumeMap", False, name="checkpoint")
+    runtime.update(mapping=True)
+    time.sleep(0.1)
+    send("resumeMap", name="checkpoint")
+    until("ticket", lambda m: not m["pending"])
+    assert calls == ["checkpoint"] and not vel and not goals
+    calls.clear()
+    runtime.update(mapping=False)
+    time.sleep(0.1)
     send("drive", False, throttle=1, steer=0)
     send("manual")
     bound = until("ticket", lambda m: m.get("owner") == "test-window")

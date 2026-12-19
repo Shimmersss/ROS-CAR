@@ -39,6 +39,7 @@ TOPICS = {
     "/tf": "tf2_msgs/msg/TFMessage",
     "/tf_static": "tf2_msgs/msg/TFMessage",
     "/map": "nav_msgs/msg/OccupancyGrid",
+    "/mapping/merged_map": "nav_msgs/msg/OccupancyGrid",
     "/local_costmap/costmap": "nav_msgs/msg/OccupancyGrid",
     "/global_costmap/costmap": "nav_msgs/msg/OccupancyGrid",
     "/scan": "sensor_msgs/msg/LaserScan",
@@ -215,7 +216,7 @@ class Feed:
                 self.values.pop(topic, None)
             if transform is None:
                 return
-            if topic == "/map" or topic.endswith("/costmap"):
+            if topic in ("/map", "/mapping/merged_map") or topic.endswith("/costmap"):
                 meta = m.info
                 self.sequence += 1
                 self.grids[topic] = (
@@ -310,8 +311,11 @@ class Feed:
             grids = {
                 k: id_
                 for k, (t, id_, _) in self.grids.items()
-                if live and (k == "/map" or (car and now - t < 2.5))
+                if live and k != "/mapping/merged_map" and (k == "/map" or (car and now - t < 2.5))
             }
+            merged = self.grids.get("/mapping/merged_map")
+            if live and robot.get("mapping") and merged and now - merged[0] < 3:
+                grids["/map"] = merged[1]
             if "/map" not in grids and self.saved and not robot.get("mapping"):
                 grids["/map"] = "saved"
             return dict(
@@ -434,7 +438,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("非法请求")
             if q["action"] == "goal":
                 check_point(self.server.feed, q)
-            if q["action"] == "selectMap":
+            if q["action"] in ("selectMap", "resumeMap"):
                 entry = self.server.feed.remote.get(q["key"])
                 if not entry or not entry[3] or entry[0]["source"] != q["name"]:
                     raise ValueError("请刷新车端地图列表后重选")

@@ -16,7 +16,8 @@ def main():
     qos = QoSProfile(depth=1000)
     pub = node.create_publisher(Joy, 'joy_raw', qos)
     node.create_subscription(Joy, 'joy', lambda m: received.append((time.monotonic(), m)), qos)
-    proc = subprocess.Popen([get_package_prefix('joy_rate_limiter')+'/lib/joy_rate_limiter/joy_rate_limiter'])
+    proc = subprocess.Popen([get_package_prefix('joy_rate_limiter')+'/lib/joy_rate_limiter/joy_rate_limiter',
+                             '--ros-args', '-p', 'axis_deadzone:=0.05'])
 
     def spin(seconds):
         end = time.monotonic()+seconds
@@ -32,6 +33,29 @@ def main():
             assert time.monotonic() < deadline and proc.poll() is None, 'limiter did not start'
             spin(.1)
         spin(.5)
+        # Stick held, with small physical variations in the other stick. joy_node
+        # must see the events before deadzone shaping. Stamps must not be replaced.
+        for throttle in (.525, -.525, 1., -1., 0.):
+            received.clear()
+            stamps = set()
+            for i in range(22):
+                sample = Joy(axes=[.01 if i % 2 else -.01, throttle, 1., 0., 0., 1., 0., 0.],
+                             buttons=[0, 0, 0, 0, 1])
+                sample.header.stamp = node.get_clock().now().to_msg()
+                stamps.add((sample.header.stamp.sec, sample.header.stamp.nanosec))
+                pub.publish(sample)
+                spin(.03)
+            spin(.06)
+            expected = {0.: 0., .525: .5, -.525: -.5, 1.: 1., -1.: -1.}[throttle]
+            assert len(received) >= 10, len(received)
+            assert max(b[0]-a[0] for a, b in zip(received, received[1:])) < .2
+            for _, m in received:
+                assert m.axes[0] == 0. and abs(m.axes[1]-expected) < 1e-6
+                assert m.axes[2] == 1. and m.buttons[4] == 1
+                assert (m.header.stamp.sec, m.header.stamp.nanosec) in stamps
+            received.clear()
+            spin(.55)
+            assert not received, 'input silence must never create a new report'
         # Flood: a jittering stick near 1 kHz.
         received.clear()
         start = time.monotonic()

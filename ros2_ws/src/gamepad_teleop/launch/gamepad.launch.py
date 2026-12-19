@@ -5,7 +5,8 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
+from launch_ros.actions import ComposableNodeContainer, Node
+from launch_ros.descriptions import ComposableNode
 
 
 def teleop(context):
@@ -38,16 +39,23 @@ def generate_launch_description():
         DeclareLaunchArgument('follow_mode', default_value='FOLLOW', choices=['FOLLOW', 'NAVIGATION']),
         DeclareLaunchArgument('nav_gears', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('high_gear_enabled', default_value='false', choices=['true', 'false']),
-        # Only input events may refresh Joy. Never restamp cached throttle on a timer.
-        Node(package='joy', executable='joy_node', name='joy_node', output='screen',
-             condition=IfCondition(LaunchConfiguration('with_joy_driver')),
-             remappings=[('joy', 'joy_raw')],
-             parameters=[{'device_id': LaunchConfiguration('device_id'), 'deadzone': 0.05,
-                          # Coalesce noisy axis events before DDS and the downstream limiter.
-                          'coalesce_interval_ms': 8, 'autorepeat_rate': 0.0}]),
-        # A noisy stick floods joy_raw (>1000 Hz); cap it before the Python teleop. Buttons pass at once.
-        Node(package='joy_rate_limiter', executable='joy_rate_limiter', name='joy_rate_limiter',
-             output='screen', condition=IfCondition(LaunchConfiguration('with_joy_driver')),
-             parameters=[{'max_rate_hz': 50.0}]),
+        # Keep the kHz raw path in-process. Only real device events can refresh
+        # Joy. The limiter preserves timestamps, button edges and the 5% deadzone.
+        ComposableNodeContainer(
+            name='gamepad_input', namespace='', package='rclcpp_components',
+            executable='component_container', output='screen',
+            condition=IfCondition(LaunchConfiguration('with_joy_driver')),
+            composable_node_descriptions=[
+                ComposableNode(
+                    package='joy_rate_limiter', plugin='JoyRateLimiter', name='joy_rate_limiter',
+                    parameters=[{'max_rate_hz': 50.0, 'axis_deadzone': 0.05}],
+                    extra_arguments=[{'use_intra_process_comms': True}]),
+                ComposableNode(
+                    package='joy', plugin='joy::Joy', name='joy_node',
+                    remappings=[('joy', 'joy_raw')],
+                    parameters=[{'device_id': LaunchConfiguration('device_id'), 'deadzone': 0.0,
+                                 'coalesce_interval_ms': 8, 'autorepeat_rate': 0.0}],
+                    extra_arguments=[{'use_intra_process_comms': True}]),
+            ]),
         OpaqueFunction(function=teleop),
     ])

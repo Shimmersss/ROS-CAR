@@ -89,6 +89,10 @@ function catalog() {
       button.disabled = true;
       button.onclick = () => request('selectMap', { key, name: item.name, previous: state.control.selected });
       row.append(button);
+      const resume = el('button', '断点续建');
+      resume.dataset.resumeKey = key;
+      resume.onclick = () => request('resumeMap', { key, name: item.name });
+      row.append(resume);
     }
     card.append(pic, el('strong', name), el('p', info), row);
     list.append(card);
@@ -219,6 +223,16 @@ let lastResult,
   sending = false,
   sequence = 0;
 function updateSelection() {
+  const ready = state.data['/robot/state']?.mapping && state.control?.canResume;
+  for (const b of all('[data-resume-key]')) {
+    const reason = !liveControl() ? '等待控制连接' : !ready ? '先在旧图覆盖处新建图，等待续建服务' :
+      map?.source === '/mapping/merged_map' ? '本轮已合并，请另存新图' :
+      state.control.pending ? '正在处理请求' :
+      state.data['/control/state']?.authority_state !== 'DISARMED' ? '请先停车撤权' :
+      !state.car || !map ? '等待实时地图和定位' : '';
+    b.disabled = !!reason;
+    b.title = reason || '保持静止，将本轮地图与这张旧图对齐';
+  }
   const selected = state.control?.selected;
   text('selection', selected ? '当前选择 · ' + selected : '车端选择未读取');
   for (const b of all('[data-map-key]')) {
@@ -345,7 +359,8 @@ async function send(action, extra = {}, ctx = context(), boundTicket = null) {
         }
       }, 60000);
     }
-    if (!moving) notifyUser('请求已转交，等待车端状态 · ' + (actions[action]?.[0] || action));
+    if (!moving) notifyUser(action === 'resumeMap' ? '正在匹配旧地图，请保持静止' :
+      '请求已转交，等待车端状态 · ' + (actions[action]?.[0] || action));
   } catch (e) {
     if (current !== sequence) return;
     if (moving) leave('input');
@@ -370,7 +385,7 @@ function request(action, extra = {}) {
   }
   const ctx = context();
   const label =
-    action === 'selectMap'
+    action === 'resumeMap' ? '对齐并续建 ' + extra.name + '，保留原件，保存时另存新图' : action === 'selectMap'
       ? '选择 ' + extra.name + ' 作为导航地图，下次定位加载'
       : action === 'goal'
         ? '导航至 (' + num(extra.x) + ', ' + num(extra.y) + ') m'

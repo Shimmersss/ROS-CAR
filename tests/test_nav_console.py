@@ -238,3 +238,17 @@ def test_mapping_identity_never_applies_to_saved_map(feed):
     feed.put("/robot/state", Obj(data='{"phase":"IDLE","module":"NAVIGATION","mapping":false,"generation":2}'), t)
     feed.edges["base_footprint"] = ("odom", (2, 1, 0), t)
     assert feed.snapshot()["car"] is None
+
+
+def test_merged_preview_only_in_mapping(feed):
+    now = time.monotonic()
+    feed.put("/robot/state", Obj(data='{"module":"NAVIGATION","mapping":true}'), now)
+    feed.grids["/map"] = (now, "local", {})
+    feed.grids["/mapping/merged_map"] = (now, "union", {})
+    assert feed.snapshot()["grids"] == {"/map": "union"}
+    feed.grids["/mapping/merged_map"] = (now - 5, "old", {})
+    assert feed.snapshot()["grids"] == {"/map": "local"}
+    feed.put("/robot/state", Obj(data='{"module":"NAVIGATION","mapping":false}'), now)
+    feed.grids["/map"] = (now, "nav", {})
+    feed.grids["/mapping/merged_map"] = (now, "late", {})
+    assert feed.snapshot()["grids"] == {"/map": "nav"}

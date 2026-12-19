@@ -14,6 +14,7 @@ from demo_interfaces.srv import SetRuntimeMode
 from gamepad_teleop.logic import GamepadConfig, TeleopLogic
 from geometry_msgs.msg import PointStamped, Twist, TwistStamped
 from nav_msgs.msg import Odometry
+from nav2_msgs.srv import LoadMap
 from rcl_interfaces.srv import GetParameters
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -44,6 +45,7 @@ class Relay(Node):
     def __init__(self):
         super().__init__("console_remote")
         self.calls = {k: self.create_client(Trigger, v) for k, v in SERVICES.items()}
+        self.calls["resumeMap"] = self.create_client(LoadMap, "/navigation/resume_mapping")
         self.mode = self.create_client(SetRuntimeMode, "/robot/set_mode")
         self.goal = self.create_publisher(PointStamped, "/clicked_point", 1)
         self.gear = self.create_publisher(String, "/gamepad/web_gear", 1)
@@ -200,6 +202,7 @@ class Relay(Node):
             selected=self.selected,
             scanMount=self.scan_mount,
             canSelect=self.can_select(),
+            canResume=self.calls["resumeMap"].service_is_ready(),
             owner=self.owner[0] if self.owner else None,
             manualContext=dict(generation=self.owner[1], epoch=self.owner[2]) if self.owner else None,
             high=self.high,
@@ -322,6 +325,11 @@ class Relay(Node):
             return
         if a == "reset":
             a = {"ESTOP": "reset_estop", "FAULT": "reset_fault"}[g["authority_state"]]
+        elif a == "resumeMap":
+            if not r.get("mapping") or g.get("authority_state") != "DISARMED":
+                raise ValueError("请先开启新建图、停车撤权，再选择续建地图")
+            if not isinstance(q.get("name"), str):
+                raise ValueError("地图名称无效")
         elif a not in (*MODES, "locate", "new", "save", "cancel", "recover"):
             raise ValueError("指令不支持")
         if a == "save" and not r.get("mapping"):
@@ -340,7 +348,10 @@ class Relay(Node):
             if a == "manual":
                 self.release()
             raise ValueError("车端服务未就绪")
-        req = SetRuntimeMode.Request(mode=MODES[a]) if a in MODES else Trigger.Request()
+        if a == "resumeMap":
+            req = LoadMap.Request(map_url=q["name"])
+        else:
+            req = SetRuntimeMode.Request(mode=MODES[a]) if a in MODES else Trigger.Request()
         token = (q["id"], now())
         self.pending = token
         self.tickets.clear()
@@ -350,6 +361,13 @@ class Relay(Node):
                 return
             self.pending = None
             res = f.result() if not f.exception() else None
+            if a == "resumeMap":
+                ok = bool(res and res.result == LoadMap.Response.RESULT_SUCCESS)
+                detail = ("续建已对齐 · " + q["name"] if ok else
+                          "未合并，请检查地图并在旧图特征清晰处重试" if res and res.result == 2 else
+                          "未合并，请检查是否已续建或定位数据尚未就绪")
+                emit(result=q["id"], ok=ok, detail=detail)
+                return
             ok = bool(res and res.success)
             if a == "save":
                 self.saved.publish(

@@ -109,12 +109,28 @@ function event(key, msg, tone = '') {
   $('events').prepend(row);
   if ($('events').childElementCount > 100) $('events').lastChild.remove();
 }
+function mappingWarning(lio, car) {
+  if (lio?.ok === false) {
+    const p = lio.fault_pose;
+    const cause = lio.fault === 'lio_nonplanar_pose' && p
+      ? `横滚 ${num(p.roll_deg, 1)}°，俯仰 ${num(p.pitch_deg, 1)}°，倾角上限 ${num(p.max_tilt_deg, 1)}°，高度 ${num(p.z_m)} m`
+      : translate(lio.fault || lio.reason || '定位异常');
+    return {
+      title: lio.fault ? '建图定位故障 · 请停车' : '建图定位暂不可用',
+      body: cause + (lio.fault ? '。请先另存进度，放平车辆后重新建图。' : '。等待定位恢复。'),
+      tone: lio.fault ? 'danger' : 'warn',
+    };
+  }
+  if (!car) return { title: '等待建图定位', body: '暂无有效车位，地图仅供参考。', tone: 'warn' };
+  return null;
+}
 function status() {
   const d = state.data,
     r = d['/robot/state'] || {},
     g = d['/control/state'] || {},
     n = d['/navigation/state'] || {},
     lio = d['/navigation/lio_state'];
+  const warning = r.mapping && mappingWarning(lio, state.car);
   const on = state.connected,
     idle = r.phase === 'IDLE' && r.module !== 'NAVIGATION',
     auth = g.authority_state;
@@ -160,9 +176,11 @@ function status() {
   } else if (idle) {
     title = '车辆待机';
     body = '导航模块未启动，地图仅供选点预览。';
+  } else if (warning) {
+    ({ title, body, tone } = warning);
   } else if (r.mapping) {
-    title = '正在建图';
-    body = !map ? '等待实时栅格地图。' : !state.car ? '地图已接收，等待车位。' :
+    title = map?.source === '/mapping/merged_map' ? '正在续建 · 已对齐旧图' : '正在建图';
+    body = !map ? '等待实时栅格地图。' :
       '实时栅格 ' + map.w + ' × ' + map.h + ' · ' + (d['/scan']?.length || 0) + ' 个雷达点';
   } else if (lio?.ok === false) {
     title = '定位数据不可用';
@@ -217,7 +235,7 @@ function status() {
           ? scan.length + ' 个回波'
           : idle
             ? '未启动'
-            : '无新扫描',
+            : warning ? '等待定位投影' : '无新扫描',
       !!scan?.length,
     ],
     [
@@ -280,10 +298,10 @@ function status() {
         ? map.w + ' × ' + map.h + ' 栅格　 ' + num(map.r) + ' m / 格　 ' + map.source
         : '暂无可用地图',
   );
-  text('viewname', localView ? '局部雷达' : r.mapping ? '实时建图' : '全局地图');
+  text('viewname', localView ? '局部雷达' : warning ? '建图 · 车位不可用' : r.mapping ? '实时建图' : '全局地图');
   $('switchview').hidden = !state.relative || !state.grids['/map'];
   text('switchview', localView ? '看地图' : '看雷达');
-  text('maptype', localView ? 'odom' : r.mapping && map ? 'SLAM' : !map ? '暂无地图' : map.id.startsWith('jetson-') ? '车端已选' : map.id === 'saved' ? '已保存' : '实时');
+  text('maptype', localView ? 'odom' : warning && map ? '仅供参考' : r.mapping && map ? 'SLAM' : !map ? '暂无地图' : map.id.startsWith('jetson-') ? '车端已选' : map.id === 'saved' ? '已保存' : '实时');
   text(
     'age',
     state.errors?.length

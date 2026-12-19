@@ -84,6 +84,8 @@ ros2 service call /robot/set_mode demo_interfaces/srv/SetRuntimeMode '{mode: IDL
 | `/robot/relocalize` | 停车撤权，在配置地图上进入 RELOCALIZING，完成后 `relocalization_ok`。核对实际位姿后重新申请 NAVIGATION | `saved_map_required` 需同时配置 NAV_MAP、NAV_CLOUD_MAP。新建图后直接申请导航可能返回 `relocalization_required` |
 | `/navigation/cancel_goal` | 取消目标并清导航器自身故障，保留模式。需要撤权时另调 /robot/stop | 不清 guard 的 FAULT 或 ESTOP |
 
+MID360 的 `/navigation/resume_mapping` 使用 `nav2_msgs/srv/LoadMap`，`map_url` 填车端地图目录下的相对名称（无扩展名）。新建图后在原图覆盖处静止操作。服务使用最近 8 帧 LIO 点云匹配旧 PCD，成功返回 result=0 和合并栅格。无效地图或匹配失败返回 2，数据未就绪或本轮已经合并返回 255。控制台从 `/mapping/merged_map` 读取合并预览（`nav_msgs/msg/OccupancyGrid`），`/map` 仍为本轮 SLAM 局部成果。合并后 `/navigation/save_map` 另存合并栅格和点云。不发布速度、授权、导航目标或 TF。
+
 新建图和重定位成功后均为 `mode=IDLE, phase=IDLE, module=NAVIGATION, source=none, authority_epoch=null`。Trigger 请求为 `{}`，检查 `success/message`。例如在建图期间保存：
 
 ```bash
@@ -161,6 +163,8 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 十字键操作时回中摇杆，只按住 LB 和一个方向。重新连接后先松开十字键。左右操作只用于 Demo 待机、手动控制或导航场景，先撤销旧授权和目标。准备阶段 `/robot/state.phase` 分别为 `RELOCALIZING`、`MAPPING`，成功后为 `IDLE`，`module=NAVIGATION`，`source=none`，`authority_epoch=null`，`detail` 为 `relocalization_ok` 或 `mapping_ok`，`mapping` 区分建图会话。失败时查看服务消息和 `detail`。B 或 BACK 可中断。普通停车保留导航模块，重新定位会卸载当前会话，请先存图。
 
 **手柄失联保护（12 月 19 日事件驱动版）**　启动器将 joy_node 的 autorepeat_rate 设为 0，关闭缓存输入的定时重发。只要设备持续提供有效新事件，固定油门、连续推杆均无时长限制。手柄节点拒绝空、重复、倒退、未来或超过 200 ms 的时间戳。行驶时也会在 20 Hz 输出前检查输入年龄，超时发零、释放发布者并请求停车，重新收到输入不会自动恢复行驶。仅在设备提供新事件时，长按组合键才能持续计时。设备无事件时仍会超时。若接收器在无线失联后自行重复上报，软件不能仅凭事件判断链路正常，须在隔离驱动动力后复验。
+
+**转向断流修订（本地验证，未部署）**　joy::Joy 和 JoyRateLimiter 在 gamepad_input 内使用进程内通信。/joy_raw 改为未做 5% 死区处理的设备事件，/joy 仍应用原 5% 死区和 50 Hz 常规限频，按键和十字键变化立即转发。下游手柄 0.12 死区不变。两个包须配套编译更新，禁止只改驱动参数。发生 joy_lost 时查 gamepad.log 的 source、cause、gap_ms、age_ms 及 joy_raw resumed 的源时间差，区分输入空窗、调度延迟和格式错误。保持不变且设备完全无事件时仍会停车。部署前隔离驱动动力，复核无线断开、接收器重复上报、重连和原始轴抖动。
 
 启动前已有的按键不会触发动作。接管期间，`/joy` 超过 0.5 秒没有更新，或接收到格式不符的输入时，手柄节点发零并调用 `/robot/stop`。语音、API 或冲突导致调度器离开 `ROS_CONTROL` 时，手柄节点释放发布者，需重新按 LB+START。Demo 启动时设 `follow_button=2`、`navigation_button=3`、`map_action_axis=6`、`save_map_axis=7`。单独启动手柄节点时这些功能默认关闭。
 
