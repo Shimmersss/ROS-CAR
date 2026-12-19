@@ -139,8 +139,8 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 | 操作（Xbox 布局） | 作用 |
 |---|---|
 | 按住 LB + 按 START（前后杆空挡） | `/robot/set_mode ROS_CONTROL`。保持 LB 按下，接管成功后从空挡推前后杆即可行驶。无需松键或等待，转向杆偏移不阻止接管。接管时或重新按 LB 时已有的前后杆偏量不会直接发车 |
-| 按住 LB + 左摇杆上下 | 前进/后退，低档 0.15 / 0.10 m/s，高档 0.50 / 0.30 m/s |
-| 按住 LB + 点按 RB（两摇杆回中） | 已接管且启用高档配置时切换低档/高档，每次接管从低档开始 |
+| 按住 LB + 左摇杆上下 | 前进/后退，满杆前进低、中、高档分别为 0.10、0.30、0.50 m/s，倒车分别为 0.10、0.10、0.30 m/s，受当前 guard 限制 |
+| 按住 LB + 点按 RB（两摇杆回中） | 已接管且启用高档配置时按低→中→高→低循环，每次接管从低档开始 |
 | 导航中按住 LB + 点按 RB（摇杆回中） | 仅启用 `NAV_SPEED_GEARS` 时生效。按中速 0.30 → 高速 0.50 → 低速 0.10 → 中速循环，单位 m/s，变更后播报。手动档位独立 |
 | 按住 LB + 右摇杆左右 | 按曲率转向，最小半径 0.4 m、角速度上限 0.50 rad/s，车速为零时不转 |
 | 松开 LB | 立即输出零，保持 ROS_CONTROL |
@@ -152,9 +152,15 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 | LB + 十字键右，保持 1 秒 | `/robot/new_map`（Trigger）。停车撤权，创建独立建图会话。就绪后按 LB + START 手动接管，重复请求不会清空正在建的图 |
 | 按住 LB + 按住十字键上或下一秒（两摇杆回中） | MID360 建图时调用 `/navigation/save_map`，在板端 `~/ROSCAR-maps/` 写入 `map_日期_时间.yaml/pgm/pcd`，不覆盖旧图，不改变模式和运动。播报「地图已保存」「没有在建图，无法保存」或「地图保存失败」；结果同时发布到 `/gamepad/map_save` |
 
+实体手柄松杆归零不等待。前后方向突变时先输出零速，持续反向输入至少 60 ms 才按原加速度起步，单个回弹采样不能靠定时器重复使用。连续回中 100 ms 后可直接向任一方向起步。无需额外按键。上述时间按手柄采样计算，实际停稳还需制动时间。
+
 导航三档仅在已有地图且启用 NAV_SPEED_GEARS 时使用，源码默认关闭，未据此确认车端可用。手柄使用 `/navigation/gear_request`（String JSON，`epoch`、`stamp_ns`）。速度适配器只接受当前授权、300 ms 内的新请求，按档位发布 `/navigation/speed_limit`（nav2_msgs/SpeedLimit，绝对 m/s），同步限制输出。Foxglove 可读 `/navigation/speed_gear`（String JSON，`epoch`、`gear` 1 至 3、`speed_mps`、`stamp_ns`、`changed`）。播报节点只处理当前授权的变档事件，不重复播报心跳。切档不申请运动授权，不发导航目标。
 
+网页手柄通过 SSH 会话运行可选的 ROS 客户端。手动接管只在申请 ROS_CONTROL 时创建 `/robot/cmd_vel`（TwistStamped），申请失败或退出即释放。选点用新的 map 系 `/clicked_point`。开启 nav_gears 的新版手柄节点另订阅 `/gamepad/web_gear`（std_msgs/String，同 gear_request 的 JSON）。仅在 NAVIGATION/ACTIVE、非建图、未接管、未切换、授权 epoch 一致且请求年龄在 0 至 300 ms 时原样转交唯一的 `/navigation/gear_request` 发布者，不刷新时间戳。最终档位以 `/navigation/speed_gear` 回报为准。
+
 十字键操作时回中摇杆，只按住 LB 和一个方向。重新连接后先松开十字键。左右操作只用于 Demo 待机、手动控制或导航场景，先撤销旧授权和目标。准备阶段 `/robot/state.phase` 分别为 `RELOCALIZING`、`MAPPING`，成功后为 `IDLE`，`module=NAVIGATION`，`source=none`，`authority_epoch=null`，`detail` 为 `relocalization_ok` 或 `mapping_ok`，`mapping` 区分建图会话。失败时查看服务消息和 `detail`。B 或 BACK 可中断。普通停车保留导航模块，重新定位会卸载当前会话，请先存图。
+
+**手柄失联保护（12 月 19 日事件驱动版）**　启动器将 joy_node 的 autorepeat_rate 设为 0，关闭缓存输入的定时重发。只要设备持续提供有效新事件，固定油门、连续推杆均无时长限制。手柄节点拒绝空、重复、倒退、未来或超过 200 ms 的时间戳。行驶时也会在 20 Hz 输出前检查输入年龄，超时发零、释放发布者并请求停车，重新收到输入不会自动恢复行驶。仅在设备提供新事件时，长按组合键才能持续计时。设备无事件时仍会超时。若接收器在无线失联后自行重复上报，软件不能仅凭事件判断链路正常，须在隔离驱动动力后复验。
 
 启动前已有的按键不会触发动作。接管期间，`/joy` 超过 0.5 秒没有更新，或接收到格式不符的输入时，手柄节点发零并调用 `/robot/stop`。语音、API 或冲突导致调度器离开 `ROS_CONTROL` 时，手柄节点释放发布者，需重新按 LB+START。Demo 启动时设 `follow_button=2`、`navigation_button=3`、`map_action_axis=6`、`save_map_axis=7`。单独启动手柄节点时这些功能默认关闭。
 
@@ -170,7 +176,7 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 
 其他 demo 部署默认关闭手柄。完成安装并停止任何临时手柄节点后，可在私有 `robot.env` 显式设置 `DEMO_GAMEPAD=true`（可选 `GAMEPAD_DEVICE_ID`）并重启服务。重启会短暂中断语音、底盘和调度器。手柄由 `run_demo_runtime.sh` 作为可选模块启动，日志在 `artifacts/demo-runtime/gamepad.log`，手柄进程退出不会重启底盘或语音。
 
-当前板端已显式开启 `DEMO_GAMEPAD_HIGH_GEAR=true`。此开关提高 camera guard 手动上限及串口上限，调度器按当前 guard 限速。lidar guard 下高档仍受 +0.20 / −0.10 m/s 限制。FOLLOW 和相对运动各自仍限 0.20 m/s。档位变化记录到 `gamepad.log`，高档的实车速度、制动距离和换向表现需单独验收。
+2026-12-17 板端已启用 `DEMO_GAMEPAD_HIGH_GEAR=true` 并核对实体手柄三档参数。此开关提高 camera guard 手动上限及串口上限，调度器按当前 guard 限速。切到 lidar guard 后以 `/control/state` 的 `external_limits` 为准。FOLLOW 和相对运动各自仍限 0.20 m/s。档位变化记录到 `gamepad.log`，[三档实测记录](../demo/导航标定记录.md)列出制动与换向验证范围。
 
 在核心已运行、工作区已安装该包且没有其他手柄实例时，也可单独启动：
 

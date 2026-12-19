@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<title>ROSCAR · 仿真回放</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1219;color:#e8f1f8;font:15px system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1160px;margin:auto;padding:3vh 3vw}
+header,nav,footer,.row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+header{margin-bottom:22px}b{color:#52e2c9;letter-spacing:2px}
+h1{font-size:20px;margin:0}small,footer,p{color:#9eb1c3;font-size:13px}
+small{margin-left:auto}
+button,select{cursor:pointer;color:inherit;background:#192935;border:1px solid #334656;padding:9px 15px;font:inherit;border-radius:8px}
+button:hover{border-color:#52e2c9}
+button[aria-pressed=true],#play{background:#52e2c9;color:#092d2a;border-color:transparent;font-weight:600}
+section{margin:16px 0;background:#101e29;border:1px solid #263c4e;border-radius:14px;overflow:hidden}
+.row,footer{padding:12px 18px}strong{color:#ffbf6b}
+canvas{display:block;width:100%;height:clamp(240px,48vh,520px);background:#101b25}
+input{width:100%;margin:12px 0;accent-color:#52e2c9;cursor:pointer}
+footer{border-top:1px solid #263c4e;justify-content:space-between}
+#time{margin-left:auto}p{line-height:1.7}
+@media(max-width:640px){button,select{font-size:13px;padding:8px}small{margin:0}.row,footer{padding:10px}nav{gap:5px}canvas{height:235px}}
+</style>
+<script defer src="replay-data.js"></script>
+<script defer src="replay.js"></script>
+<main>
+<header><b>ROSCAR</b><h1>仿真回放</h1><small>WEBOTS　/　2026.12.18　·　只读离线记录</small></header>
+<nav aria-label="选择试验"></nav>
+<section>
+<div class="row"><strong id="status"></strong><small id="speed"></small></div>
+<canvas aria-label="地图局部与后轴轨迹"></canvas>
+<footer><span style="color:#52e2c9">━ 已走轨迹</span><span>┄ 后续实录</span><span style="color:#ffbf6b">■ 场景障碍物</span><span id="summary"></span></footer>
+</section>
+<div class="row">
+<button id="play">播放</button><button id="reset">从头看</button><button id="jump">关键时刻</button>
+<select aria-label="播放速度"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+<output id="time"></output>
+<input type="range" min="0" step="0.001" aria-label="回放进度">
+</div>
+<p id="note"></p>
+<p>轨迹来自仿真后轴采样，虚线为后续实录。障碍物按场景时序重建。未录制 Nav2 规划线，回放不连接小车。</p>
+</main>
+</html>

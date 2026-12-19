@@ -1,21 +1,23 @@
 # ROSCAR · 室内人体跟随小车
 
-ROSCAR 是一台室内小车，能跟随人、检测跌倒、建图导航和拍照检测。Jetson 用 `scripts/run_demo_onboard.sh` 开机待命，各功能按需启动。手柄可随时接管，Foxglove 可查看二维地图和三维点云。使用说明见[整车文档](docs/demo/README.md)和 [ROS 接口](docs/interfaces/Demo按需模式ROS接口.md)。
+ROSCAR 是一台室内小车，能跟随人、检测跌倒、建图导航和拍照检测。Jetson 用 `scripts/run_demo_onboard.sh` 开机待命，各功能按需启动。手柄可在授权通过后接管，Foxglove 可查看二维地图和三维点云。使用说明见[整车文档](docs/demo/README.md)和 [ROS 接口](docs/interfaces/Demo按需模式ROS接口.md)。
 
 各模块的验证程度不同。容器编译、CI 单测、合成测试和离线录像回放都不等于 Jetson 实机或实车验收；具体证据见 [WORKLOG](WORKLOG.md)。
 
-## 当前状态（2026-12-15）
+**接手项目先读[项目交接文档](docs/项目交接文档.md)**，核对部署版本、控制链、已知故障和复验顺序。
+
+## 当前状态（2026-12-19）
 
 | 模块 | 状态 |
 |---|---|
 | 整车 | 开机 IDLE/DISARMED，语音、底盘、Foxglove 和唯一 guard 常驻。跟随、导航、ROS 控制及拍照任务按需切换。当前板端已验证导航启动、无线出图及手柄接管，视觉跟随与导航双向切换仍待联验 |
-| 手柄 | LB+START 接管，保持 LB 按下，接管成功后从空挡推前后杆行驶，松 LB 归零，B 停车。12-10 实车接管的回中指令全部为零。扫描恢复后单次 LB+START 重新授权已在 Jetson 隔离 ROS 域验证 |
+| 手柄 | LB+START 接管，保持 LB 按下，接管成功后从空挡推前后杆行驶，松 LB 归零，B 停车。12-17 已部署实体手柄三档与回弹过滤，LB+RB 循环切换前进 0.10 / 0.30 / 0.50 m/s。见[实测记录](docs/demo/导航标定记录.md) |
 | 跌倒检测 | 已在 Mac 上用车载机位重拍并人工标注 20 次跌倒和 19 个反例动作，离线复评并调整规则；10-19 用户现场确认跌倒效果，但未做系统化的真人跌倒验收。见 [整体逻辑](docs/跌倒检测整体逻辑.md)、[评估记录](docs/跌倒检测评估记录.md) |
 | 定位、三维姿态、ReID | 软件已实现，安装外参、重力和地面确认开关默认关闭；整车用 ReID 找回主人，身份锁定关闭 |
 | 人体检测与跟踪 | Jetson 上 YOLO26s/ByteTrack 有真人在线检测；RGB-D 配准、外参和绝对测距精度待验收 |
 | 语音 | 共享录音 + Qwen3-ASR / Silero VAD + 固定规则 + Matcha 中文女声（Vocos）；8 秒续聊、显式授权；舌苔流程和文字播报接口保留，讯飞仅识别回退；整车关闭语音急停，不启动独立 KWS |
 | 底盘、运动保护 | 底盘串口在 Jetson 收发里程计；`motion_guard` 是唯一 `/cmd_vel` 出口，开机不授权，急停锁存跨 guard 替换保留 |
-| MID360 建图与导航 | Point-LIO 提供里程计，small_gicp 配准已有点云地图，Nav2 执行目标点导航。支持 Foxglove 单击选点、手柄全局重定位、新建图和保存。已有地图巡航默认 0.10 m/s，三档调速仅完成隔离测试，默认关闭。实车避障和制动距离待验收 |
+| MID360 建图与导航 | Point-LIO 提供里程计，small_gicp 配准已有点云地图，Nav2 执行目标点导航。支持 Foxglove 单击选点、手柄全局重定位、新建图和保存。车端已有地图选用 MPPI，制动模型未确认，导航授权受阻。建图手动三档已部署，近障自动停车关闭，无线失联与高速制动待复验 |
 | 拍照推理 | 车端 `/inspect/*` 与 5060 网关（PCB、安全帽、舌诊）有真实拍照调用记录；面诊只采集原图，模型未接入；内容准确率未验收 |
 | 云台 | 设计与串口协议草案、桥接软件（仅仿真），无硬件 |
 
@@ -69,7 +71,7 @@ bash scripts/build_ros.sh
 source install/setup.bash
 ```
 
-Mac：
+Mac 首次运行先按[开发环境说明](docs/项目交接文档.md#4-开发环境和可重复检查)安装依赖。
 
 ```bash
 PYTHON=.venv/bin/python scripts/ci_unit_tests.sh
@@ -127,7 +129,7 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 
 ## 文档索引
 
-日常使用从[整车操作](docs/demo/README.md)、[导航实测](docs/demo/导航实机调试计划.md)和[接口速查](docs/interfaces/Agent控制接口速查.md)开始。旧版部署、联调和录像实验见[归档目录](docs/archive/README.md)。
+[项目交接文档](docs/项目交接文档.md)汇总架构、部署、验收与回滚。日常使用从[整车操作](docs/demo/README.md)、[导航实测](docs/demo/导航实机调试计划.md)和[接口速查](docs/interfaces/Agent控制接口速查.md)开始。旧版部署、联调和录像实验见[归档目录](docs/archive/README.md)。
 
 **接口**
 - [ROS 接口使用手册](docs/interfaces/ROS接口使用文档.md)（拍照上传、播报、停车租约、epoch 授权、主人认领、跌倒字段与 CLI/Python 订阅） · [TargetState / OwnerState](docs/interfaces/interfaces.md) · [跟随状态接口](docs/interfaces/跟随状态接口.md)
@@ -137,14 +139,15 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 - [底盘物理串口协议](docs/interfaces/物理串口协议说明.md) · [云台跟随设计与串口协议](docs/interfaces/云台跟随设计与串口协议.md)（草案）
 
 **整车、跟随与导航**（入口 [docs/demo/](docs/demo/README.md)）
-- [导航实机调试计划](docs/demo/导航实机调试计划.md) · 已有地图定位、分段试跑与随车测量
+- [Web 导航控制台](docs/demo/README.md#web-导航控制台) · 地图管理、实时车位、规划路径、停车原因与网页手柄，默认仅本机只读
+- [导航标定记录](docs/demo/导航标定记录.md) · 尺量、五次录包、三档停车明细、转弯半径和待复核项
+- [导航实机调试计划](docs/demo/导航实机调试计划.md) · 已有地图定位、[离线标定](docs/demo/导航实机调试计划.md#只读采集与离线标定)与 [Webots 绕障对照](docs/demo/导航实机调试计划.md#webots-本机绕障对照) · [MPPI 实时仿真](docs/demo/导航实机调试计划.md#mppi-实时仿真) · [横穿与四腿椅结果](docs/demo/导航实机调试计划.md#2026-12-18-仿真结果)
 - [导航/跟随双切换设计](docs/demo/导航跟随双切换设计.md) · [MID360 导航接入](docs/MID360导航接入.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md)
-- [内存性能优化与进度](docs/demo/内存性能优化与进度.md) · [Codex 任务清单](docs/demo/Codex任务清单.md) · [相对运动 ROS 接口](docs/demo/相对运动ROS接口.md) · [车端部署与补录](docs/demo/车端部署与补录.md)
+- [内存性能优化与进度](docs/demo/内存性能优化与进度.md) · [相对运动 ROS 接口](docs/demo/相对运动ROS接口.md)
 - 跟随：[阿克曼跟随与测距核对](docs/demo/20261019阿克曼跟随与测距核对.md) · [跟随请求超时修复](docs/demo/20261019跟随请求超时修复.md) · [主人连续跟随与丢失找回](docs/demo/主人连续跟随与丢失找回.md) · [主人找回优化](docs/demo/20261019主人找回优化.md) · [ReID 确认链修复](docs/demo/20261019ReID低帧率修复.md)
 - 跌倒：[跌倒暂停与静止延续验收](docs/demo/跌倒暂停与静止延续验收.md)
 
 **视觉感知与跌倒检测**
-- [10-13 板端联调与开机跟随](docs/2026-10-13板端联调与开机跟随.md)：部署、负载优化、固定机位跌倒与开机服务
 - [视觉感知实现与验收](docs/方案C实现与验收.md)：入口、模型、参数、骨架与跌倒首版
 - [跌倒检测整体逻辑](docs/跌倒检测整体逻辑.md) · [跌倒检测评估记录](docs/跌倒检测评估记录.md)
 - [统一定位与三维姿态](docs/方案C统一定位与三维姿态.md) · [单目地面定位独立验收](docs/方案C单目地面定位独立验收.md) · [身份 ReID](docs/方案C身份ReID接入与验收.md) · [单目标跟踪联动](docs/方案C单目标跟踪联动.md)
@@ -160,8 +163,8 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 
 **语音与舌苔**
 - [语音控制说明书](docs/语音控制使用说明书.md) · [语音入口与回退](docs/语音入口与回退.md) · [固定语音规则与离线验收](docs/固定语音规则与离线验收.md) · [端侧 ASR 候选实测](docs/archive/端侧ASR候选实测.md)
-- [语音舌苔整合与验收](docs/语音舌苔流程整合与验收.md) · [舌苔检测模式开发与部署](docs/舌苔检测模式开发与部署说明.md) · [原语音舌苔实机记录](docs/2026-10-12语音舌苔实机试运行.md)
-- [语音优化无车验收](docs/语音优化无车实施与验收.md) · [Orin Nano 优化方案](docs/Orin%20Nano%20小车语音控制系统优化.md)
+- [语音舌苔整合与验收](docs/语音舌苔流程整合与验收.md) · [舌苔检测模式开发与部署](docs/舌苔检测模式开发与部署说明.md)
+- [语音优化无车验收](docs/语音优化无车实施与验收.md)
 
 **公共与其他**
 - [完整方案](人体跟随感知方案.md) · [架构](docs/architecture.md) · [分阶段计划](docs/roadmap.md) · [开发工作流](docs/development.md)

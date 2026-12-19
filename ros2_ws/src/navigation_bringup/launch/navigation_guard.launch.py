@@ -25,16 +25,23 @@ def start(context):
                               directional_clearance=get('directional_clearance') == 'true',
                               resume_on_clear=get('resume_on_clear') == 'true')
     params.append({
+        'mapping_zero_handoff': get('mapping_zero_handoff') == 'true',
         'ignore_near_returns': get('ignore_near_returns') == 'true',
         'ignore_scan_age': get('ignore_scan_age') == 'true',
         'ignore_scan_timeout': get('ignore_scan_timeout') == 'true',
     })
+    # Match the manual guard ceiling. The gamepad selects the actual gear.
+    # Leave saved-map navigation and the planner's safety profile untouched.
+    if get('mapping_zero_handoff') == 'true' and get('mapping_high_gear') == 'true':
+        params.append(dict(external_max_linear_mps=0.50, external_max_reverse_mps=0.30))
     return [Node(package='motion_guard', executable='guard', parameters=params, output='screen')]
 
 
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('safety_config'),
+        DeclareLaunchArgument('mapping_zero_handoff', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('mapping_high_gear', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('motion_enabled', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('emergency_kws_required', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('directional_clearance', default_value='false', choices=['true', 'false']),

@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>ROSCAR · 导航控制台</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="icon" href="data:," />
+    <script defer src="/app.js"></script>
+    <script defer src="/panel.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 34 34">
+          <path fill="#48e1ca" d="M16 2Q17 0 18 2L33 31Q34 34 31 33L17 26 3 33Q0 34 1 31Z" />
+          <path fill="#10171e" d="M17 11L24 25 17 21 10 25Z" /></svg
+        >ROSCAR
+      </div>
+      <h1>导航控制台</h1>
+      <div class="spacer"></div>
+      <div id="link"><i></i><b>连接中</b> <code id="addr"></code></div>
+      <span class="sep"></span><time id="clock"></time>
+      <a
+        class="navbtn"
+        style="color: #72e6cd; text-decoration: none; padding: 7px 10px; border-radius: 6px; font-size: 13px"
+        href="http://127.0.0.1:8788/"
+        target="_blank"
+        rel="noopener"
+        >标定</a
+      >
+      <a class="navbtn" href="http://127.0.0.1:18770/live" target="_blank" rel="noopener">实时仿真</a>
+      <a class="navbtn" href="/replay.html" target="_blank" rel="noopener">仿真回放</a>
+      <button class="navbtn" id="library"><svg data-i="Map"></svg>地图管理</button>
+      <button class="navbtn" id="pad"><svg data-i="CarFront"></svg>手柄</button>
+      <button data-action="stop" class="stop" disabled>停车</button>
+      <button data-action="estop" class="emergency" disabled>急停</button>
+      <span class="readonly" id="permission">只读模式</span>
+    </header>
+    <main>
+      <section class="map panel">
+        <canvas id="scene" tabindex="0" aria-label="导航地图，可拖动缩放和本地选点"></canvas>
+        <div class="maptop">
+          <div class="mapmeta">
+            <strong><svg data-i="Map"></svg><span id="viewname">全局地图</span></strong
+            ><span id="maptype">加载中</span><button hidden id="switchview">看地图</button>
+          </div>
+          <div class="spacer"></div>
+          <div class="tools">
+            <button data-mode="pan" class="selected" title="拖动地图 (H)">
+              <svg data-i="Hand"></svg>平移
+            </button>
+            <button data-mode="pin" title="本地预览，不向车辆发送目标 (P)">
+              <svg data-i="MapPin"></svg>选点
+            </button>
+            <button data-mode="measure" title="点击两点测量直线距离 (M)">
+              <svg data-i="Ruler"></svg>测距
+            </button>
+          </div>
+          <button id="layers" class="float"><svg data-i="Layers"></svg>图层</button>
+          <button id="expand" class="float" title="展开地图 (F)"><svg data-i="Maximize"></svg></button>
+        </div>
+        <div class="stack">
+          <button id="fit" title="地图全览 (0)"><svg data-i="Expand"></svg></button>
+          <button id="follow" title="跟随车辆"><svg data-i="LocateFixed"></svg></button>
+          <div>
+            <button id="zoomIn" title="放大"><svg data-i="Plus"></svg></button
+            ><button id="zoomOut" title="缩小"><svg data-i="Minus"></svg></button>
+          </div>
+        </div>
+        <div id="routebar"></div>
+        <div id="layerbox" class="popover" hidden></div>
+        <div id="hint" hidden></div>
+        <div id="pick" class="popover" hidden>
+          <div>
+            <strong id="picktitle"></strong><button id="clear" title="清除"><svg data-i="X"></svg></button>
+          </div>
+          <code id="point"></code>
+          <div id="valid"></div>
+          <button id="go" hidden>确认导航到此点</button>
+          <div id="savebar">
+            <input id="name" maxlength="24" placeholder="地点名称" /><button id="save">保存地点</button>
+          </div>
+        </div>
+        <div class="mapfoot">
+          <span id="scale"></span><code id="xy">X — &nbsp; Y —</code><span class="spacer"></span
+          ><span id="frame">map</span>
+        </div>
+      </section>
+      <aside>
+        <section class="panel status">
+          <div class="title">
+            <svg data-i="CarFront"></svg>
+            <h2>车辆状态</h2>
+            <span class="spacer"></span><span id="run" class="badge">等待数据</span>
+          </div>
+          <div class="metrics">
+            <div><label>实测速度</label><b id="v">—</b> m/s</div>
+            <div><label>角速度</label><b id="w">—</b> rad/s</div>
+          </div>
+          <div class="mini">
+            <svg data-i="Zap"></svg>电压 <code id="power">—</code><span class="spacer"></span
+            ><svg data-i="ShieldCheck"></svg><span id="auth">等待状态</span>
+          </div>
+        </section>
+        <section class="panel decisions">
+          <div class="title">
+            <svg data-i="GitBranch"></svg>
+            <h2>规划与决策</h2>
+            <span class="spacer"></span
+            ><button id="details" title="原始状态"><svg data-i="Settings2"></svg>详情</button>
+          </div>
+          <div id="reason">
+            <strong id="why">等待车辆数据</strong>
+            <p id="explain"></p>
+          </div>
+          <div id="steps"></div>
+          <button id="routes">
+            路径与决策详情 <span class="spacer"></span><span id="distance"></span> ›
+          </button>
+        </section>
+        <section class="panel records">
+          <div class="tabs">
+            <button class="active" data-tab="events">状态记录</button
+            ><button data-tab="places">常用地点</button><span class="spacer"></span
+            ><button id="download" title="导出当前列表"><svg data-i="Download"></svg></button>
+          </div>
+          <div id="events"></div>
+          <div id="places" hidden></div>
+        </section>
+      </aside>
+      <section class="panel telemetry">
+        <div class="title">
+          <svg data-i="Activity"></svg>
+          <h2>速度监测</h2>
+          <span class="spacer"></span>
+          <div id="legend"></div>
+          <select id="period" aria-label="显示时长">
+            <option value="15">15 秒</option>
+            <option selected value="30">30 秒</option>
+            <option value="60">60 秒</option>
+          </select>
+        </div>
+        <canvas id="graph"></canvas>
+      </section>
+    </main>
+    <div class="footer">
+      <span id="footstatus"></span><span class="spacer"></span><span id="age"></span
+      ><span><span id="rights">仅本地预览 · 不发送运动指令</span></span>
+    </div>
+    <dialog id="drawer">
+      <div class="title">
+        <h2 id="heading"></h2>
+        <span class="spacer"></span><button id="dismiss" aria-label="关闭"><svg data-i="X"></svg></button>
+      </div>
+      <section id="mapsPanel" hidden>
+        <div class="row">
+          <input id="search" placeholder="搜索地图名称" /><span id="count"></span
+          ><button id="syncMaps" hidden>刷新车端</button>
+        </div>
+        <p>
+          <span id="mapstatus"></span>预览不换图。仅在静止、未授权且已退出模块时可切换车端地图。<br /><b
+            id="selection"
+          ></b>
+        </p>
+        <div id="catalog"></div>
+        <div id="inspect" hidden>
+          <button id="back">‹ 返回列表</button><canvas id="preview"></canvas>
+          <p id="mapinfo"></p>
+        </div>
+      </section>
+      <section id="controlPanel" hidden>
+        <div id="situation"></div>
+        <div class="padgrid">
+          <div>
+            <h3>接管与任务</h3>
+            <div id="actions"></div>
+          </div>
+          <div>
+            <h3>手动驾驶 · 按住行驶，松开归零</h3>
+            <div id="directions" aria-label="按住方向按钮行驶">
+              <button disabled data-dir="1,1"><b>↖</b>左前</button>
+              <button disabled data-dir="1,0"><b>↑</b>前进</button>
+              <button disabled data-dir="1,-1"><b>↗</b>右前</button>
+              <button disabled data-dir="-1,1"><b>↙</b>左后</button>
+              <button disabled data-dir="-1,0"><b>↓</b>后退</button>
+              <button disabled data-dir="-1,-1"><b>↘</b>右后</button>
+            </div>
+            <div id="manualinfo">请先手动接管</div>
+            <p>W / S 前后，配合 A / D 转向<br />也可用方向键，空格松开驱动</p>
+            <button data-action="manualGear">切换手动档</button>
+          </div>
+        </div>
+        <p id="advice"></p>
+      </section>
+      <section id="decisionPanel" hidden>
+        <div id="decision"></div>
+        <div id="routeList"></div>
+        <h3>最近决策</h3>
+        <div id="history"></div>
+      </section>
+      <div class="safety">
+        <button data-action="stop" class="stop" disabled>停车撤权</button
+        ><button data-action="estop" class="emergency" disabled>急停锁存</button>
+      </div>
+    </dialog>
+    <div id="notice" role="status" hidden></div>
+    <dialog id="raw">
+      <div class="title">
+        <h2>数据源与决策详情</h2>
+        <span class="spacer"></span><button id="close" title="关闭"><svg data-i="X"></svg></button>
+      </div>
+      <pre id="topicdump"></pre>
+      <div class="safety">
+        <button data-action="stop" class="stop" disabled>停车撤权</button
+        ><button data-action="estop" class="emergency" disabled>急停锁存</button>
+      </div>
+    </dialog>
+    <dialog id="review">
+      <h2 id="intent"></h2>
+      <p id="warning"></p>
+      <div class="row">
+        <button id="decline" autofocus>取消</button><button id="accept" class="navbtn">确认执行</button>
+      </div>
+      <div class="safety">
+        <button data-action="stop" class="stop" disabled>停车撤权</button
+        ><button data-action="estop" class="emergency" disabled>急停锁存</button>
+      </div>
+    </dialog>
+  </body>
+</html>

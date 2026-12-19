@@ -45,6 +45,15 @@ def start(context):
         raise ValueError('min_turn_radius_m must be within [0.1, 5] m for the car-like chassis')
     safety=read_safety(get('safety_config'))
     nav_speed=float(get('nav_speed_mps')) or float(safety['max_linear_mps'])
+    dynamic = get('nav_controller') == 'mppi'
+    if dynamic:
+        if not (maneuvers and directional and get('mode') == 'localization'
+                and get('runtime_gateway') == 'true' and get('rectangular_footprint') == 'true'):
+            raise ValueError('MPPI requires saved-map MID360 gateway, maneuvers and directional rectangle')
+        get_package_share_directory('nav2_mppi_controller')
+        turn_radius = max(turn_radius, .5)
+        reverse = float(get('nav_reverse_mps'))
+        nav_speed = float(get('nav_speed_mps')) or .10
     gears = get('nav_gears') == 'true'
     if gears:
         if not (mid360 and task == 'goal' and get('mode') == 'localization'
@@ -106,6 +115,10 @@ def start(context):
     controller=nav['controller_server']['ros__parameters']
     if gears:
         controller['speed_limit_topic'] = '/navigation/speed_limit'
+    if dynamic:
+        from navigation_bringup.mppi import configure
+        configure(root, nav, safety, nav_speed, reverse, turn_radius,
+                  motion_enabled=get('motion_enabled') == 'true' or get('with_guard') == 'true')
     if get('check_progress')=='false':
         # Humble's SimpleProgressChecker uses distance > radius. Reset the
         # progress baseline even at zero displacement when disabled.
@@ -113,8 +126,9 @@ def start(context):
     f=controller['FollowPath']
     # 0.05 m/s did not move the car (WORKLOG); a reduced speed keeps its floor at 0.08.
     floor=min(.08 if gears or float(get('nav_speed_mps')) else .05,nav_speed)
-    f.update(desired_linear_vel=nav_speed,regulated_linear_scaling_min_speed=floor,
-             min_approach_linear_velocity=floor)
+    if not dynamic:
+        f.update(desired_linear_vel=nav_speed,regulated_linear_scaling_min_speed=floor,
+                 min_approach_linear_velocity=floor)
     # Path curvature never tighter than the steering; the adapter enforces the same bound.
     planner=nav['planner_server']['ros__parameters']['GridBased']
     planner['minimum_turning_radius']=turn_radius
@@ -123,7 +137,8 @@ def start(context):
         tolerance=float(get('goal_xy_tolerance_m'))
         if not math.isfinite(tolerance) or tolerance<=0.:
             raise ValueError('goal_xy_tolerance_m must be finite and positive')
-        f.update(allow_reversing=True,min_lookahead_dist=.26,lookahead_time=1.5)
+        if not dynamic:
+            f.update(allow_reversing=True,min_lookahead_dist=.26,lookahead_time=1.5)
         controller['goal_checker']['xy_goal_tolerance']=tolerance
         planner.update(motion_model_for_search='REEDS_SHEPP', tolerance=min(.05,tolerance),
                        change_penalty=.15,cost_penalty=3.,smooth_path=False)
@@ -217,6 +232,9 @@ def start(context):
         adapter['nav_gears'] = True
     if maneuvers:
         adapter['max_reverse_mps']=float(safety['max_reverse_mps'])
+    if dynamic:
+        adapter.update(mppi_forward=nav_speed, max_reverse_mps=reverse, half_x=float(x), half_y=float(y),
+                       preview_decel=min(.114, float(safety['deceleration_mps2'])))
     localization={'localization_health_timeout_s':1.25} if mid360 and mode=='localization' else {}
     if task=='goal':
         # Goal navigation needs no camera: motion_guard EXTERNAL mode (explicit set_mode +
@@ -284,6 +302,8 @@ def generate_launch_description():
           # task:=goal: keep retrying a goal Nav2 gave up on for this long without progress; 0 = off.
           DeclareLaunchArgument('blocked_wait_s',default_value='0.0'),
           # Nav2 cruise speed; 0 = the guard max_linear_mps.
+          DeclareLaunchArgument('nav_controller',default_value='rpp',choices=['rpp','mppi']),
+          DeclareLaunchArgument('nav_reverse_mps',default_value='0.08'),
           DeclareLaunchArgument('nav_gears',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('nav_speed_mps',default_value='0.0'),
           DeclareLaunchArgument('goal_xy_tolerance_m',default_value='0.08'),

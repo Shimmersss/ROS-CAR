@@ -92,3 +92,17 @@ def test_fresh_navigation_stack_without_motion():
     for target in ('NAVIGATION', 'ROS_CONTROL', 'FOLLOW'):
         with pytest.raises(ValueError):
             plan('NAVIGATION', target, restart_navigation=True)
+
+
+def test_mapping_profile_remains_for_takeover_but_not_localization():
+    for module, guard in ((None, 'camera'), ('NAVIGATION', 'lidar')):
+        p = plan(module, 'IDLE', current_guard=guard, restart_navigation=True, new_map=True)
+        assert p.guard == 'mapping'
+        assert p.steps[-3:] == ('stop_guard', 'start_guard:mapping', 'start_module:NAVIGATION')
+    assert plan('NAVIGATION', 'ROS_CONTROL', current_guard='mapping').steps == (
+        'zero_and_stop', 'arm:EXTERNAL')
+    assert plan('NAVIGATION', 'IDLE', current_guard='mapping', stop=True).steps == ('zero_and_stop',)
+    assert plan('NAVIGATION', 'IDLE', current_guard='mapping', restart_navigation=True).steps == (
+        'zero_and_stop', 'stop_module', 'stop_guard', 'start_guard:lidar', 'start_module:NAVIGATION')
+    with pytest.raises(ValueError):
+        plan(None, 'ROS_CONTROL', new_map=True)

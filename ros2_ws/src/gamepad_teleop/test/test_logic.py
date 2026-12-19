@@ -40,7 +40,7 @@ def test_no_motion_without_deadman_or_fresh_input():
     logic.update(*joy(stick(1., 1.)), now=1.)
     assert logic.target(1.) == (0., 0.)
     logic.update(*joy(stick(1., 0.), LB=1), now=2.)
-    assert logic.target(2.) == (0.15, 0.)
+    assert logic.target(2.) == (0.10, 0.)
     assert logic.target(2.6) == (0., 0.)  # stale /joy
 
 
@@ -50,7 +50,7 @@ def test_ackermann_curvature_steering():
     assert logic.target(1.) == (0., 0.)  # no speed, no turn
     logic.update(*joy(stick(1., 1.), LB=1), now=2.)
     v, w = logic.target(2.)
-    assert v == 0.15 and w == pytest.approx(0.15 / 0.4)
+    assert v == 0.10 and w == pytest.approx(0.10 / 0.4)
     assert abs(w) <= abs(v) / 0.4 + 1e-9
     logic.update(*joy(stick(-1., 1.), LB=1), now=3.)
     v, w = logic.target(3.)
@@ -124,7 +124,7 @@ def test_slew_limits_growth_but_not_braking():
     logic.update(*joy(stick(1.), LB=1), now=1.)
     logic.velocity(1.)
     v1 = logic.velocity(1.05)[0]
-    assert 0 < v1 < 0.15
+    assert 0 < v1 < 0.10
     logic.update(*joy(stick(1.)), now=1.1)  # deadman released
     assert logic.velocity(1.1) == (0., 0.)
 
@@ -218,7 +218,7 @@ def test_save_map_hold_restarts_after_gap_or_stop_and_ignores_startup_hold():
 def test_save_map_axis_missing_on_pad_keeps_driving():
     logic = make(save_map_axis=9)
     logic.update(*joy(stick(1.), LB=1), now=1.)
-    assert logic.target(1.) == (0.15, 0.)
+    assert logic.target(1.) == (0.10, 0.)
     with pytest.raises(ValueError):
         GamepadConfig(save_map_axis=1).validate()
     with pytest.raises(ValueError):
@@ -256,3 +256,86 @@ def test_navigation_gear_chord_one_per_press_and_stop_precedence():
         assert logic.update(*joy(axes, LB=1, RB=1, **buttons), now=.2+i*.1) == expected
     assert make().update(*joy(LB=1, RB=1), now=.05) == []
     assert make(high_gear_enabled=True).update(*joy(LB=1, RB=1), now=.05) == ['GEAR']
+
+
+def test_manual_gears_and_immediate_neutral():
+    logic = make(high_gear_enabled=True)
+    for i, (forward, reverse) in enumerate(((.1, .1), (.3, .1), (.5, .3), (.1, .1))):
+        t = i * 2.
+        for k in range(31):
+            now = t + .05 * k
+            logic.update(*joy(stick(1.), LB=1), now)
+            v, w = logic.velocity(now)
+        assert (v, w) == (forward, 0.)
+        logic.update(*joy(LB=1), t + 1.55)
+        assert logic.velocity(t + 1.55) == (0., 0.)
+        logic.update(*joy(stick(-1.), LB=1), t + 1.6)
+        assert logic.target(t + 1.6) == (0., 0.)
+        for dt in (1.63, 1.67):
+            logic.update(*joy(stick(-1.), LB=1), t + dt)
+        assert logic.target(t + 1.67) == (-reverse, 0.)
+        assert logic.update(*joy(LB=1, RB=1), t + 1.7) == ['GEAR']
+        logic.cycle_gear()
+        assert logic.update(*joy(LB=1, RB=1), t + 1.8) == []
+
+
+def test_manual_gear_limits():
+    pad = make()
+    pad.cycle_gear()
+    assert pad.gear == 0
+    for limit in (.1, .5, float('nan')):
+        with pytest.raises(ValueError):
+            make(high_gear_enabled=True, medium_linear_mps=limit)
+
+
+@pytest.mark.parametrize('before,bounce,rest', [(.875, -.2671, .0624), (-.767, .1471, -.0594)])
+@pytest.mark.parametrize('gear', [0, 1, 2])
+@pytest.mark.parametrize('cross_neutral', [True, False])
+def test_recorded_throttle_rebound(before, bounce, rest, gear, cross_neutral):
+    pad = make(high_gear_enabled=True)
+    pad.gear = gear
+    for t in (.02, .04, .06):
+        pad.update(*joy(stick(before, .3), LB=1), t)
+        pad.velocity(t)
+    assert pad.output[0] * before > 0
+    if cross_neutral:
+        pad.update(*joy(LB=1), .08)
+    pad.update(*joy(stick(bounce, .3), LB=1), .10)
+    assert not pad.throttle_idle()
+    assert pad.velocity(.10) == pad.velocity(.18) == (0., 0.)
+    pad.update(*joy(stick(rest), LB=1), .20)
+    assert pad.velocity(.20) == (0., 0.)
+
+
+def test_reversal_requires_continuous_samples_or_settled_neutral():
+    pad = make()
+    pad.update(*joy(stick(1.), LB=1), .02)
+    for t in (.04, .14, .16, .18):
+        pad.update(*joy(stick(-1.), LB=1), t)
+        assert pad.target(t) == (0., 0.)
+    pad.update(*joy(stick(-1.), LB=1), .21)
+    assert pad.target(.21) == (-.1, 0.)
+    for t in (.23, .27, .31, .35):
+        pad.update(*joy(LB=1), t)
+    pad.update(*joy(stick(1.), LB=1), .37)
+    assert pad.target(.37) == (.1, 0.)
+
+
+def test_continuous_input_requires_advancing_stamps_not_throttle_changes():
+    from gamepad_teleop.logic import DriveWatchdog
+    watch = DriveWatchdog()
+    for i in range(1, 101):
+        stamp = i * 50_000_000
+        assert watch.valid_stamp(stamp, stamp)
+    assert not watch.valid_stamp(stamp, stamp)
+    assert not watch.valid_stamp(stamp - 1, stamp)
+
+
+def test_stale_stamps():
+    from gamepad_teleop.logic import DriveWatchdog
+    watch = DriveWatchdog()
+    assert not watch.valid_stamp(0, 1)
+    assert watch.valid_stamp(1, 2)
+    assert not watch.valid_stamp(1, 2)
+    assert not watch.valid_stamp(4, 3)
+    assert not watch.valid_stamp(5, 200_000_006)

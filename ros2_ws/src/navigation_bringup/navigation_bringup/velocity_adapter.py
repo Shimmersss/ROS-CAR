@@ -27,7 +27,8 @@ MOVE_TTL = .2
 class VelocityAdapter(Node):
     def __init__(self,**kwargs):
         super().__init__('nav_velocity_adapter',**kwargs)
-        for key,value in dict(nav_gears=False,command_loss_s=MOVE_TTL,base_frame='base_footprint',output_topic='/control/cmd_vel_request',
+        for key,value in dict(mppi_forward=0.,half_x=0.,half_y=0.,preview_decel=.114,
+                              nav_gears=False,command_loss_s=MOVE_TTL,base_frame='base_footprint',output_topic='/control/cmd_vel_request',
                               min_turn_radius_m=0.,max_angular_rps=.5,max_reverse_mps=0.).items():
             self.declare_parameter(key,value,ParameterDescriptor(read_only=True))
         # /navigation/cmd_vel_request: the navigation runtime forwards it to /chassis/cmd_vel
@@ -43,12 +44,24 @@ class VelocityAdapter(Node):
         if not MOVE_TTL <= self.loss_s <= .5:
             raise ValueError('command_loss_s must be within [0.2, 0.5]')
         self.gears = self.get_parameter('nav_gears').value
+        self.forward = self.get_parameter('mppi_forward').value
+        self.preview = None
+        if self.forward:
+            from .mppi import Preview
+            if not (0 < self.forward <= .5 and 0 < self.max_reverse_mps <= .3
+                    and all(0 < self.get_parameter(k).value <= 1. for k in ('half_x','half_y','preview_decel'))
+                    and self.get_parameter('output_topic').value == '/navigation/cmd_vel_request'):
+                raise ValueError('Invalid MPPI adapter configuration')
+            self.preview = Preview(self)
+            self.solver = None
+            self.sent = -math.inf
+        if self.gears or self.preview:
+            self.limit_pub = self.create_publisher(SpeedLimit, '/navigation/speed_limit', 1)
         if self.gears:
             if self.get_parameter('output_topic').value != '/navigation/cmd_vel_request':
                 raise ValueError('Navigation gears require the runtime gateway')
             self.gear, self.gear_epoch, self.last_shift = DEFAULT_GEAR, None, 0
             self.last_epoch = None
-            self.limit_pub = self.create_publisher(SpeedLimit, '/navigation/speed_limit', 1)
             self.gear_pub = self.create_publisher(String, '/navigation/speed_gear', 1)
             self.create_subscription(String, '/navigation/gear_request', self.shift, 1)
             self.create_timer(1., self.limit_controller, clock=Clock(clock_type=ClockType.STEADY_TIME))
@@ -67,7 +80,8 @@ class VelocityAdapter(Node):
         now = self.get_clock().now()
         limit = SpeedLimit(percentage=False, speed_limit=SPEEDS[self.gear])
         limit.header.stamp = now.to_msg()
-        self.limit_pub.publish(limit)
+        if not self.preview:
+            self.limit_pub.publish(limit)
         if self.gear_epoch is not None:
             self.gear_pub.publish(String(data=json.dumps(dict(
                 stamp_ns=now.nanoseconds, epoch=self.gear_epoch, gear=self.gear+1,
@@ -107,6 +121,29 @@ class VelocityAdapter(Node):
             cap = min(cap, max(SPEEDS[0], previous + .4*min(.1, max(0., dt))))
         return scale(v, w, cap, self.get_parameter('max_angular_rps').value)
 
+    def dynamic(self, v, w):
+        now = time.monotonic()
+        dt = now-self.command_at
+        previous = self.command.twist.linear.x if self.command and 0 <= dt <= MOVE_TTL else 0.
+        forward = self.forward
+        if self.gears:
+            forward = min(forward, SPEEDS[self.gear] if self.gear_epoch is not None else SPEEDS[0])
+        fwd, rev, reversing = self.preview.limits(max(0., previous), forward, self.max_reverse_mps)
+        # Humble scales both directions by the same ratio. The adapter always
+        # clips both components independently of solver timing and gear changes.
+        solver = self.forward if reversing else min(self.forward, max(.10, round(fwd, 3)))
+        if solver != self.solver or now-self.sent >= .2:
+            limit = SpeedLimit(percentage=False, speed_limit=solver)
+            limit.header.stamp = self.get_clock().now().to_msg()
+            self.limit_pub.publish(limit)
+            self.solver, self.sent = solver, now
+        if not fwd or not rev or self.allowed_since is None or self.gap_failed:
+            return 0., 0.
+        cap = rev if v < 0 else fwd
+        prior = max(0., -previous if v < 0 else previous)
+        cap = min(cap, max(.08 if v < 0 else .10, prior + .38*min(.1, max(0., dt))))
+        return scale(v, w, cap, self.get_parameter('max_angular_rps').value)
+
     def moving(self):
         return self.command is not None and (self.command.twist.linear.x != 0. or
                                              self.command.twist.angular.z != 0.)
@@ -117,7 +154,13 @@ class VelocityAdapter(Node):
                 and time.monotonic()-self.command_at >= self.loss_s):
             self.gap_failed = True
         try:
-            v,w = self.cruise(msg.linear.x,msg.angular.z) if self.gears else (msg.linear.x,msg.angular.z)
+            v,w = msg.linear.x,msg.angular.z
+            if not math.isfinite(v) or not math.isfinite(w):
+                raise ValueError('invalid command')
+            if self.preview:
+                v,w = self.dynamic(v,w)
+            elif self.gears:
+                v,w = self.cruise(v,w)
             v,w=ackermann_limit(v,w,self.get_parameter('min_turn_radius_m').value,
                                 self.get_parameter('max_angular_rps').value)
         except ValueError:
@@ -148,7 +191,7 @@ class VelocityAdapter(Node):
             self.allowed_since=None
             self.motion_seen=False
             return
-        if (self.gears or self.loss_s > MOVE_TTL) and value['allow_motion']:
+        if (self.gears or self.preview or self.loss_s > MOVE_TTL) and value['allow_motion']:
             epoch = value.get('armed_epoch')
             if (value.get('task') != 'goal' or value.get('active') is not True
                     or value.get('ready') is not True or type(epoch) is not int or epoch < 0
@@ -167,6 +210,8 @@ class VelocityAdapter(Node):
                 self.motion_seen = False
                 self.limit_controller()
         self.status=value;self.status_at=time.monotonic()
+        if self.preview and (not value['allow_motion'] or self.allowed_since is None):
+            self.preview.path = None  # Do not reuse a previous goal's reverse segment.
         if not value['allow_motion']:
             self.gap_failed = False
             self.command=None;self.allowed_since=None;self.motion_seen=False

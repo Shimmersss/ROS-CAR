@@ -19,7 +19,8 @@
     save_map_axis: -1       # e.g. 7 (D-pad up/down): hold with LB for save_map_hold_s to save the map; -1 = disabled
     save_map_hold_s: 1.0
     gear_button: 5          # RB with LB held and centered sticks, when explicitly enabled
-    max_linear_mps: 0.15
+    max_linear_mps: 0.10
+    medium_linear_mps: 0.30
     max_reverse_mps: 0.10
     high_linear_mps: 0.50
     high_reverse_mps: 0.30

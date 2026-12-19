@@ -34,8 +34,9 @@ class GamepadConfig:
     save_map_hold_s: float = 1.0
     nav_gears: bool = False
     high_gear_enabled: bool = False
-    gear_button: int = 5  # RB toggles the gear, with LB held and both sticks centered
-    max_linear_mps: float = 0.15
+    gear_button: int = 5  # RB cycles the gear, with LB held and both sticks centered
+    max_linear_mps: float = 0.10
+    medium_linear_mps: float = 0.30
     max_reverse_mps: float = 0.10
     high_linear_mps: float = 0.50
     high_reverse_mps: float = 0.30
@@ -67,7 +68,7 @@ class GamepadConfig:
         if len(set(buttons)) != len(buttons):
             raise ValueError('Each gamepad function needs its own button')
         values = [self.deadzone, self.max_linear_mps, self.max_reverse_mps,
-                  self.high_linear_mps, self.high_reverse_mps, self.max_angular_rps,
+                  self.medium_linear_mps, self.high_linear_mps, self.high_reverse_mps, self.max_angular_rps,
                   self.min_turn_radius_m, self.linear_accel_mps2, self.angular_accel_rps2, self.joy_timeout_s,
                   self.save_map_hold_s]
         if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in values):
@@ -78,9 +79,9 @@ class GamepadConfig:
             raise ValueError('Speed limits must be non-negative')
         if self.max_linear_mps > 0.5 or self.max_reverse_mps > 0.5 or self.max_angular_rps > 1.0:
             raise ValueError('Gamepad limits above 0.5 m/s or 1.0 rad/s need a separate review')
-        if self.high_gear_enabled and not (self.max_linear_mps <= self.high_linear_mps <= 0.5
+        if self.high_gear_enabled and not (self.max_linear_mps < self.medium_linear_mps < self.high_linear_mps <= 0.5
                                           and self.max_reverse_mps <= self.high_reverse_mps <= 0.5):
-            raise ValueError('High gear limits must be between the low gear limits and 0.5 m/s')
+            raise ValueError('Forward gears must increase and reverse limits must not decrease, up to 0.5 m/s')
         if not 0.2 <= self.min_turn_radius_m <= 5.0:
             raise ValueError('min_turn_radius_m must be within [0.2, 5] metres')
         if self.linear_accel_mps2 <= 0 or self.angular_accel_rps2 <= 0:
@@ -116,12 +117,28 @@ def slew(previous, target, rate, dt):
     return math.copysign(min(abs(target), abs(previous) + rate * dt), target)
 
 
+class DriveWatchdog:
+    """Joy autorepeat stamps cannot establish that the operator is still present."""
+    def __init__(self):
+        self.last_stamp = 0
+
+    def valid_stamp(self, stamp_ns, now_ns):
+        if stamp_ns <= self.last_stamp or not 0 <= now_ns - stamp_ns <= 200_000_000:
+            return False
+        self.last_stamp = stamp_ns
+        return True
+
+
 class TeleopLogic:
     """Feed every /joy sample to update(); call velocity() at the publish rate."""
 
-    def __init__(self, config):
+    def __init__(self, config, *, physical_stick=True):
+        self.physical_stick = physical_stick
+        self.direction = 0
+        self.neutral_since = self.reverse_since = None
+        self.block_reverse = False
         self.cfg = config.validate()
-        self.high_gear = False
+        self.gear = 0
         self.axes, self.buttons = (), ()
         self.joy_at = -math.inf
         self.valid = False
@@ -152,12 +169,17 @@ class TeleopLogic:
         self.joy_at = now
         if not self.valid or gap > cfg.joy_timeout_s:
             self.hat_since, self.hat_neutral = None, False
+        if not self.valid or gap < 0 or gap > cfg.joy_timeout_s:
+            self.direction = 0
+            self.neutral_since = self.reverse_since = None
         if not self.valid:
             self.axes, self.buttons = (), ()
             self.previous = set()
             self.save_since, self.save_sent = None, False
             return []
         self.axes, self.buttons = axes, buttons
+        if self.physical_stick:
+            self.filter_rebound(now, gap)
         pressed = {i for i, b in enumerate(buttons) if b == 1}
         self.released |= {i for i, b in enumerate(buttons) if b == 0}
         rising = {i for i in pressed - self.previous if i in self.released}
@@ -223,6 +245,31 @@ class TeleopLogic:
         self.save_sent = True
         return True
 
+    def filter_rebound(self, now, gap):
+        # Only fresh Joy samples count, never repeated velocity timer ticks.
+        # Keep raw axes intact for throttle_idle(), takeover and gear checks.
+        if gap <= 0 or gap > .055:
+            self.neutral_since = self.reverse_since = None
+        value = shape(self.axes[self.cfg.axis_linear], self.cfg.deadzone)
+        self.block_reverse = False
+        if not value:
+            self.reverse_since = None
+            if self.neutral_since is None:
+                self.neutral_since = now
+            if now - self.neutral_since >= .100:
+                self.direction = 0
+            return
+        self.neutral_since = None
+        sign = 1 if value > 0 else -1
+        if self.direction and sign != self.direction:
+            if self.reverse_since is None:
+                self.reverse_since = now
+            if now - self.reverse_since < .060:
+                self.block_reverse = True
+                return
+        self.direction = sign
+        self.reverse_since = None
+
     def throttle_idle(self):
         return self.valid and shape(self.axes[self.cfg.axis_linear], self.cfg.deadzone) == 0
 
@@ -236,14 +283,18 @@ class TeleopLogic:
     def deadman(self, now):
         return self.fresh(now) and self._pressed(self.cfg.deadman_button)
 
+    def cycle_gear(self):
+        if self.cfg.high_gear_enabled:
+            self.gear = (self.gear + 1) % 3
+
     def target(self, now):
-        if not self.deadman(now):
+        if not self.deadman(now) or self.block_reverse:
             return 0., 0.
         cfg = self.cfg
         linear = shape(self.axes[cfg.axis_linear], cfg.deadzone) * (-1 if cfg.invert_linear else 1)
         steer = shape(self.axes[cfg.axis_angular], cfg.deadzone) * (-1 if cfg.invert_angular else 1)
-        forward = cfg.high_linear_mps if self.high_gear else cfg.max_linear_mps
-        reverse = cfg.high_reverse_mps if self.high_gear else cfg.max_reverse_mps
+        forward = (cfg.max_linear_mps, cfg.medium_linear_mps, cfg.high_linear_mps)[self.gear]
+        reverse = cfg.high_reverse_mps if self.gear == 2 else cfg.max_reverse_mps
         turn = cfg.max_angular_rps
         v = linear * (forward if linear > 0 else reverse)
         # Car-like: stick sets curvature; reversing with the stick left gives w < 0.

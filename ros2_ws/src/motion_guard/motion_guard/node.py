@@ -61,7 +61,7 @@ class MotionGuard(Node):
                         scan_topic='/scan', target_topic='/perception/target_state',
                         directional_clearance=False, directional_min_turn_radius_m=0., directional_rear_axle_x_m=0.,
                         radar_required=False, ignore_near_returns=False, ignore_scan_age=False,
-                        ignore_scan_timeout=False, resume_on_clear=False,
+                        ignore_scan_timeout=False, resume_on_clear=False, mapping_zero_handoff=False,
                         auto_arm=False, target_grace_s=0., target_auto_recover=False,
                         pause_on_fall=False, fall_resume_s=3., fall_alarm_timeout_s=.5,
                         emergency_kws_required=True,
@@ -348,12 +348,22 @@ class MotionGuard(Node):
             raise ValueError('unexpected_wheel_feedback_frame')
         twist = msg.twist.twist
         v, side, w = twist.linear.x, twist.linear.y, twist.angular.z
-        if (not all(map(math.isfinite,(v,side,w))) or abs(side) > STATIONARY_LINEAR_MPS
-                or not -safety.max_reverse_mps-STATIONARY_LINEAR_MPS <= v <= safety.max_linear_mps+STATIONARY_LINEAR_MPS
-                or abs(w) > safety.max_angular_rps):
-            raise ValueError('wheel_feedback_outside_clearance_model')
         radius = self.directional_geometry['min_turn_radius_m']
-        if radius and abs(w) > abs(v)/radius + STATIONARY_YAW_RPS:
+        # Only the mapping profile without near-return braking can operate
+        # outside the swept-envelope speed assumptions. Never clamp odometry.
+        mapping = self.cfg['mapping_zero_handoff'] and self.cfg['ignore_near_returns']
+        invalid = (not all(map(math.isfinite, (v, side, w))) or abs(side) > STATIONARY_LINEAR_MPS
+                   or abs(v) > 1. or abs(w) > 2.
+                   or (radius and abs(w) > abs(v)/radius + STATIONARY_YAW_RPS))
+        outside = (not -safety.max_reverse_mps-STATIONARY_LINEAR_MPS <= v <= safety.max_linear_mps+STATIONARY_LINEAR_MPS
+                   or abs(w) > safety.max_angular_rps)
+        if invalid or outside:
+            self.get_logger().warning(
+                f'wheel feedback v={v:.4f} side={side:.4f} yaw={w:.4f} '
+                f'model=[{-safety.max_reverse_mps},{safety.max_linear_mps}] yaw_max={safety.max_angular_rps} '
+                f'action={"fault" if invalid or not mapping else "mapping_diagnostic"}',
+                throttle_duration_sec=1.)
+        if invalid or (outside and not mapping):
             raise ValueError('wheel_feedback_outside_clearance_model')
         speeds = {1:safety.max_linear_mps, -1:safety.max_reverse_mps}
         directions = {sign for sign, stamp in self.last_direction_at.items()
@@ -446,6 +456,7 @@ class MotionGuard(Node):
             yaw=2*math.atan2(q.z,q.w)
             clear,reason=clearance(self.scan,(xyz.x,xyz.y,yaw),t.linear.x,t.angular.z,safety,
                                    active_directions=directions, **self.directional_geometry,
+                                   mapping_zero_handoff=self.cfg['mapping_zero_handoff'],
                                    ignore_near_returns=self.cfg['ignore_near_returns'])
             return clear,reason,t.linear.x,t.angular.z
         except TransformException:

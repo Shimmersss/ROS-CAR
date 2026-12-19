@@ -1,5 +1,7 @@
 # 构建与部署
 
+当前按需整车使用 [roscar-demo-runtime.service](systemd/roscar-demo-runtime.service)，安装成用户服务 `roscar-robot.service`，由 `scripts/run_demo_onboard.sh` 启动。先核对[交接与回滚](../docs/项目交接文档.md)。下文旧目录、地址与固定跟随模板仅供追溯。
+
 humble-test.Dockerfile 仅用于 Mac 上的 Linux/Humble 构建和消息链路测试，不是 Jetson GPU 部署镜像。
 Jetson 的实际 CUDA、TensorRT、相机依赖应根据 JetPack 版本安装。已配置 SSH 并安装远程调试工具；项目部署记录见下文各节和 WORKLOG，正式运行目录为 `/home/wheeltec/ROSCAR-current`。
 测试镜像基础可通过 ROSCAR_ROS_IMAGE 指定官方 ROS 镜像的可访问镜像源；不将镜像标签视为永久可复现版本，成功测试时记录实际摘要。
@@ -37,7 +39,7 @@ N10P 本机验证运行 `bash scripts/test_radar_container.sh`；Linux/Jetson �
 
 受保护跟随入口为 `ros2 launch motion_guard follow.launch.py`，默认仅感知，不启动底盘或雷达；已有带底盘红色路线也接入 guard。`motion_enabled=true` 不等于已授权，须先填写确认 safety.yaml，再调用 `/control/arm`。停止用 `/control/stop`。本地源码更新未部署到在线服务；部署前阅读 motion_guard/README.md 的接口迁移和停车模型限制。
 
-可选导航环境：安装 `ros-humble-navigation2 ros-humble-nav2-bringup ros-humble-slam-toolbox`，再构建主动工作区。`deploy/navigation-test.Dockerfile` 与 `scripts/test_navigation_container.sh` 提供本机 ARM64 Humble 的真实导航节点测试。未自动部署或新增自启动，设备启动、标定及 Foxglove 说明见 `docs/导航与自动绕障.md`。
+可选导航环境：安装 `ros-humble-navigation2 ros-humble-nav2-bringup ros-humble-slam-toolbox ros-humble-nav2-mppi-controller`，再构建主动工作区。`deploy/navigation-test.Dockerfile` 与 `scripts/test_navigation_container.sh` 提供本机 ARM64 Humble 的真实导航节点测试。未自动部署或新增自启动，设备启动、标定及 Foxglove 说明见 `docs/导航与自动绕障.md`。
 
 ### 2026-09-20 本机审查修复验证
 
@@ -50,6 +52,6 @@ N10P 本机验证运行 `bash scripts/test_radar_container.sh`；Linux/Jetson �
 主动工作区新增 `roscar_interfaces`（SetControlMode）和 `roscar_api`（统一入口与示例），当时总计 13 个主动包（2026-10-11 为 16 个，另有 5 个默认 COLCON_IGNORE 的厂商包）。`build_ros.sh` 使用 colcon 自动扫描；Humble 系统依赖新增 `ros-humble-vision-msgs`。`sync_to_jetson.py` 的 `ros2_ws/src`、`scripts`、`tests`、`docs` 白名单已覆盖新增包与手册，不新增权重/录像或代理配置同步。本轮仅本机验证，没有执行同步或部署。使用方法见 [ROS 接口使用文档](../docs/interfaces/ROS接口使用文档.md)。
 
 
-## 固定机位开机跟随入口
+## 历史固定机位开机跟随入口
 
-用户服务模板为 `systemd/roscar-robot.service`，启动 `scripts/run_robot_onboard.sh`；配置为板端权限 0600 的 `~/.config/roscar/robot.env`。当前安装路径、自动 FOLLOW 的运动门禁、linger、停止/禁用方法和验证边界见 [10-13 板端联调记录](../docs/2026-10-13板端联调与开机跟随.md)。入口不自动解除 ESTOP 或通过进程故障自动重启 FOLLOW。
+用户服务模板为 `systemd/roscar-robot.service`，启动 `scripts/run_robot_onboard.sh`；配置为板端权限 0600 的 `~/.config/roscar/robot.env`。当时安装路径、自动 FOLLOW 的运动门禁、linger、停止/禁用方法和验证边界见 [10-13 板端联调记录](../docs/archive/2026-10-13板端联调与开机跟随.md)。入口不自动解除 ESTOP 或通过进程故障自动重启 FOLLOW。

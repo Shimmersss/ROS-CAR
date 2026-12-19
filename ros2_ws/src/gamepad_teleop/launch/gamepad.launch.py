@@ -38,14 +38,13 @@ def generate_launch_description():
         DeclareLaunchArgument('follow_mode', default_value='FOLLOW', choices=['FOLLOW', 'NAVIGATION']),
         DeclareLaunchArgument('nav_gears', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('high_gear_enabled', default_value='false', choices=['true', 'false']),
-        # joy_node republishes the current state at this rate, so a silent pad still looks fresh
-        # while connected; unplugging stops /joy and the teleop node stops TELEOP.
+        # Only input events may refresh Joy. Never restamp cached throttle on a timer.
         Node(package='joy', executable='joy_node', name='joy_node', output='screen',
              condition=IfCondition(LaunchConfiguration('with_joy_driver')),
              remappings=[('joy', 'joy_raw')],
              parameters=[{'device_id': LaunchConfiguration('device_id'), 'deadzone': 0.05,
                           # Coalesce noisy axis events before DDS and the downstream limiter.
-                          'coalesce_interval_ms': 8, 'autorepeat_rate': 20.0}]),
+                          'coalesce_interval_ms': 8, 'autorepeat_rate': 0.0}]),
         # A noisy stick floods joy_raw (>1000 Hz); cap it before the Python teleop. Buttons pass at once.
         Node(package='joy_rate_limiter', executable='joy_rate_limiter', name='joy_rate_limiter',
              output='screen', condition=IfCondition(LaunchConfiguration('with_joy_driver')),

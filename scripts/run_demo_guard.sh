@@ -2,8 +2,8 @@
 # Single guard owned by the demo runtime's transient systemd unit.
 set -eo pipefail
 case "${1:-}" in
-  camera|lidar) ;;
-  *) echo 'Guard profile must be camera or lidar' >&2; exit 2 ;;
+  camera|lidar|mapping) ;;
+  *) echo 'Guard profile must be camera, lidar or mapping' >&2; exit 2 ;;
 esac
 [[ "$#" == 1 ]] || exit 2
 source "$(dirname "${BASH_SOURCE[0]}")/demo_runtime_env.sh"
@@ -11,7 +11,15 @@ if [[ -n "${DEMO_MOTION_FASTDDS_PROFILE:-}" ]]; then
   [[ -r "$DEMO_MOTION_FASTDDS_PROFILE" ]] || { echo 'Cannot read DEMO_MOTION_FASTDDS_PROFILE' >&2; exit 2; }
   export FASTRTPS_DEFAULT_PROFILES_FILE="$DEMO_MOTION_FASTDDS_PROFILE"
 fi
-if [[ "$1" == lidar ]]; then
+mapping_zero_handoff=false
+mapping_high_gear=false
+if [[ "$1" == mapping ]]; then
+  mapping_zero_handoff=true
+  mapping_high_gear="${DEMO_GAMEPAD_HIGH_GEAR:-false}"
+  unset NAV_MAP NAV_CLOUD_MAP
+  NAV_SAFETY_CONFIG="$NAV_SHARE/safety_estimate.yaml"
+fi
+if [[ "$1" == lidar || "$1" == mapping ]]; then
   ignore_near_returns=false
   ignore_scan_age=false
   ignore_scan_timeout=false
@@ -27,6 +35,8 @@ if [[ "$1" == lidar ]]; then
     safety_config:="$NAV_SAFETY_CONFIG" motion_enabled:="$MOTION_ENABLED" \
     directional_clearance:="${NAV_DIRECTIONAL_CLEARANCE:-false}" \
     resume_on_clear:="$resume_on_clear" \
+    mapping_zero_handoff:="$mapping_zero_handoff" \
+    mapping_high_gear:="$mapping_high_gear" \
     ignore_near_returns:="$ignore_near_returns" \
     ignore_scan_age:="$ignore_scan_age" \
     ignore_scan_timeout:="$ignore_scan_timeout" \

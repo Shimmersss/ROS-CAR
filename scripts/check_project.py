@@ -23,9 +23,9 @@ def main():
         'deepseek_ros2', 'voice_command_router', 'red_object_tracker', 'motion_guard', 'navigation_bringup', 'roscar_interfaces', 'roscar_api',
         'execution_mode_interfaces', 'execution_mode_manager', 'tongue_mode',
         'gimbal_interfaces', 'gimbal_bridge', 'capture_task_interfaces', 'capture_task', 'gamepad_teleop',
-        'demo_interfaces', 'demo_motion',
+        'demo_interfaces', 'demo_motion', 'joy_rate_limiter',
     }
-    python_files = (list(packages.rglob('*.py')) + list((root / 'scripts').glob('*.py'))
+    python_files = (list(packages.rglob('*.py')) + list((root / 'scripts').rglob('*.py'))
                     + list((root / 'tests').glob('*.py')) + list((root / 'services').rglob('*.py')))
     for path in python_files:
         ast.parse(path.read_text(encoding='utf-8'), filename=str(path))

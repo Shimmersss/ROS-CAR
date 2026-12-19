@@ -309,7 +309,8 @@ class RuntimeManager(Node):
 
     def activate(self, mode, target_id, ticket, *, stop=False, prepare=None):
         validate_mode(mode, target_id)
-        switch = plan(self.module_name, mode, stop=stop, current_guard=self.guard_profile, restart_navigation=bool(prepare))
+        switch = plan(self.module_name, mode, stop=stop, current_guard=self.guard_profile,
+                      restart_navigation=bool(prepare), new_map=prepare == 'mapping')
         epoch = None
         preserve_estop = False
         for step in switch.steps:
@@ -571,14 +572,15 @@ class RuntimeManager(Node):
                     t = message.twist
                     age = (self.get_clock().now().nanoseconds*1e-9 -
                            (message.header.stamp.sec+message.header.stamp.nanosec*1e-9))
-                    radius = self.nav_turn_radius if self.guard_profile == 'lidar' else .4
+                    radius = self.nav_turn_radius if self.guard_profile in ('lidar', 'mapping') else .4
                     output.twist.linear.x, output.twist.angular.z = manual_command(
                         (t.linear.x, t.linear.y, t.linear.z, t.angular.x, t.angular.y, t.angular.z),
                         age, message.header.frame_id, radius=radius, **limits)
                 self.external_pub.publish(output)
             self.state_pub.publish(String(data=json.dumps(dict(
                 mode=self.mode, phase=self.phase, detail=self.detail, generation=self.sequence,
-                module=self.module_name, guard=self.guard_profile, source=source, mapping=self.mapping,
+                module=self.module_name, guard='lidar' if self.guard_profile == 'mapping' else self.guard_profile,
+                source=source, mapping=self.mapping,
                 authority_epoch=self.epoch, recording=False))))
 
     def require_operational(self):

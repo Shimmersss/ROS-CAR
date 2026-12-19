@@ -116,6 +116,11 @@ class DemoEntry(unittest.TestCase):
             self.assertEqual(lidar[:3], ['launch', 'navigation_bringup', 'navigation_guard.launch.py'])
             self.assertIn('motion_enabled:=false', lidar)
             self.assertIn('safety_config:=/test/safety.yaml', lidar)
+            self.assertIn('mapping_high_gear:=false', lidar)
+            mapping = subprocess.check_output(['bash', str(launcher), 'mapping'], env=env, text=True).splitlines()
+            self.assertIn('mapping_high_gear:=true', mapping)
+            self.assertIn('mapping_zero_handoff:=true', mapping)
+            self.assertIn('motion_enabled:=false', mapping)
 
     def test_demo_foxglove_is_optional_and_switchable(self):
         text = (ROOT/'scripts/run_demo_runtime.sh').read_text()

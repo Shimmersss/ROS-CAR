@@ -10,6 +10,19 @@ def scan(value=3.):
 
 
 class SafetyTest(unittest.TestCase):
+    def test_mapping_near_obstacle_only_allows_stationary_handoff(self):
+        s = scan()
+        s.ranges[90] = .29
+        def check(v=0., directions=(), enabled=True):
+            return clearance(s, (0, 0, 0), v, 0., SafetyConfig(),
+                             active_directions=directions, mapping_zero_handoff=enabled)
+        self.assertEqual(check(), (True, 'stationary_near_obstacle'))
+        for result in (check(enabled=False), check(directions=None), check(.1), check(-.1),
+                       check(directions={1}), check(directions={-1})):
+            self.assertEqual(result, (False, 'obstacle_in_stopping_envelope'))
+        s.ranges[-1] = math.nan
+        self.assertEqual(check(), (False, 'unknown_scan_return'))
+
     def test_clear(self):
         self.assertTrue(clearance(scan(),(0,0,0),.15,.5,SafetyConfig())[0])
         self.assertTrue(clearance(scan(),(0,0,0),-.15,0.,SafetyConfig())[0])
