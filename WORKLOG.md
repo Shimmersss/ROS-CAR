@@ -1,3 +1,9 @@
+## 2026-12-21 车端关闭 LIO 倾斜/高度门禁
+
+- 用户在知晓影响后要求直接关闭 lio_odom_bridge 的 lio_nonplanar_pose 门禁。车端日志此前触发 4 次，最近一次在 14:30 前后，z 0.28 m、横滚 6.2°、俯仰 −10°，疑为没电后搬车。
+- 只改车端私有 ~/.config/roscar/mid360_topdeck_trial_20261210.yaml 的 lio 段：max_height_m 0.15 → 1000.0，max_tilt_deg 6.0 → 180.0，均加行内注释，新 SHA-256 前缀 fdf82941。原文件备份在 ~/.config/roscar/backups/lio-tilt-gate-20261221/，前缀 387bfbfa，与外参替换后一致。保留 lio_pose_jump（1.5 m/s、3 rad/s）检查，包内配置与代码未改。
+- 修改时整车处于 NAVIGATION，正在运行的模块仍用旧阈值，下次加载导航或建图模块时生效。关闭后，车被抬起、倾翻或驶上坡道都不会因姿态停车，平面里程计在倾斜时可能失真。回退：把备份复制回原路径，再重新加载模块。
+
 ## 2026-12-21 室内外拼接图上车与人工指定位姿重定位（已部署，未实车确认）
 
 - 用户要求加载导航测试。先传 12-19 edited2 三件套到 ~/ROSCAR-maps/ 并选用；随后用户更正为其修改的室内外拼接图 indoor_outdoor_both_doors_edited。拼接图原只有栅格，按 artifacts/map-join-1219/fit.json 的同一变换（偏航 −95.11°、平移 (4.586, 6.617) m、z −0.094 m）把 181052_final 与 edited2 点云合成，5 cm 去重后 193447 点。墙点与栅格吻合度同原图量级。三件套 SHA-256 前缀 d5c8d29c / ff9207e3 / bba8670e，传车后核对一致，经 nav_console/selection.py 设为导航地图。
