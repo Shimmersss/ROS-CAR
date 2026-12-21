@@ -34,6 +34,7 @@ from .runtime import GuardOwner, ModuleOwner, CAPTURE_MODES, validate_mode, manu
 from .switching import SOURCE, plan
 
 NAV_REQUEST = '/navigation/cmd_vel_request'
+LOCALIZATION_WORKER_S = 100.
 # Must equal motion_guard.node.MANUAL_FRAME: the lidar guard skips its scan checks for it.
 MANUAL_FRAME = 'base_link_manual'
 
@@ -390,7 +391,8 @@ class RuntimeManager(Node):
         with subprocess.Popen([sys.executable, '-m', 'navigation_bringup.global_relocalize', str(ticket)],
                               env=env) as child:
             try:
-                end = time.monotonic()+65.
+                # Inputs (25 s), Nav2 activation (45 s) and confirmation (12 s) fit inside.
+                end = time.monotonic()+LOCALIZATION_WORKER_S
                 while child.poll() is None:
                     self.check(ticket)
                     if not self.stationary_disarmed():

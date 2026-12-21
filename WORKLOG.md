@@ -1,3 +1,9 @@
+## 2026-12-21 指定位姿重定位等待 Nav2 就绪
+
+- 用户在网页上用位姿 (4.559, 6.697, -88.4°) 重定位，返回 registration_not_confirmed。车端日志：重定位重启导航模块时 Point-LIO 段错误后被拉起。worker 在 671.5 s 发出位姿，12 s 后判失败；Nav2 生命周期却到 703 s 才激活。confirmed() 要求 /navigation/state ready，所以这次失败只是时间不够，与位姿无关。事后 small_gicp 已收敛到 (4.60, 6.99, -87.9°)，与用户给的位置相差约 0.3 m、0.5°，localization_health 约 16.7 Hz，nav ready。但 runtime 仍要求重定位成功后才允许进入 NAVIGATION。
+- 修复：global_relocalize 发出初始位姿后，先最多等 45 s 让 /navigation/state ready，超时报 navigation_not_ready，再用原来的 12 s 和原判据（0.35 m、6°）确认。runtime 的重定位 worker 上限从 65 s 改为 100 s。全局搜索路径同样受益。判据没有放宽，不增加跳过配准的强制模式。
+- 验证：本机 ci_unit_tests 通过；容器内 test_demo_nav_follow_switch --map-actions、test_demo_runtime_manager、test_global_match 通过。均为合成测试，尚未部署到车端。
+
 ## 2026-12-21 网页控制台指定初始位置
 
 - 用户要求在网页上指定初始位置。控制台地图工具新增「定位」（L 键）：在车所在处按下、拖向车头方向，预览坐标和朝向后点「按此位姿重定位」，经确认框发送 locateAt。服务端 check_pose 要求页面显示的是车端已选导航地图的文件副本，或导航已加载时的实时 /map；非建图状态；位姿有限，朝向在 ±π 内；落在已知空闲栅格。车端 relay 锁存发布 /navigation/operator_pose，调用 /robot/relocalize，调用返回后销毁发布者。普通「全局重定位」也会先撤掉残留的位姿发布者。后续的 small_gicp 确认、静止要求和不自动授权都沿用 operator pose 的既有规则。

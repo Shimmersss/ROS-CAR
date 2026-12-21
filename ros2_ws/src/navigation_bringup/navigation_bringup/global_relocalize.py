@@ -34,6 +34,7 @@ def stamp(t):
 # registration must still confirm it before the runtime accepts the localization.
 OPERATOR_POSE_TOPIC = '/navigation/operator_pose'
 OPERATOR_POSE_MAX_AGE_NS = 600*10**9
+NAV_READY_TIMEOUT_S = 45.
 
 
 class Search(Node):
@@ -153,7 +154,7 @@ class Search(Node):
         else:
             # Point-LIO right after a module restart, or a near-symmetric room, can leave the best
             # pose only marginally ahead. Retry on completely new scans while stationary and
-            # disarmed; the runtime still stops the worker after 65 s or on any motion/authority.
+            # disarmed; the runtime still stops the worker after 100 s or on any motion/authority.
             deadline = time.monotonic()+28.
 
             def fresh(attempt):
@@ -195,6 +196,10 @@ class Search(Node):
         m.pose.pose.orientation.z, m.pose.pose.orientation.w = math.sin(heading/2), math.cos(heading/2)
         self.seed_ns = stamp(m.header.stamp)
         self.seed.publish(m)
+        # Nav2 can take ~30 s to activate after the module restart on a loaded Jetson; small_gicp
+        # registers meanwhile. Wait for it first so a correct pose is not rejected for timing alone.
+        self.wait(lambda: self.current('/navigation/state').get('ready') is True, NAV_READY_TIMEOUT_S,
+                  'navigation_not_ready')
         self.wait(lambda: self.confirmed((x, y, heading)), 12., 'registration_not_confirmed')
         self.get_logger().info('Global pose confirmed by fresh registration, TF and navigation')
 
