@@ -19,7 +19,20 @@ if [[ "$1" == mapping ]]; then
   unset NAV_MAP NAV_CLOUD_MAP
   NAV_SAFETY_CONFIG="$NAV_SHARE/safety_estimate.yaml"
 fi
+if [[ "$1" == lidar ]]; then
+  # A stationary zero command may hold or take authority beside a nearby obstacle, so the
+  # gamepad can take over and back out. Motion into the body envelope or the requested
+  # direction is still blocked. Needs directional clearance (wheel feedback); user 2026-12-21.
+  mapping_zero_handoff="${NAV_ZERO_HANDOFF:-true}"
+  [[ "$mapping_zero_handoff" == true || "$mapping_zero_handoff" == false ]] || {
+    echo 'NAV_ZERO_HANDOFF must be true/false' >&2; exit 2; }
+fi
 if [[ "$1" == lidar || "$1" == mapping ]]; then
+  # Gamepad takeover is not stopped by the lidar: commands the runtime forwards from the gamepad
+  # skip every scan check. ESTOP, LB deadman, input age and speed limits still apply; user 2026-12-21.
+  manual_override="${NAV_MANUAL_OVERRIDE:-true}"
+  [[ "$manual_override" == true || "$manual_override" == false ]] || {
+    echo 'NAV_MANUAL_OVERRIDE must be true/false' >&2; exit 2; }
   ignore_near_returns=false
   ignore_scan_age=false
   ignore_scan_timeout=false
@@ -36,6 +49,7 @@ if [[ "$1" == lidar || "$1" == mapping ]]; then
     directional_clearance:="${NAV_DIRECTIONAL_CLEARANCE:-false}" \
     resume_on_clear:="$resume_on_clear" \
     mapping_zero_handoff:="$mapping_zero_handoff" \
+    manual_override:="$manual_override" \
     mapping_high_gear:="$mapping_high_gear" \
     ignore_near_returns:="$ignore_near_returns" \
     ignore_scan_age:="$ignore_scan_age" \

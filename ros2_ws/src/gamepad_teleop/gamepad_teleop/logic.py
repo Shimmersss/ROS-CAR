@@ -117,13 +117,18 @@ def slew(previous, target, rate, dt):
     return math.copysign(min(abs(target), abs(previous) + rate * dt), target)
 
 
+# Oldest accepted Joy sample. On the loaded Jetson /joy is usually <20 ms old but rare
+# scheduling stalls reached ~200 ms; user 2026-12-21 chose 350 ms (still below joy_timeout_s).
+MAX_JOY_AGE_NS = 350_000_000
+
+
 class DriveWatchdog:
     """Joy autorepeat stamps cannot establish that the operator is still present."""
     def __init__(self):
         self.last_stamp = 0
 
     def valid_stamp(self, stamp_ns, now_ns):
-        if stamp_ns <= self.last_stamp or not 0 <= now_ns - stamp_ns <= 200_000_000:
+        if stamp_ns <= self.last_stamp or not 0 <= now_ns - stamp_ns <= MAX_JOY_AGE_NS:
             return False
         self.last_stamp = stamp_ns
         return True

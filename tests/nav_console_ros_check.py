@@ -14,7 +14,8 @@ assert Path("/.dockerenv").exists() and set(os.listdir("/sys/class/net")) == {"l
 import rclpy
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.parameter import Parameter
-from geometry_msgs.msg import TwistStamped, PointStamped
+from geometry_msgs.msg import TwistStamped, PointStamped, PoseStamped
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from demo_interfaces.srv import SetRuntimeMode
@@ -42,6 +43,8 @@ def mode(req, res):
 def trigger(name):
     def run(req, res):
         calls.append(name)
+        if name == "locate":
+            calls.append(("pose_publishers", n.count_publishers("/navigation/operator_pose")))
         if name in ("stop", "estop"):
             runtime.update(mode="IDLE", phase="IDLE", authority_epoch=None)
             guard.update(authority_epoch=44, authority_state="DISARMED")
@@ -173,11 +176,24 @@ try:
     send("estop")
     time.sleep(0.08)
     assert calls[-2:] == ["cancel", "estop"]
+    poses = []
+    n.create_subscription(PoseStamped, "/navigation/operator_pose", poses.append,
+                          QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+    send("locateAt", False, x=1.0, y=float("inf"), yaw=0.5)
+    send("locateAt", x=1.5, y=-2.0, yaw=0.5)
+    time.sleep(0.2)
+    assert calls[-2:] == ["locate", ("pose_publishers", 1)], calls
+    assert len(poses) == 1 and poses[0].header.frame_id == "map", poses
+    import math
+    assert (poses[0].pose.position.x, poses[0].pose.position.y) == (1.5, -2.0)
+    assert abs(2 * math.atan2(poses[0].pose.orientation.z, poses[0].pose.orientation.w) - 0.5) < 1e-9
+    assert n.count_publishers("/navigation/operator_pose") == 0  # dropped after the call returns
     for a in ("new", "locate", "follow", "idle"):
         send(a)
         time.sleep(0.12)
     runtime["mapping"] = True
     time.sleep(0.08)
+    send("locateAt", False, x=1.0, y=1.0, yaw=0.0)
     send("save")
     time.sleep(0.08)
     assert calls[-1] == "save"

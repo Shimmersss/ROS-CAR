@@ -1,3 +1,27 @@
+## 2026-12-21 网页控制台指定初始位置
+
+- 用户要求在网页上指定初始位置。控制台地图工具新增「定位」（L 键）：在车所在处按下、拖向车头方向，预览坐标和朝向后点「按此位姿重定位」，经确认框发送 locateAt。服务端 check_pose 要求页面显示的是车端已选导航地图的文件副本，或导航已加载时的实时 /map；非建图状态；位姿有限，朝向在 ±π 内；落在已知空闲栅格。车端 relay 锁存发布 /navigation/operator_pose，调用 /robot/relocalize，调用返回后销毁发布者。普通「全局重定位」也会先撤掉残留的位姿发布者。后续的 small_gicp 确认、静止要求和不自动授权都沿用 operator pose 的既有规则。
+- 验证：本机 tests/test_nav_console.py 共 13 项通过，其中新增位姿校验 1 项。断网 Humble 容器（域 197，仅回环）运行 tests/nav_console_ros_check.py 通过，新增覆盖非法位姿拒绝、锁存位姿的帧和数值、调用时发布者存在且调用后为 0、普通重定位时没有位姿发布者、建图中拒绝。在内置浏览器连接实车完成拖动预览和确认框检查，随后取消，没有向车端发送重定位。
+- 车端部署：scripts/nav_console/relay.py（sha256 前缀 1c2f99e6），旧文件备份在 ~/ROSCAR-backups/web-pose-20261221/。控制台依赖 Foxglove 桥，而桥已关闭开机启动，这次以 ROS 域 182 和 runtime 的 DDS 配置临时手动启动（nice 19），不归服务管理，重启后不会自启。第一次手动启动漏了 ROS_DOMAIN_ID，网页连接超时；改正后正常。另观察到 polkitd 瞬时约 82% CPU，原因未查。
+
+## 2026-12-21 导航下手柄接管不受雷达拦截
+
+- 用户在车左侧贴近障碍时手柄接管成功，但推杆无效。原因：lidar guard 对所有 EXTERNAL 指令按最高车速 0.52 m/s、减速度 0.114 m/s² 计算刹车包络，要求四周各约 2.07 m 无障碍；当时左侧障碍离车身仅约 4–15 cm，即使上限降到 0.10 m/s 也会被拦。另测得 runtime_manager 约 40% CPU，主要是 rclpy 处理消息的固定开销：同等实体数、每秒约 75 条消息的空节点在 Jetson 上即占 20–28%，没有发现死循环。
+- 按用户要求“手柄接管为最高权限”：motion_guard 新增 manual_override（只用于 lidar guard），runtime 在 source=manual 且为 lidar/mapping guard 时，把转发指令的 frame_id 设为 base_link_manual。guard 对这类指令不检查扫描发布者、时效和刹车包络，其余检查不变。导航指令仍为 base_link，照常检查。NAV_MANUAL_OVERRIDE 默认 true，runtime 与 guard 两个脚本都做取值校验。新增 tests/test_guard_manual_override.py（已加入 test_demo_container.sh），并更新入口测试和导航 guard 启动测试。
+- 验证：本机 ci_unit_tests、check_project、test_demo_entrypoints 通过。roscar-navigation-test 容器内通过：新测试、motion_guard 单测（27）、test_gamepad_scan_recovery、test_demo_runtime_manager、test_nav_estimate_launch、test_demo_gamepad_runtime、test_demo_nav_follow_switch --map-actions（连续 3 次）。test_demo_nav_follow_switch 默认场景报 manual_publisher_conflict，改动前的 HEAD 同样失败，属既有问题，未处理。均为合成 ROS 测试，不代表实车验证。
+- 车端已部署：guard node.py、runtime_node.py、navigation_guard.launch.py、run_demo_guard.sh、run_demo_runtime.sh，源码与 install 均已替换（sha256 前缀 73ceef69 / 97b0f039 / 21c5684a / ab3c0712 / fa5c58cd），旧文件备份在 ~/ROSCAR-backups/manual-override-20261221/。runtime_manager 属服务核心进程，需重启 roscar-robot.service 才生效，待用户确认。
+
+## 2026-12-21 车端部署手柄断流修复
+
+- 现象：开机后用 LB+START 接管成功，约 0.5 s 后 gamepad_teleop 报 joy_lost 并停车，连续两次。原因：车端 ROSCAR-main-20261214 仍是 affc58c 之前的手柄链路，joy_node 自带 5% 死区且不重发。摇杆停在死区内读数不变时不产生事件，0.5 s 内无 /joy，即判输入中断。
+- 用户确认后部署 main 7026c79 的 gamepad_teleop 与 joy_rate_limiter：车端两包源码、install、build 备份到 ~/ROSCAR-backups/gamepad-fix-20261221/before.tgz，旧日志另存为 gamepad-before.log。源码按 git archive 替换，聚合 blob 哈希与 main 一致。用上次相同参数在 Jetson 编译两包（底包 ROSCAR-demo-20261016/install），JoyRateLimiter 与 joy::Joy 组件均注册成功。
+- 只重启手柄进程，未重启 roscar-robot.service。第一次重启脚本误把自身命令行计入进程匹配，旧进程已退出但新进程未拉起，手柄短暂不可用。随后用 runtime_manager 进程的环境变量和原参数手动拉起；high_gear_enabled=true，域 182。新进程不在服务的可选进程列表里，重启 roscar-robot.service 前须先结束它，避免两个手柄发布者；整机重启则无此问题。
+- 验证：车静止、DISARMED，摇杆未动时 /joy_raw 约 1108 Hz、/joy 约 52 Hz，二者均唯一发布者，驱动死区为 0。接管实测见下条。回退：解压 before.tgz 覆盖后，在车上重新编译两包并重启手柄进程。
+- 随后用户一次接管被 motion_not_ready:obstacle_in_stopping_envelope 拒绝，期间无 joy_lost。雷达显示车左侧 0.15–0.29 m、右侧 0.34–0.54 m 有回波。用户要求在导航开着、旁边有东西时也能手柄接管。run_demo_guard.sh 的 lidar 配置改为默认开启 mapping_zero_handoff（新开关 NAV_ZERO_HANDOFF，默认 true，可设 false）：静止零速、车轮反馈新鲜时，可在近障碍旁保持或取得授权，进入车身静止包络或朝请求方向的运动仍被拦截，依赖方向停车保护。运动保护代码未改，扫描车身裁剪和停车模型均未放宽。车端旧脚本备份为 run_demo_guard.sh.before，新脚本 git blob 076cb615。
+- 部署后申请 NAVIGATION 返回 relocalization_required（开机后那次重定位被取消），全局重定位又报 global_match_failed，因此新 lidar guard 尚未在车上启动验证。
+- 之后车端日志出现 ARMED_MANUAL、reason=stationary_near_obstacle：新 lidar guard 已运行，静止贴近障碍可接管。但接管后仍多次因 joy_timestamp 被停，/joy 接收年龄 200.3–204.2 ms，超过 200 ms 上限，另有一次 scan_timestamp 故障锁存。原因是 Jetson 满载，平均负载约 14：runtime_manager 约 40–47%，Foxglove 桥约 41%，Mac 控制台在车端的 relay.py 约 30%，另有 Point-LIO、导航、运动保护、手柄容器等。
+- 按用户要求：停止 Foxglove 桥进程，并在 robot.env 末尾加 DEMO_FOXGLOVE=false 关闭开机启动，原文件备份到 ~/.config/roscar/backups/foxglove-20261221/，其他键未变；同时关闭 Mac 控制台和 relay。停桥后 30 s 内 /joy 年龄中位 2.2 ms、p95 8.4 ms、最大 192 ms，无超时。再按用户要求把 gamepad_teleop 的 /joy 年龄上限（回调与 20 Hz 输出两处）由 200 ms 放宽到 350 ms，常量 MAX_JOY_AGE_NS，仍小于 joy_timeout_s 0.5 s。车端 logic.py / node.py 源码与 install 已替换（git blob 72f10e22 / b3df0b7a），旧文件备份在 gamepad-fix-20261221/age350/。先 /robot/stop、确认车速为 0，再按进程组只重启手柄进程，新进程同样不在服务的可选进程列表里。runtime_manager 高 CPU 未处理：它只订阅 /control/state、/robot/state、/odom 等 20 Hz 话题和 4 Hz、约 51 KB/s 的 lio_cloud，占用偏高的原因待查。
+
 ## 2026-12-21 车端关闭 LIO 倾斜/高度门禁
 
 - 用户在知晓影响后要求直接关闭 lio_odom_bridge 的 lio_nonplanar_pose 门禁。车端日志此前触发 4 次，最近一次在 14:30 前后，z 0.28 m、横滚 6.2°、俯仰 −10°，疑为没电后搬车。

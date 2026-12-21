@@ -11,6 +11,10 @@ ESTOP, emergency-channel and every other fault stay latched and need the explici
 - resume_on_clear (EXTERNAL with the lidar only): an obstacle in the stopping envelope holds zero
   under the same authorization and motion resumes on the next valid clear check, instead of
   latching FAULT. Stale scans, feedback, requests and every other failure still latch.
+- manual_override (EXTERNAL with the lidar only): a request whose frame_id is MANUAL_FRAME is the
+  operator's gamepad, forwarded by the demo runtime. It skips every scan check (publisher, age,
+  clearance) so the operator keeps full control beside obstacles. Authorization, ESTOP, task
+  hold, request age, speed limits, the publisher checks and the chassis watchdog still apply.
 """
 import json
 import math
@@ -52,6 +56,10 @@ def seconds(stamp):
     return stamp.sec+stamp.nanosec*1e-9
 
 
+# Frame id the demo runtime puts on forwarded gamepad commands (see manual_override).
+MANUAL_FRAME = 'base_link_manual'
+
+
 class MotionGuard(Node):
     def __init__(self, **kwargs):
         super().__init__('motion_guard', **kwargs)
@@ -62,6 +70,7 @@ class MotionGuard(Node):
                         directional_clearance=False, directional_min_turn_radius_m=0., directional_rear_axle_x_m=0.,
                         radar_required=False, ignore_near_returns=False, ignore_scan_age=False,
                         ignore_scan_timeout=False, resume_on_clear=False, mapping_zero_handoff=False,
+                        manual_override=False,
                         auto_arm=False, target_grace_s=0., target_auto_recover=False,
                         pause_on_fall=False, fall_resume_s=3., fall_alarm_timeout_s=.5,
                         emergency_kws_required=True,
@@ -77,6 +86,9 @@ class MotionGuard(Node):
             raise ValueError('Ignoring scan gaps requires the lidar mapping trial without near-return checks')
         if self.cfg['resume_on_clear'] and not self.cfg['radar_required']:
             raise ValueError('resume_on_clear requires the lidar guard')
+        if self.cfg['manual_override'] and (not self.cfg['radar_required']
+                                            or self.cfg['base_frame'] != 'base_link'):
+            raise ValueError('manual_override requires the lidar guard on base_link')
         self.safety = SafetyConfig(**{f.name:self.cfg[f.name] for f in fields(SafetyConfig)})
         external_linear = self.cfg['external_max_linear_mps']
         external_reverse = self.cfg['external_max_reverse_mps']
@@ -390,8 +402,6 @@ class MotionGuard(Node):
             return False,'unconfirmed_geometry_or_mount',0.,0.
         topics = ['/cmd_vel',
                   '/chassis/cmd_vel' if self.command_mode == 'EXTERNAL' else self.cfg['request_topic']]
-        if self.cfg['radar_required']:
-            topics.insert(0, self.cfg['scan_topic'])
         if self.command_mode == 'FOLLOW':
             topics.append(self.cfg['target_topic'])
         for topic in topics:
@@ -403,9 +413,14 @@ class MotionGuard(Node):
         with self.request_lock:
             request = self.request
             received = self.received.copy()
+        manual = (self.cfg['manual_override'] and self.command_mode == 'EXTERNAL'
+                  and request is not None and request.header.frame_id == MANUAL_FRAME)
+        radar = self.cfg['radar_required'] and not manual
+        if radar and self.count_publishers(self.cfg['scan_topic']) != 1:
+            return False,'missing_or_multiple_publishers:'+self.cfg['scan_topic'],0.,0.
         now_ros=self.get_clock().now().nanoseconds*1e-9
         inputs = [('request',request,self.safety.request_timeout_s)]
-        if self.cfg['radar_required']:
+        if radar:
             inputs.append(('scan',self.scan,self.safety.scan_timeout_s))
         if self.command_mode == 'FOLLOW':
             inputs.append(('target',self.target,self.safety.target_timeout_s))
@@ -427,11 +442,14 @@ class MotionGuard(Node):
         t=request.twist
         safety = self.external_safety if self.command_mode == 'EXTERNAL' else self.safety
         values=(t.linear.x,t.linear.y,t.linear.z,t.angular.x,t.angular.y,t.angular.z)
-        if (request.header.frame_id != self.cfg['base_frame'] or not all(map(math.isfinite,values))
+        if ((request.header.frame_id != self.cfg['base_frame'] and not manual)
+                or not all(map(math.isfinite,values))
                 or any(x!=0 for x in (t.linear.y,t.linear.z,t.angular.x,t.angular.y))
                 or not -safety.max_reverse_mps <= t.linear.x <= safety.max_linear_mps
                 or abs(t.angular.z)>safety.max_angular_rps):
             return False,'invalid_velocity_request',0.,0.
+        if manual:
+            return True,'manual_override',t.linear.x,t.angular.z
         if not self.cfg['radar_required']:
             return True,'ready_without_radar',t.linear.x,t.angular.z
         if self.scan.header.frame_id != self.cfg['scan_frame']:

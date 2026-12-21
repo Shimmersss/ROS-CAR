@@ -53,6 +53,9 @@
             <button data-mode="pin" title="本地预览，不向车辆发送目标 (P)">
               <svg data-i="MapPin"></svg>选点
             </button>
+            <button data-mode="pose" title="在车所在处按下、拖向车头方向，指定初始位姿后重定位 (L)">
+              <svg data-i="LocateFixed"></svg>定位
+            </button>
             <button data-mode="measure" title="点击两点测量直线距离 (M)">
               <svg data-i="Ruler"></svg>测距
             </button>
@@ -78,6 +81,7 @@
           <code id="point"></code>
           <div id="valid"></div>
           <button id="go" hidden>确认导航到此点</button>
+          <button id="locateHere" hidden>按此位姿重定位</button>
           <div id="savebar">
             <input id="name" maxlength="24" placeholder="地点名称" /><button id="save">保存地点</button>
           </div>

@@ -117,7 +117,23 @@ class DemoEntry(unittest.TestCase):
             self.assertIn('motion_enabled:=false', lidar)
             self.assertIn('safety_config:=/test/safety.yaml', lidar)
             self.assertIn('mapping_high_gear:=false', lidar)
+            self.assertIn('mapping_zero_handoff:=true', lidar)
+            off = subprocess.check_output(['bash', str(launcher), 'lidar'], env=dict(env, NAV_ZERO_HANDOFF='false'),
+                                          text=True).splitlines()
+            self.assertIn('mapping_zero_handoff:=false', off)
+            bad = subprocess.run(['bash', str(launcher), 'lidar'], env=dict(env, NAV_ZERO_HANDOFF='yes'),
+                                 capture_output=True)
+            self.assertEqual(bad.returncode, 2)
+            self.assertIn('manual_override:=true', lidar)
+            self.assertFalse(any(arg.startswith('manual_override') for arg in camera))
+            off = subprocess.check_output(['bash', str(launcher), 'lidar'], env=dict(env, NAV_MANUAL_OVERRIDE='false'),
+                                          text=True).splitlines()
+            self.assertIn('manual_override:=false', off)
+            bad = subprocess.run(['bash', str(launcher), 'lidar'], env=dict(env, NAV_MANUAL_OVERRIDE='yes'),
+                                 capture_output=True)
+            self.assertEqual(bad.returncode, 2)
             mapping = subprocess.check_output(['bash', str(launcher), 'mapping'], env=env, text=True).splitlines()
+            self.assertIn('manual_override:=true', mapping)
             self.assertIn('mapping_high_gear:=true', mapping)
             self.assertIn('mapping_zero_handoff:=true', mapping)
             self.assertIn('motion_enabled:=false', mapping)

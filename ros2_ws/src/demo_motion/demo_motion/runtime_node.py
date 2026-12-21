@@ -34,6 +34,8 @@ from .runtime import GuardOwner, ModuleOwner, CAPTURE_MODES, validate_mode, manu
 from .switching import SOURCE, plan
 
 NAV_REQUEST = '/navigation/cmd_vel_request'
+# Must equal motion_guard.node.MANUAL_FRAME: the lidar guard skips its scan checks for it.
+MANUAL_FRAME = 'base_link_manual'
 
 
 class RuntimeManager(Node):
@@ -44,6 +46,9 @@ class RuntimeManager(Node):
             'nav_min_turn_radius_m', .4, ParameterDescriptor(read_only=True)).value
         if not math.isfinite(self.nav_turn_radius) or not .1 <= self.nav_turn_radius <= 5.:
             raise ValueError('Navigation turn radius must be within [0.1, 5] m')
+        # Gamepad commands under the lidar guard carry MANUAL_FRAME (scan checks skipped there).
+        self.manual_override = self.declare_parameter(
+            'manual_override', False, ParameterDescriptor(read_only=True)).value
         self.module = ModuleOwner(self.root)
         self.guard = GuardOwner(self.root)
         self.module_name = self.guard_profile = None
@@ -576,6 +581,9 @@ class RuntimeManager(Node):
                     output.twist.linear.x, output.twist.angular.z = manual_command(
                         (t.linear.x, t.linear.y, t.linear.z, t.angular.x, t.angular.y, t.angular.z),
                         age, message.header.frame_id, radius=radius, **limits)
+                if (source == 'manual' and self.manual_override
+                        and self.guard_profile in ('lidar', 'mapping')):
+                    output.header.frame_id = MANUAL_FRAME
                 self.external_pub.publish(output)
             self.state_pub.publish(String(data=json.dumps(dict(
                 mode=self.mode, phase=self.phase, detail=self.detail, generation=self.sequence,

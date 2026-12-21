@@ -438,6 +438,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("非法请求")
             if q["action"] == "goal":
                 check_point(self.server.feed, q)
+            if q["action"] == "locateAt":
+                check_pose(self.server.feed, q, link.status().get("selected"))
             if q["action"] in ("selectMap", "resumeMap"):
                 entry = self.server.feed.remote.get(q["key"])
                 if not entry or not entry[3] or entry[0]["source"] != q["name"]:
@@ -581,7 +583,7 @@ if __name__ == "__main__":
         from map_store import read_vehicle
     server.link = None
     if args.control_ssh:
-        from link import Link, check_point
+        from link import Link, check_point, check_pose
 
         server.link = Link(args.bridge, args.domain, args.manual_high)
         from calibration import start_local

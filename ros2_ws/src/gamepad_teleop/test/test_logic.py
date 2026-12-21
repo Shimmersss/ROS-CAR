@@ -338,4 +338,6 @@ def test_stale_stamps():
     assert watch.valid_stamp(1, 2)
     assert not watch.valid_stamp(1, 2)
     assert not watch.valid_stamp(4, 3)
-    assert not watch.valid_stamp(5, 200_000_006)
+    assert watch.valid_stamp(5, 200_000_006)
+    assert watch.valid_stamp(6, 350_000_006)
+    assert not watch.valid_stamp(7, 350_000_008)

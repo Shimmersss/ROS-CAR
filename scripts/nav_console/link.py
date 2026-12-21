@@ -1,6 +1,7 @@
 """Local broker for the optional, explicitly started SSH control session."""
 
 import base64
+import hashlib
 import ipaddress
 import json
 import math
@@ -11,6 +12,41 @@ import subprocess
 import threading
 import time
 from urllib.parse import urlsplit
+
+
+def grid_value(grid, px, py):
+    """Occupancy at a map point, or None outside the grid."""
+    x, y, a = grid["origin"]
+    dx, dy = px - x, py - y
+    i = math.floor((dx * math.cos(a) + dy * math.sin(a)) / grid["r"])
+    j = math.floor((-dx * math.sin(a) + dy * math.cos(a)) / grid["r"])
+    if not (0 <= i < grid["w"] and 0 <= j < grid["h"]):
+        return None
+    v = base64.b64decode(grid["data"])[j * grid["w"] + i]
+    return v - 256 if v > 127 else v
+
+
+def check_pose(feed, q, selected):
+    """An operator pose is valid only on the navigation map the car will localize in."""
+    if not all(type(q.get(k)) in (int, float) and math.isfinite(q[k]) for k in ("x", "y", "yaw")) or abs(
+        q["yaw"]
+    ) > math.pi + 1e-6:
+        raise ValueError("非法位姿")
+    with feed.lock:
+        s = feed.snapshot()
+        if s["data"].get("/robot/state", {}).get("mapping"):
+            raise ValueError("建图中不能重定位")
+        live = feed.grids.get("/map")
+        key = "jetson-" + hashlib.sha256(selected.encode()).hexdigest()[:16] if selected else None
+        if live and s["grids"].get("/map") == live[1] == q["grid"]:
+            grid = live[2]
+        elif key and q["grid"] == key and s["grids"].get("/map") == "saved" and key in feed.remote:
+            grid = feed.remote[key][0]
+        else:
+            raise ValueError("请显示车端已选导航地图")
+        v = grid_value(grid, q["x"], q["y"])
+        if v is None or not 0 <= v < 65:
+            raise ValueError("地图外、未知或被占用的栅格")
 
 
 def check_point(feed, q):

@@ -35,7 +35,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from demo_interfaces.srv import SetRuntimeMode
 
-from .logic import DriveWatchdog, GamepadConfig, TeleopLogic
+from .logic import MAX_JOY_AGE_NS, DriveWatchdog, GamepadConfig, TeleopLogic
 
 STATE_TIMEOUT_S = 1.0     # /robot/state is published at 20 Hz
 STATE_SETTLE_S = 0.5      # after set_mode returns, /robot/state may still show STARTING
@@ -370,7 +370,7 @@ class GamepadTeleop(Node):
             fresh = self.logic.fresh(now)
             age_ns = self.get_clock().now().nanoseconds - self.watchdog.last_stamp
             if not fresh or (self.drive_ready and not self.logic.throttle_idle()
-                             and not 0 <= age_ns <= 200_000_000):
+                             and not 0 <= age_ns <= MAX_JOY_AGE_NS):
                 cause = 'drive_stamp' if fresh else 'input_timeout'
                 self.input_fault('joy_lost', f'source=timer cause={cause} '
                                  f'gap_ms={(now-self.logic.joy_at)*1000:.1f} '

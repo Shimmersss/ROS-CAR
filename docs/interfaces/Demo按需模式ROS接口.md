@@ -82,7 +82,7 @@ ros2 service call /robot/set_mode demo_interfaces/srv/SetRuntimeMode '{mode: IDL
 | `/robot/new_map` | 先停车撤权，进入 MAPPING，完成后 `mapping_ok`、`mapping=true`。需要手动行驶时另申请 ROS_CONTROL | `already_mapping` 表示已有建图会话，不会清空地图 |
 | `/navigation/save_map` | 建图时保存 YAML、PGM、PCD，message 返回路径和规模。保留当前模式、授权和原地图配置 | 检查新鲜 /map 和 LIO 点云，未保存前勿卸载 |
 | `/robot/relocalize` | 停车撤权，在配置地图上进入 RELOCALIZING，完成后 `relocalization_ok`。核对实际位姿后重新申请 NAVIGATION | `saved_map_required` 需同时配置 NAV_MAP、NAV_CLOUD_MAP。新建图后直接申请导航可能返回 `relocalization_required` |
-| 人工指定位姿重定位 | 在车端执行 `bash scripts/relocalize_at.sh X Y 朝向°`。先锁存发布 `/navigation/operator_pose`（`geometry_msgs/msg/PoseStamped`，frame `map`，10 分钟内有效），再调用 `/robot/relocalize`。跳过全局搜索，仍须新鲜配准连续确认在 0.35 m、6° 内。成功后同样未授权 | 位置说错会报 `registration_not_confirmed`，不会接受。脚本报 no operator pose support 时，说明车端未部署此版本 |
+| 人工指定位姿重定位 | 在车端执行 `bash scripts/relocalize_at.sh X Y 朝向°`，或在网页控制台用「定位」工具在已选导航地图上拖出位姿（见 [Web 导航控制台](../demo/README.md#web-导航控制台)）。先锁存发布 `/navigation/operator_pose`（`geometry_msgs/msg/PoseStamped`，frame `map`，10 分钟内有效），再调用 `/robot/relocalize`。跳过全局搜索，仍须新鲜配准连续确认在 0.35 m、6° 内。成功后同样未授权 | 位置说错会报 `registration_not_confirmed`，不会接受。脚本报 no operator pose support 时，说明车端未部署此版本 |
 | `/navigation/cancel_goal` | 取消目标并清导航器自身故障，保留模式。需要撤权时另调 /robot/stop | 不清 guard 的 FAULT 或 ESTOP |
 
 MID360 的 `/navigation/resume_mapping` 使用 `nav2_msgs/srv/LoadMap`，`map_url` 填车端地图目录下的相对名称（无扩展名）。新建图后在原图覆盖处静止操作。服务使用最近 8 帧 LIO 点云匹配旧 PCD，成功返回 result=0 和合并栅格。无效地图或匹配失败返回 2，数据未就绪或本轮已经合并返回 255。控制台从 `/mapping/merged_map` 读取合并预览（`nav_msgs/msg/OccupancyGrid`），`/map` 仍为本轮 SLAM 局部成果。合并后 `/navigation/save_map` 另存合并栅格和点云。不发布速度、授权、导航目标或 TF。
@@ -163,11 +163,13 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 
 十字键操作时回中摇杆，只按住 LB 和一个方向。重新连接后先松开十字键。左右操作只用于 Demo 待机、手动控制或导航场景，先撤销旧授权和目标。准备阶段 `/robot/state.phase` 分别为 `RELOCALIZING`、`MAPPING`，成功后为 `IDLE`，`module=NAVIGATION`，`source=none`，`authority_epoch=null`，`detail` 为 `relocalization_ok` 或 `mapping_ok`，`mapping` 区分建图会话。失败时查看服务消息和 `detail`。B 或 BACK 可中断。普通停车保留导航模块，重新定位会卸载当前会话，请先存图。
 
-**手柄失联保护（12 月 19 日事件驱动版）**　启动器将 joy_node 的 autorepeat_rate 设为 0，关闭缓存输入的定时重发。只要设备持续提供有效新事件，固定油门、连续推杆均无时长限制。手柄节点拒绝空、重复、倒退、未来或超过 200 ms 的时间戳。行驶时也会在 20 Hz 输出前检查输入年龄，超时发零、释放发布者并请求停车，重新收到输入不会自动恢复行驶。仅在设备提供新事件时，长按组合键才能持续计时。设备无事件时仍会超时。若接收器在无线失联后自行重复上报，软件不能仅凭事件判断链路正常，须在隔离驱动动力后复验。
+**手柄失联保护（12 月 19 日事件驱动版）**　启动器将 joy_node 的 autorepeat_rate 设为 0，关闭缓存输入的定时重发。只要设备持续提供有效新事件，固定油门、连续推杆均无时长限制。手柄节点拒绝空、重复、倒退、未来或超过 350 ms 的时间戳（12-21 由 200 ms 放宽）。行驶时也会在 20 Hz 输出前检查输入年龄，超时发零、释放发布者并请求停车，重新收到输入不会自动恢复行驶。仅在设备提供新事件时，长按组合键才能持续计时。设备无事件时仍会超时。若接收器在无线失联后自行重复上报，软件不能仅凭事件判断链路正常，须在隔离驱动动力后复验。
 
 **转向断流修订（本地验证，未部署）**　joy::Joy 和 JoyRateLimiter 在 gamepad_input 内使用进程内通信。/joy_raw 改为未做 5% 死区处理的设备事件，/joy 仍应用原 5% 死区和 50 Hz 常规限频，按键和十字键变化立即转发。下游手柄 0.12 死区不变。两个包须配套编译更新，禁止只改驱动参数。发生 joy_lost 时查 gamepad.log 的 source、cause、gap_ms、age_ms 及 joy_raw resumed 的源时间差，区分输入空窗、调度延迟和格式错误。保持不变且设备完全无事件时仍会停车。部署前隔离驱动动力，复核无线断开、接收器重复上报、重连和原始轴抖动。
 
 启动前已有的按键不会触发动作。接管期间，`/joy` 超过 0.5 秒没有更新，或接收到格式不符的输入时，手柄节点发零并调用 `/robot/stop`。语音、API 或冲突导致调度器离开 `ROS_CONTROL` 时，手柄节点释放发布者，需重新按 LB+START。Demo 启动时设 `follow_button=2`、`navigation_button=3`、`map_action_axis=6`、`save_map_axis=7`。单独启动手柄节点时这些功能默认关闭。
+
+**导航下手柄接管不受雷达拦截（2026-12-21 用户要求）**　雷达 guard（lidar、mapping）默认开启 `manual_override`，由 `NAV_MANUAL_OVERRIDE` 控制，取值 true/false，默认 true，runtime 与 guard 读取同一值。手柄接管（ROS_CONTROL）时，runtime 把转发到 `/chassis/cmd_vel` 的指令 `frame_id` 设为 `base_link_manual`；guard 遇到这类指令时，不检查 `/scan` 的发布者、时效和刹车包络。导航发来的指令仍为 `base_link`，照常全部检查。授权 epoch、急停锁存、任务保持、请求时效、速度上限、发布者唯一性、LB 死人键、手柄时效和底盘串口看门狗不变。相机 guard 不接受该 frame。开启后，导航模式下可用手柄把车开到障碍物上，避障全靠操作者自己注意。
 
 导航模块保留且车辆因 `scan_timeout` 或 `scan_timestamp` 停在 IDLE 时，等扫描恢复后重新按 LB+START。手柄通过 `/control/recover_scan_fault` 复位这两种扫描故障，随后按新授权流程接管。持续按住 START 不会自动重试。急停和其他故障仍按上表复位。
 
