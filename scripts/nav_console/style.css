@@ -802,7 +802,8 @@ header {
 .navbtn,
 #routes,
 #drawer button:not(.stop, .emergency),
-#go {
+#go,
+#locateHere {
   background: #1c2b3d;
   color: #cbdaf0;
   border: 1px solid #34475d;
@@ -810,7 +811,8 @@ header {
 .navbtn:hover,
 #drawer button:hover,
 #routes:hover,
-#go:hover {
+#go:hover,
+#locateHere:hover {
   border-color: var(--teal);
   color: var(--teal);
 }
@@ -1031,7 +1033,8 @@ header button:disabled,
   line-height: 2;
   color: #b4c9e1;
 }
-#go {
+#go,
+#locateHere {
   width: 100%;
   margin-top: 7px;
 }

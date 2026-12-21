@@ -12,7 +12,7 @@ import rclpy
 import selection
 from demo_interfaces.srv import SetRuntimeMode
 from gamepad_teleop.logic import GamepadConfig, TeleopLogic
-from geometry_msgs.msg import PointStamped, Twist, TwistStamped
+from geometry_msgs.msg import PointStamped, PoseStamped, Twist, TwistStamped
 from nav_msgs.msg import Odometry
 from nav2_msgs.srv import LoadMap
 from rcl_interfaces.srv import GetParameters
@@ -33,6 +33,8 @@ SERVICES = dict(
     cancel="/navigation/cancel_goal",
     recover="/control/recover_scan_fault",
 )
+# Same topic as navigation_bringup.global_relocalize.OPERATOR_POSE_TOPIC (latched, map frame).
+OPERATOR_POSE = "/navigation/operator_pose"
 MODES = dict(manual="ROS_CONTROL", follow="FOLLOW", navigate="NAVIGATION", idle="IDLE")
 now = time.monotonic
 
@@ -330,6 +332,11 @@ class Relay(Node):
                 raise ValueError("请先开启新建图、停车撤权，再选择续建地图")
             if not isinstance(q.get("name"), str):
                 raise ValueError("地图名称无效")
+        elif a == "locateAt":
+            if r.get("mapping"):
+                raise ValueError("建图中不能重定位")
+            if not all(type(q.get(k)) in (int, float) and math.isfinite(q[k]) for k in ("x", "y", "yaw")):
+                raise ValueError("非法位姿")
         elif a not in (*MODES, "locate", "new", "save", "cancel", "recover"):
             raise ValueError("指令不支持")
         if a == "save" and not r.get("mapping"):
@@ -343,7 +350,7 @@ class Relay(Node):
         self.call(a, q)
 
     def call(self, a, q):
-        c = self.mode if a in MODES else self.calls[a]
+        c = self.mode if a in MODES else self.calls["locate" if a == "locateAt" else a]
         if not c.service_is_ready():
             if a == "manual":
                 self.release()
@@ -352,11 +359,29 @@ class Relay(Node):
             req = LoadMap.Request(map_url=q["name"])
         else:
             req = SetRuntimeMode.Request(mode=MODES[a]) if a in MODES else Trigger.Request()
+        if a == "locate":
+            self.drop_pose()
+        if a == "locateAt":
+            # Latched only for this one relocalization: the search node of the restarted module
+            # reads it, and the publisher is destroyed when the call returns, so a later global
+            # relocalization never reuses an old operator pose.
+            self.drop_pose()
+            self.pose = self.create_publisher(
+                PoseStamped, OPERATOR_POSE, QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+            )
+            m = PoseStamped()
+            m.header.frame_id = "map"
+            m.header.stamp = self.get_clock().now().to_msg()
+            m.pose.position.x, m.pose.position.y = float(q["x"]), float(q["y"])
+            m.pose.orientation.z, m.pose.orientation.w = math.sin(q["yaw"] / 2), math.cos(q["yaw"] / 2)
+            self.pose.publish(m)
         token = (q["id"], now())
         self.pending = token
         self.tickets.clear()
 
         def done(f):
+            if a == "locateAt":
+                self.drop_pose()
             if self.pending != token:
                 return
             self.pending = None
@@ -385,6 +410,11 @@ class Relay(Node):
             )
 
         c.call_async(req).add_done_callback(done)
+
+    def drop_pose(self):
+        if getattr(self, "pose", None) is not None:
+            self.destroy_publisher(self.pose)
+            self.pose = None
 
     def bind(self):
         if not self.manual or not getattr(self, "wait_manual", None):

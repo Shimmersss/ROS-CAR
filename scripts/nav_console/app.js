@@ -590,6 +590,32 @@ function draw() {
       c.fillStyle = col.orange;
       c.fill();
     }
+  } else if (mode === 'pose' && points.length) {
+    const [p, q] = points,
+      [x, y] = project(p),
+      heading = q ? Math.atan2(q[1] - p[1], q[0] - p[0]) : null;
+    c.save();
+    c.translate(x, y);
+    c.strokeStyle = col.orange;
+    c.fillStyle = '#f5a52433';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(0, 0, 16, 0, 7);
+    c.fill();
+    c.stroke();
+    if (heading !== null) {
+      c.rotate(-heading);
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.lineTo(38, 0);
+      c.moveTo(38, 0);
+      c.lineTo(28, -7);
+      c.moveTo(38, 0);
+      c.lineTo(28, 7);
+      c.lineWidth = 3;
+      c.stroke();
+    }
+    c.restore();
   } else if (points.length) pin(c, points[0], col.teal, '预览点');
   const compassX = width - 35,
     compassY = 91;
@@ -625,6 +651,19 @@ function pickInfo() {
   const [a, b] = points,
     measure = mode === 'measure',
     cell = map ? gridAt(map, ...a) : -1;
+  $('locateHere').hidden = true;
+  if (mode === 'pose') {
+    const heading = b ? Math.atan2(b[1] - a[1], b[0] - a[0]) : null;
+    text('picktitle', '初始位姿');
+    text('point', 'X ' + num(a[0]) + '   Y ' + num(a[1]) + ' m' +
+      (b ? '   朝向 ' + Math.round((heading * 180) / Math.PI) + '°' : ''));
+    const where = window.canLocate?.();
+    text('valid', !b ? '按住拖向车头方向后松开' : cell < 0 ? '地图外或未知区域' : cell >= 65 ? '该位置为障碍物' :
+      where || '车端会用点云配准核验，偏差过大会失败');
+    $('savebar').hidden = $('go').hidden = true;
+    $('locateHere').hidden = !b || cell < 0 || cell >= 65 || !!where;
+    return;
+  }
   const obstacle = ['/local_costmap/costmap', '/global_costmap/costmap'].some(
     (k) => grids[k] && gridAt(grids[k], ...a) >= 99,
   );
@@ -655,7 +694,7 @@ function pickInfo() {
   $('go').hidden = $('savebar').hidden || !window.canNavigate?.();
 }
 function tool(k) {
-  if (localView && k === 'pin') return;
+  if (localView && (k === 'pin' || k === 'pose')) return;
   mode = k;
   points = [];
   pickInfo();
@@ -664,7 +703,7 @@ function tool(k) {
   scene.style.cursor = k === 'pan' ? 'grab' : 'crosshair';
   all('[data-mode]').forEach((b) => b.classList.toggle('selected', b.dataset.mode === k));
   $('hint').hidden = k === 'pan';
-  text('hint', k === 'pin' ? '单击预览目标 · 不会发车' : '依次选取两点 · 直线测距');
+  text('hint', k === 'pin' ? '单击预览目标 · 不会发车' : k === 'pose' ? '在车所在处按下 · 拖向车头方向后松开' : '依次选取两点 · 直线测距');
   draw();
 }
 all('[data-mode]').forEach((b) => (b.onclick = () => tool(b.dataset.mode)));
@@ -721,6 +760,13 @@ scene.onpointerdown = (e) => {
   $('layerbox').hidden = true;
   scene.setPointerCapture(e.pointerId);
   drag = { p: pos(e), cx, cy };
+  if (mode === 'pose' && map && !localView) {
+    drag.pose = world(drag.p);
+    points = [drag.pose];
+    pickInfo();
+    draw();
+    return;
+  }
   if (mode === 'pin' && points.length) {
     const [x, y] = project(points[0]);
     drag.pin = Math.hypot(drag.p[0] - x, drag.p[1] - y + 14) < 18;
@@ -729,7 +775,14 @@ scene.onpointerdown = (e) => {
 };
 scene.onpointermove = (e) => {
   mouse = pos(e);
-  if (drag) {
+  if (drag?.pose) {
+    if (Math.hypot(mouse[0] - drag.p[0], mouse[1] - drag.p[1]) > 12) {
+      drag.moved = true;
+      points = [drag.pose, world(mouse)];
+    } else points = [drag.pose];
+    pickInfo();
+    draw();
+  } else if (drag) {
     const dx = mouse[0] - drag.p[0],
       dy = mouse[1] - drag.p[1];
     if (drag.moved || Math.hypot(dx, dy) > 4) {
@@ -751,6 +804,11 @@ scene.onpointermove = (e) => {
   text('xy', 'X ' + num(x) + '   Y ' + num(y) + ' m');
 };
 scene.onpointerup = (e) => {
+  if (drag?.pose) {
+    drag = null;
+    scene.style.cursor = 'crosshair';
+    return;
+  }
   if (drag && !drag.moved && (map || (localView && mode === 'measure'))) {
     if (mode === 'pan') tool('pin');
     const p = world(pos(e));
@@ -772,7 +830,7 @@ document.onkeydown = (e) => {
     tool('pan');
     if (document.body.classList.contains('full')) $('expand').click();
   }
-  if (['h', 'p', 'm'].includes(k)) tool({ h: 'pan', p: 'pin', m: 'measure' }[k]);
+  if (['h', 'p', 'm', 'l'].includes(k)) tool({ h: 'pan', p: 'pin', m: 'measure', l: 'pose' }[k]);
   if (k === '0') $('fit').click();
   if (k === 'f') $('expand').click();
 };
@@ -979,6 +1037,7 @@ async function poll() {
     follow = false;
     tool('pan');
     document.querySelector('[data-mode="pin"]').disabled = localView;
+    document.querySelector('[data-mode="pose"]').disabled = localView;
   }
   const next = localView ? null : grids['/map'];
   if (next?.source !== map?.source || next?.r !== map?.r || next?.origin.join() !== map?.origin.join()) {

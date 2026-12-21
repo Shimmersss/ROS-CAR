@@ -82,7 +82,7 @@ ros2 service call /robot/set_mode demo_interfaces/srv/SetRuntimeMode '{mode: IDL
 | `/robot/new_map` | 先停车撤权，进入 MAPPING，完成后 `mapping_ok`、`mapping=true`。需要手动行驶时另申请 ROS_CONTROL | `already_mapping` 表示已有建图会话，不会清空地图 |
 | `/navigation/save_map` | 建图时保存 YAML、PGM、PCD，message 返回路径和规模。保留当前模式、授权和原地图配置 | 检查新鲜 /map 和 LIO 点云，未保存前勿卸载 |
 | `/robot/relocalize` | 停车撤权，在配置地图上进入 RELOCALIZING，完成后 `relocalization_ok`。核对实际位姿后重新申请 NAVIGATION | `saved_map_required` 需同时配置 NAV_MAP、NAV_CLOUD_MAP。新建图后直接申请导航可能返回 `relocalization_required` |
-| 人工指定位姿重定位 | 在车端执行 `bash scripts/relocalize_at.sh X Y 朝向°`。先锁存发布 `/navigation/operator_pose`（`geometry_msgs/msg/PoseStamped`，frame `map`，10 分钟内有效），再调用 `/robot/relocalize`。跳过全局搜索，仍须新鲜配准连续确认在 0.35 m、6° 内。成功后同样未授权 | 位置说错会报 `registration_not_confirmed`，不会接受。脚本报 no operator pose support 时，说明车端未部署此版本 |
+| 人工指定位姿重定位 | 在车端执行 `bash scripts/relocalize_at.sh X Y 朝向°`，或在网页控制台用「定位」工具在已选导航地图上拖出位姿（见 [Web 导航控制台](../demo/README.md#web-导航控制台)）。先锁存发布 `/navigation/operator_pose`（`geometry_msgs/msg/PoseStamped`，frame `map`，10 分钟内有效），再调用 `/robot/relocalize`。跳过全局搜索，仍须新鲜配准连续确认在 0.35 m、6° 内。成功后同样未授权 | 位置说错会报 `registration_not_confirmed`，不会接受。脚本报 no operator pose support 时，说明车端未部署此版本 |
 | `/navigation/cancel_goal` | 取消目标并清导航器自身故障，保留模式。需要撤权时另调 /robot/stop | 不清 guard 的 FAULT 或 ESTOP |
 
 MID360 的 `/navigation/resume_mapping` 使用 `nav2_msgs/srv/LoadMap`，`map_url` 填车端地图目录下的相对名称（无扩展名）。新建图后在原图覆盖处静止操作。服务使用最近 8 帧 LIO 点云匹配旧 PCD，成功返回 result=0 和合并栅格。无效地图或匹配失败返回 2，数据未就绪或本轮已经合并返回 255。控制台从 `/mapping/merged_map` 读取合并预览（`nav_msgs/msg/OccupancyGrid`），`/map` 仍为本轮 SLAM 局部成果。合并后 `/navigation/save_map` 另存合并栅格和点云。不发布速度、授权、导航目标或 TF。

@@ -218,6 +218,14 @@ window.canNavigate = () =>
   !state.data['/navigation/state']?.active &&
   state.data['/robot/state']?.mode === 'NAVIGATION' &&
   state.data['/control/state']?.authority_state === 'ARMED_MANUAL';
+// Returns a reason the pose cannot be sent now, or '' when it can.
+window.canLocate = () => {
+  const r = state.data['/robot/state'] || {},
+    g = state.data['/control/state'] || {};
+  return !state.writable ? '只读模式' : !liveControl() ? '等待控制连接' : localView || !map ? '请切到地图视图' : r.mapping ? '建图中不能重定位' :
+    map.source !== '/map' && map.source !== state.control?.selected ? '请显示车端已选导航地图' :
+    state.control?.pending ? '车辆正在切换' : g.authority_state === 'ESTOP' ? '请先复位急停' : '';
+};
 let lastResult,
   press = null,
   sending = false,
@@ -389,6 +397,9 @@ function request(action, extra = {}) {
       ? '选择 ' + extra.name + ' 作为导航地图，下次定位加载'
       : action === 'goal'
         ? '导航至 (' + num(extra.x) + ', ' + num(extra.y) + ') m'
+        : action === 'locateAt'
+          ? '按位姿 (' + num(extra.x) + ', ' + num(extra.y) + ') m、朝向 ' +
+            Math.round((extra.yaw * 180) / Math.PI) + '° 重定位，车需静止'
         : actions[action]?.[0] || '切换手动档';
   const warning = ['manual', 'follow', 'navigate', 'goal', 'gear', 'manualGear'].includes(action)
     ? '可能授权或引起实车运动。确认净空并准备现场急停。'
@@ -417,6 +428,11 @@ for (const b of all('[data-action]')) b.onclick = () => request(b.dataset.action
 $('go').onclick = () => {
   if (window.canNavigate() && points.length === 1)
     request('goal', { x: points[0][0], y: points[0][1], grid: map.id });
+};
+$('locateHere').onclick = () => {
+  if (mode !== 'pose' || points.length !== 2 || window.canLocate()) return;
+  const [a, b] = points;
+  request('locateAt', { x: a[0], y: a[1], yaw: Math.atan2(b[1] - a[1], b[0] - a[0]), grid: map.id });
 };
 const directions = all('[data-dir]');
 const keys = new Set();

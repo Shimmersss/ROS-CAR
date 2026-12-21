@@ -257,3 +257,34 @@ def test_merged_preview_only_in_mapping(feed):
     feed.grids["/map"] = (now, "nav", {})
     feed.grids["/mapping/merged_map"] = (now, "late", {})
     assert feed.snapshot()["grids"] == {"/map": "nav"}
+
+
+def test_operator_pose_only_on_the_selected_navigation_map(feed):
+    import hashlib
+    from nav_console.link import check_pose
+    from nav_console.server import grid
+
+    t = time.monotonic()
+    feed.values["/robot/state"] = (t, dict(mode="IDLE"))
+    g = grid(3, 1, 1.0, (0, 0, 0), np.array([0, -1, 100], dtype="int8"), "chosen")
+    key = "jetson-" + hashlib.sha256(b"chosen").hexdigest()[:16]
+    feed.remote[key] = (g, {}, b"", None)
+    feed.saved = (g,)
+    q = dict(x=0.5, y=0.5, yaw=1.0, grid=key)
+    # Idle: the console shows the car's selected map file.
+    check_pose(feed, q, "chosen")
+    bad = [dict(x=1.5), dict(x=2.5), dict(x=9.0), dict(yaw=4.0), dict(yaw=float("nan")), dict(x="1"), dict(grid="saved")]
+    for change in bad:
+        with pytest.raises(ValueError):
+            check_pose(feed, dict(q, **change), "chosen")
+    with pytest.raises(ValueError):
+        check_pose(feed, q, "other")
+    # Navigation loaded: only the live /map the car publishes.
+    feed.values["/robot/state"] = (t, dict(mode="IDLE", module="NAVIGATION"))
+    feed.grids["/map"] = (t, "latest", g)
+    check_pose(feed, dict(q, grid="latest"), "chosen")
+    with pytest.raises(ValueError):
+        check_pose(feed, q, "chosen")
+    feed.values["/robot/state"] = (t, dict(mode="IDLE", module="NAVIGATION", mapping=True))
+    with pytest.raises(ValueError):
+        check_pose(feed, dict(q, grid="latest"), "chosen")
