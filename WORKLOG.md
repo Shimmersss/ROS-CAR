@@ -1,3 +1,12 @@
+## 2026-12-21 车端部署手柄断流修复
+
+- 现象：开机后用 LB+START 接管成功，约 0.5 s 后 gamepad_teleop 报 joy_lost 并停车，连续两次。原因：车端 ROSCAR-main-20261214 仍是 affc58c 之前的手柄链路，joy_node 自带 5% 死区且不重发。摇杆停在死区内读数不变时不产生事件，0.5 s 内无 /joy，即判输入中断。
+- 用户确认后部署 main 7026c79 的 gamepad_teleop 与 joy_rate_limiter：车端两包源码、install、build 备份到 ~/ROSCAR-backups/gamepad-fix-20261221/before.tgz，旧日志另存为 gamepad-before.log。源码按 git archive 替换，聚合 blob 哈希与 main 一致。用上次相同参数在 Jetson 编译两包（底包 ROSCAR-demo-20261016/install），JoyRateLimiter 与 joy::Joy 组件均注册成功。
+- 只重启手柄进程，未重启 roscar-robot.service。第一次重启脚本误把自身命令行计入进程匹配，旧进程已退出但新进程未拉起，手柄短暂不可用。随后用 runtime_manager 进程的环境变量和原参数手动拉起；high_gear_enabled=true，域 182。新进程不在服务的可选进程列表里，重启 roscar-robot.service 前须先结束它，避免两个手柄发布者；整机重启则无此问题。
+- 验证：车静止、DISARMED，摇杆未动时 /joy_raw 约 1108 Hz、/joy 约 52 Hz，二者均唯一发布者，驱动死区为 0。接管实测见下条。回退：解压 before.tgz 覆盖后，在车上重新编译两包并重启手柄进程。
+- 随后用户一次接管被 motion_not_ready:obstacle_in_stopping_envelope 拒绝，期间无 joy_lost。雷达显示车左侧 0.15–0.29 m、右侧 0.34–0.54 m 有回波。用户要求在导航开着、旁边有东西时也能手柄接管。run_demo_guard.sh 的 lidar 配置改为默认开启 mapping_zero_handoff（新开关 NAV_ZERO_HANDOFF，默认 true，可设 false）：静止零速、车轮反馈新鲜时，可在近障碍旁保持或取得授权，进入车身静止包络或朝请求方向的运动仍被拦截，依赖方向停车保护。运动保护代码未改，扫描车身裁剪和停车模型均未放宽。车端旧脚本备份为 run_demo_guard.sh.before，新脚本 git blob 076cb615。
+- 部署后申请 NAVIGATION 返回 relocalization_required（开机后那次重定位被取消），全局重定位又报 global_match_failed，因此新 lidar guard 尚未在车上启动验证。
+
 ## 2026-12-21 车端关闭 LIO 倾斜/高度门禁
 
 - 用户在知晓影响后要求直接关闭 lio_odom_bridge 的 lio_nonplanar_pose 门禁。车端日志此前触发 4 次，最近一次在 14:30 前后，z 0.28 m、横滚 6.2°、俯仰 −10°，疑为没电后搬车。

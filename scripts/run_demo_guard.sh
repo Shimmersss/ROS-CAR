@@ -19,6 +19,14 @@ if [[ "$1" == mapping ]]; then
   unset NAV_MAP NAV_CLOUD_MAP
   NAV_SAFETY_CONFIG="$NAV_SHARE/safety_estimate.yaml"
 fi
+if [[ "$1" == lidar ]]; then
+  # A stationary zero command may hold or take authority beside a nearby obstacle, so the
+  # gamepad can take over and back out. Motion into the body envelope or the requested
+  # direction is still blocked. Needs directional clearance (wheel feedback); user 2026-12-21.
+  mapping_zero_handoff="${NAV_ZERO_HANDOFF:-true}"
+  [[ "$mapping_zero_handoff" == true || "$mapping_zero_handoff" == false ]] || {
+    echo 'NAV_ZERO_HANDOFF must be true/false' >&2; exit 2; }
+fi
 if [[ "$1" == lidar || "$1" == mapping ]]; then
   ignore_near_returns=false
   ignore_scan_age=false
