@@ -1,3 +1,9 @@
+## 2026-12-21 网页重定位放宽位姿容差、控制台不再中途停车
+
+- 部署等待修复后，用户网页重定位两次。第一次位姿 (4.603, 6.579, -90.2°)：Nav2 就绪后，small_gicp 收敛到实际约 (4.60, 7.00, -88°)，与给定位姿相差 0.42 m，超过 0.35 m，判 registration_not_confirmed。第二次 (4.634, 6.678)：控制台 relay 的 pending 超过 95 s，调用 halt()，向车端发 /robot/stop，runtime 因此中止重定位。halt 不记日志，网页只显示「手动会话已结束」。随后用户 LB+Y 被拒，原因是 relocalization_required。
+- 已在车端执行 relocalize_at.sh 4.60 7.00 -88，即当时已收敛的位置：relocalization_ok，Global pose confirmed。车仍未授权。
+- 修复（尚未部署）：global_relocalize 对人工位姿的确认容差改为 1.0 m、20°，全局搜索候选仍为 0.35 m、6°；small_gicp 仍须从该种子收敛并通过自身拟合门限。relay 的 pending 超时由 95 s 改为 180 s，覆盖模块重启约 60 s 加上 worker 最长 100 s。文档同步更新。验证：本机 ci_unit_tests、check_project 通过；断网容器域 197 的 nav_console_ros_check 通过，容差常量可导入。
+
 ## 2026-12-21 指定位姿重定位等待 Nav2 就绪
 
 - 用户在网页上用位姿 (4.559, 6.697, -88.4°) 重定位，返回 registration_not_confirmed。车端日志：重定位重启导航模块时 Point-LIO 段错误后被拉起。worker 在 671.5 s 发出位姿，12 s 后判失败；Nav2 生命周期却到 703 s 才激活。confirmed() 要求 /navigation/state ready，所以这次失败只是时间不够，与位姿无关。事后 small_gicp 已收敛到 (4.60, 6.99, -87.9°)，与用户给的位置相差约 0.3 m、0.5°，localization_health 约 16.7 Hz，nav ready。但 runtime 仍要求重定位成功后才允许进入 NAVIGATION。

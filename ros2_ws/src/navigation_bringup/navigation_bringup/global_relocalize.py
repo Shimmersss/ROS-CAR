@@ -35,6 +35,10 @@ def stamp(t):
 OPERATOR_POSE_TOPIC = '/navigation/operator_pose'
 OPERATOR_POSE_MAX_AGE_NS = 600*10**9
 NAV_READY_TIMEOUT_S = 45.
+# A dragged operator pose is only a seed and is often 0.3-0.5 m off; small_gicp must still converge
+# from it and pass its own fitness gate. Global search candidates keep the tight check.
+OPERATOR_TOLERANCE = (1.0, math.radians(20.))
+SEARCH_TOLERANCE = (.35, math.radians(6.))
 
 
 class Search(Node):
@@ -124,7 +128,7 @@ class Search(Node):
                 raise RuntimeError(reason)
             rclpy.spin_once(self, timeout_sec=.04)
 
-    def confirmed(self, expected):
+    def confirmed(self, expected, tolerance=SEARCH_TOLERANCE):
         nav = self.current('/navigation/state')
         if (not self.permitted() or not self.inputs() or self.fixes < 3
                 or not 0 <= self.now_ns()-self.last_fix < 1250000000
@@ -139,8 +143,8 @@ class Search(Node):
         x, y, heading = expected
         t = tf.transform.translation
         return (stamp(tf.header.stamp) >= self.last_fix and 0 <= self.now_ns()-stamp(tf.header.stamp) < 500000000
-                and math.hypot(t.x-x, t.y-y) < .35
-                and abs(math.remainder(yaw(tf.transform.rotation)-heading, 2*math.pi)) < math.radians(6))
+                and math.hypot(t.x-x, t.y-y) < tolerance[0]
+                and abs(math.remainder(yaw(tf.transform.rotation)-heading, 2*math.pi)) < tolerance[1])
 
     def run(self):
         world = load_map(os.environ['NAV_MAP'], os.environ['NAV_CLOUD_MAP'])
@@ -200,7 +204,8 @@ class Search(Node):
         # registers meanwhile. Wait for it first so a correct pose is not rejected for timing alone.
         self.wait(lambda: self.current('/navigation/state').get('ready') is True, NAV_READY_TIMEOUT_S,
                   'navigation_not_ready')
-        self.wait(lambda: self.confirmed((x, y, heading)), 12., 'registration_not_confirmed')
+        tolerance = OPERATOR_TOLERANCE if operator is not None else SEARCH_TOLERANCE
+        self.wait(lambda: self.confirmed((x, y, heading), tolerance), 12., 'registration_not_confirmed')
         self.get_logger().info('Global pose confirmed by fresh registration, TF and navigation')
 
 
