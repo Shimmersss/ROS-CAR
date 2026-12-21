@@ -44,7 +44,7 @@ class Plan:
     steps: tuple
 
 
-def plan(current_module, target_mode, *, stop=False, current_guard=None, restart_navigation=False):
+def plan(current_module, target_mode, *, stop=False, current_guard=None, restart_navigation=False, new_map=False):
     """Steps from the running module to target_mode.
 
     current_module: the module now running (None when none). stop=True plans a plain stop:
@@ -59,6 +59,8 @@ def plan(current_module, target_mode, *, stop=False, current_guard=None, restart
         raise ValueError('unknown_module')
     if stop and target_mode != 'IDLE':
         raise ValueError('stop_plans_target_idle')
+    if new_map and not restart_navigation:
+        raise ValueError('new_map_requires_navigation_restart')
     if restart_navigation:
         if target_mode != 'IDLE' or stop or current_module not in (None, 'NAVIGATION'):
             raise ValueError('restart_requires_idle_or_navigation')
@@ -72,10 +74,14 @@ def plan(current_module, target_mode, *, stop=False, current_guard=None, restart
     steps = ['zero_and_stop']
     if (restart_navigation or module != current_module) and current_module is not None:
         steps.append('stop_module')
-    if current_guard not in (None, 'camera', 'lidar'):
+    if current_guard not in (None, 'camera', 'lidar', 'mapping'):
         raise ValueError('unknown_guard_profile')
     old_guard = current_guard or guard_profile(current_module)
     new_guard = guard_profile(module)
+    # Mapping has its own lidar limits. Keep them during takeover and
+    # ordinary STOP, but replace the guard before saved-map localization.
+    if new_map or (module == 'NAVIGATION' and old_guard == 'mapping' and not restart_navigation):
+        new_guard = 'mapping'
     if new_guard != old_guard:
         steps += ['stop_guard', 'start_guard:'+new_guard]
     if (restart_navigation or module != current_module) and module is not None:

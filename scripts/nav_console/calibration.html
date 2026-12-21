@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>ROSCAR · 导航标定</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        color-scheme: dark;
+        --line: #273747;
+        --muted: #9aafc4;
+        --mint: #5be7c8;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #0a1019;
+        color: #e4edf7;
+        font:
+          15px/1.6 system-ui,
+          sans-serif;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+        background: #101924;
+      }
+      main,
+      nav {
+        width: min(960px, 93vw);
+        margin: auto;
+      }
+      nav,
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      nav {
+        height: 68px;
+      }
+      nav b {
+        letter-spacing: 1.6px;
+        font-size: 19px;
+      }
+      nav b:before {
+        content: '◢';
+        color: var(--mint);
+        margin-right: 10px;
+      }
+      a {
+        color: var(--mint);
+        text-decoration: none;
+      }
+      nav a,
+      select,
+      .push {
+        margin-left: auto;
+      }
+      main {
+        padding: 32px 0;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 26px;
+      }
+      h2 {
+        font-size: 18px;
+      }
+      small,
+      p {
+        color: var(--muted);
+        font-size: 14px;
+      }
+      section {
+        margin: 20px 0;
+        border-radius: 16px;
+        padding: 24px;
+        background: #121d2a;
+        border: 1px solid var(--line);
+      }
+      #session {
+        background: linear-gradient(105deg, #132a31, #111d2b);
+        border-color: #24514e;
+      }
+      #phase {
+        color: var(--mint);
+        font-size: 16px;
+        font-weight: 600;
+      }
+      #clock {
+        font:
+          500 46px/1.6 Menlo,
+          monospace;
+      }
+      button {
+        padding: 16px 34px;
+        background: var(--mint);
+        font: bold 18px system-ui;
+        color: #062c2a;
+        border: 0;
+        border-radius: 12px;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: wait;
+      }
+      button.end {
+        background: #ff9c83;
+        color: #411303;
+      }
+      #live {
+        padding: 14px 0 0;
+        border-top: 1px solid #31464f;
+        margin-top: 18px;
+        font-size: 14px;
+        color: #b5cbdd;
+      }
+      #tips {
+        margin-top: 14px;
+        color: #ffcb88;
+      }
+      select {
+        padding: 8px 10px;
+        border: 1px solid #40536b;
+        background: #162334;
+        border-radius: 8px;
+        max-width: 100%;
+        font-size: 14px;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin: 20px 0;
+      }
+      .cards div {
+        padding: 15px;
+        background: #0e1621;
+        border-radius: 12px;
+      }
+      .cards strong {
+        display: block;
+        font-size: 23px;
+        margin: 5px 0;
+      }
+      #diagnosis {
+        color: #ffca80;
+        margin: 14px 0;
+      }
+      details {
+        margin: 15px 0;
+      }
+      summary {
+        cursor: pointer;
+        color: #b9cee4;
+      }
+      img {
+        width: 100%;
+        border-radius: 10px;
+        margin-top: 10px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 620px) {
+        .cards {
+          grid-template-columns: 1fr;
+        }
+        section {
+          padding: 16px;
+        }
+        button {
+          width: 100%;
+        }
+        select {
+          margin: 0;
+        }
+        nav {
+          gap: 10px;
+          font-size: 13px;
+        }
+        h1 {
+          font-size: 22px;
+        }
+        .row {
+          gap: 10px;
+        }
+      }
+    </style>
+    <script defer src="/calibration.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <b>ROSCAR</b>导航标定<a href="http://127.0.0.1:8787/" target="_blank" rel="noopener">导航控制台 ↗</a>
+      </nav>
+    </header>
+    <main>
+      <h1>制动距离与转弯半径</h1>
+      <p>一次采集，两项分析。只记录数据，不控制车辆。</p>
+      <section id="session">
+        <div class="row">
+          <div>
+            <div id="phase" role="status">正在连接</div>
+            <div id="clock">00:00</div>
+          </div>
+          <button id="action" class="push" disabled>开始采集</button>
+        </div>
+        <p id="hint">点击开始后，等待页面显示「采集中」。</p>
+        <div id="live">读取车辆状态…</div>
+        <p id="tips">结束采集不会停车。单次最长 10 分钟，结束后自动取回数据并分析。</p>
+      </section>
+      <section>
+        <div class="row">
+          <h2 id="resultTitle">采集结果</h2>
+          <select id="history" aria-label="历史记录"></select>
+        </div>
+        <p id="diagnosis"></p>
+        <div id="result" hidden>
+          <div class="cards">
+            <div>
+              <small>归零后行驶距离 · 最大</small><strong id="brake"></strong><small id="samples"></small>
+            </div>
+            <div><small>左转观测半径 · 中位数</small><strong id="left"></strong><small id="lc"></small></div>
+            <div><small>右转观测半径 · 中位数</small><strong id="right"></strong><small id="rc"></small></div>
+          </div>
+          <p id="buttons"></p>
+          <p id="counts"></p>
+          <details>
+            <summary>查看轨迹和速度曲线</summary>
+            <img alt="本次采集轨迹与速度" id="plot" />
+          </details>
+          <div class="row">
+            <a target="_blank" id="report">查看完整报告 ↗</a><a id="json" download>下载数据摘要 ↓</a>
+          </div>
+        </div>
+      </section>
+      <p>
+        速度指令归零后的行驶距离不含此前的响应时间。实体手柄 B
+        键到停车的距离单独统计。弯道半径来自轮速，不能直接当作机械最小半径。结果不会自动修改车辆参数。
+      </p>
+    </main>
+  </body>
+</html>

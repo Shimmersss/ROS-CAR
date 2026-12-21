@@ -1,4 +1,5 @@
 """Brief transition announcements. Selection and motion remain independent."""
+import subprocess
 import time
 
 OWNER_TEXT = {
@@ -128,6 +129,24 @@ def map_save_text(result):
     return '地图保存失败'
 
 
+def _robot_stopping():
+    # BindsTo + After stops the guard before the core receives SIGTERM.
+    # ActiveState can still be active while the core's stop job is waiting.
+    unit = 'roscar-robot.service'
+    try:
+        jobs = subprocess.run(
+            ['systemctl', '--user', 'list-jobs', '--no-legend', '--no-pager', '--plain', unit],
+            capture_output=True, text=True, timeout=.5, check=True)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return False
+    for line in jobs.stdout.splitlines():
+        fields = line.split()
+        if (len(fields) >= 4 and fields[1] == unit and fields[2] in ('stop', 'restart')
+                and fields[3] in ('waiting', 'running')):
+            return True
+    return False
+
+
 class RuntimeTransitions:
     """One announcement per runtime switch outcome; observation only, never motion."""
     def __init__(self):
@@ -151,6 +170,8 @@ class RuntimeTransitions:
             if self.reported:
                 return None
             self.reported = True
+            if detail == 'guard_lost_or_conflict' and _robot_stopping():
+                return None
             return '运动保护异常，已停车，请检查'
         if phase == 'MAPPING':
             self.active = None

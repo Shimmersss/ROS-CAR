@@ -10,15 +10,25 @@ case "${1:-}" in
     exec bash "$ROOT/scripts/start_c.sh" ;;
   NAVIGATION|MAPPING)
     # Only override the child process. Never change the selected map in robot.env.
-    if [[ "$1" == MAPPING ]]; then unset NAV_MAP NAV_CLOUD_MAP; fi
+    if [[ "$1" == MAPPING ]]; then
+      unset NAV_MAP NAV_CLOUD_MAP
+      NAV_SAFETY_CONFIG="$NAV_SHARE/safety_estimate.yaml"
+    elif [[ -f "$HOME/.config/roscar/navigation-map.json" ]]; then
+      NAV_MAP="$(python3 "$ROOT/scripts/nav_console/selection.py")"
+      NAV_CLOUD_MAP="${NAV_MAP%.yaml}.pcd"
+    fi
     if [[ -n "${DEMO_MOTION_FASTDDS_PROFILE:-}" ]]; then
       [[ -r "$DEMO_MOTION_FASTDDS_PROFILE" ]] || { echo 'Cannot read DEMO_MOTION_FASTDDS_PROFILE' >&2; exit 2; }
       export FASTRTPS_DEFAULT_PROFILES_FILE="$DEMO_MOTION_FASTDDS_PROFILE"
     fi
+    maneuvers="${NAV_ACKERMANN_MANEUVERS:-false}"
+    if [[ -n "${NAV_MAP:-}" && "${NAV_CONTROLLER:-rpp}" == mppi ]]; then
+      maneuvers="${NAV_ACKERMANN_MANEUVERS:-true}"
+    fi
     args=(task:=goal lidar:=mid360 runtime_gateway:=true with_guard:=false
           "mid360_config:=$MID360_CONFIG" "safety_config:=$NAV_SAFETY_CONFIG"
           "min_turn_radius_m:=${NAV_MIN_TURN_RADIUS_M:-0.4}"
-          "ackermann_maneuvers:=${NAV_ACKERMANN_MANEUVERS:-false}"
+          "ackermann_maneuvers:=$maneuvers"
           "directional_clearance:=${NAV_DIRECTIONAL_CLEARANCE:-false}"
           "goal_xy_tolerance_m:=${NAV_GOAL_XY_TOLERANCE_M:-0.08}"
           "check_progress:=${NAV_CHECK_PROGRESS:-true}"
@@ -26,8 +36,15 @@ case "${1:-}" in
     if [[ -n "${NAV_MAP:-}${NAV_CLOUD_MAP:-}" ]]; then
       : "${NAV_MAP:?Require NAV_MAP and NAV_CLOUD_MAP together}"
       : "${NAV_CLOUD_MAP:?Require NAV_MAP and NAV_CLOUD_MAP together}"
+      if [[ "${NAV_CONTROLLER:-rpp}" == mppi ]]; then
+        args+=(nav_controller:=mppi "nav_reverse_mps:=${NAV_REVERSE_MPS:-0.08}")
+      elif [[ "${NAV_CONTROLLER:-rpp}" != rpp ]]; then
+        echo "Expected NAV_CONTROLLER=rpp or mppi" >&2
+        exit 2
+      fi
+      if [[ "${NAV_SPEED_GEARS:-false}" == true ]]; then args+=(nav_gears:=true); fi
       args+=(mode:=localization "map:=$NAV_MAP" "cloud_map:=$NAV_CLOUD_MAP"
-             "nav_gears:=${NAV_SPEED_GEARS:-false}" "nav_speed_mps:=${NAV_SPEED_MPS:-0.0}" "resume_on_clear:=${NAV_RESUME_ON_CLEAR:-false}"
+             "nav_speed_mps:=${NAV_SPEED_MPS:-0.0}" "resume_on_clear:=${NAV_RESUME_ON_CLEAR:-false}"
              "blocked_wait_s:=${NAV_BLOCKED_WAIT_S:-0.0}")
     else
       args+=(mode:=mapping "check_lio_pose_jump:=${NAV_MAPPING_CHECK_LIO_POSE_JUMP:-true}")

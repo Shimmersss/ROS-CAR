@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ROSCAR · Webots 实时仿真</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#09131c;color:#e7eff6;font:15px system-ui;font-variant-numeric:tabular-nums}
+main{max-width:1230px;margin:auto;padding:4vh 4vw}
+header,footer,section{display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:14px 0}
+b{color:#52e2c9;letter-spacing:2px}h1{font-size:21px;margin:0}
+small,#detail{color:#adc1d2}small{margin-left:auto}
+canvas{display:block;width:100%;height:clamp(240px,43vh,630px);background:#101e29;border-radius:14px}
+button{background:#203747;color:white;padding:8px 16px;border:0;border-radius:8px;cursor:pointer}
+input{flex:1;min-width:90px;accent-color:#52e2c9}#status{color:#ffbf6b}
+@media(max-width:620px){canvas{height:260px}header,section,footer{gap:9px;font-size:13px}}
+#profile{height:108px;width:100%;display:block}
+#curve{padding:8px 12px;background:#101e29;border-radius:12px}
+</style>
+<main>
+<header><b>ROSCAR</b><h1>Webots 仿真</h1><small id="link">正在连接</small></header>
+<section><strong id="scene"></strong><strong id="status"></strong><b id="cruise"></b><small id="speed"></small></section>
+<div id="shift" style="color:#ffbf6b;margin-bottom:10px"></div>
+<canvas aria-label="仿真地图与规划轨迹"></canvas>
+<footer><span style="color:#98a9ff">┄ 全局规划</span><span style="color:#ff70ca">━ MPPI 预测</span><span style="color:#52e2c9">━ 实际后轴轨迹</span><span style="color:#ffbf6b">■ 仿真障碍</span><small id="detail"></small></footer>
+<div id="curve" hidden><small>前方速度规划　·　横轴为沿路径距离（米），纵轴为前进速度（m/s）</small>
+<canvas id="profile" aria-label="前方连续规划速度曲线"></canvas></div>
+<section><button id="play">回放</button><input aria-label="仿真时间" type="range" min="0" max="0" value="0"><button id="now">最新帧</button></section>
+<small>只读仿真 · 车身和障碍物来自 Webots，规划线来自 Nav2。无有效预测时隐藏粉色线。</small>
+</main>
+<script>
+const $=s=>document.querySelector(s), canvas=$("canvas"), c=canvas.getContext("2d"), bar=$("input");
+const walls=/*WALLS*/[];
+const archive=/*ARCHIVE*/null;
+let frames=archive||[], follow=!archive, timer, online=false, lastUpdate=0;
+function draw(){
+  const i=+bar.value,d=frames[i];
+  if(!d)return;
+  const w=canvas.clientWidth,h=canvas.clientHeight,s=Math.min(w/4.1,h/2.6);
+  const X=x=>w/2+s*(x-1.55),Y=y=>h/2-s*y;
+  c.clearRect(0,0,w,h);
+  function box(x,y,a,b,color){
+    c.fillStyle=color;c.fillRect(X(x-a/2),Y(y+b/2),a*s,b*s);
+  }
+  for(let j=-16;j<16;j++){
+    box(j/2,0,1/s,12,"#213442");box(1.55,j/2,12,1/s,"#213442");
+  }
+  for(const [x,y,r] of walls)box(x+r/2,y+r/2,r+.002,r+.002,"#526a7e");
+  d.boxes.forEach(([x,y,a,b],i)=>box(x,y,a,b,i===4?"#ffbf6b60":"#ffbf6b"));
+  function path(points,color,width,dash=[]){
+    c.beginPath();c.setLineDash(dash);c.strokeStyle=color;c.lineWidth=width;
+    for(const [x,y] of points)c.lineTo(X(x),Y(y));
+    c.stroke();c.setLineDash([]);
+  }
+  path(d.plan,"#98a9ff",4,[7,5]);
+  path(frames.slice(0,i+1).map(f=>f.truth),"#52e2c9",3);
+  path(d.optimal,"#ff70ca",5);
+  if(d.target){
+    c.beginPath();c.arc(X(d.target[0]),Y(d.target[1]),8,0,Math.PI*2);c.strokeStyle="#fff";c.lineWidth=2;c.stroke();
+  }
+  const [x,y,a]=d.truth;
+  c.save();c.translate(X(x),Y(y));c.rotate(-a);c.scale(s,s);
+  c.fillStyle=d.contacts?"#ff5544":"#52e2c9";c.fillRect(-.033,-.0915,.28,.183);
+  c.fillStyle="#0a2931";c.beginPath();c.moveTo(.206,0);c.lineTo(.07,.065);c.lineTo(.07,-.065);c.fill();c.restore();
+  c.fillStyle="#adc1d2";c.fillRect(16,h-16,s/2,2);c.fillText("0.5 m",16,h-24);
+  $("#scene").textContent=d.controller.toUpperCase()+" · "+({block:"横移后停在路中",chair:"绕椅",crossing:"动态横穿",corner:"墙角绕行",narrow:"窄道",empty:"空走廊"}[d.scene]||d.scene);
+  $("#status").textContent=d.contacts?"发生接触":d.state===4?"到达目标":d.state===6?"导航中止":d.state===5?"已取消":d.state===0?(d.ready?"就绪":"等待定位"):d.veto==="crossing"?"横穿预测让行":d.veto?"扫描或位姿暂缺":Math.abs(d.speed)<.01?"静止":d.speed<0?"倒车":"行驶中";
+  const why={cusp:"换向",waiting:"等待路径",open:"直路",turn:"弯道",goal:"接近目标",obstacle:"前方障碍"};
+  $("#cruise").textContent=d.cap?"规划速度 "+d.cap.toFixed(2)+" m/s · "+why[d.reason]:"";
+  $("#shift").textContent=d.state!==-1?"":d.veto?"保护停车 · "+$("#status").textContent:
+    d.reversing?"规划倒车 · 距换向点 "+(100*d.reverse_left).toFixed(1)+" cm":
+    d.reason==="cusp"?"换向过渡":d.cmd<-.001?"倒车调整":"前进段";
+  if(d.reversing||d.cmd<-.001)$("#cruise").textContent="倒车上限 "+(d.reverse_cap??.08).toFixed(2)+" m/s";
+  $("#curve").hidden=!d.cap;
+  if(d.cap)drawProfile(d);
+  $("#speed").textContent="仿真 "+d.time.toFixed(1)+" s　车速 "+d.speed.toFixed(2)+" m/s　指令 "+d.cmd.toFixed(2)+" m/s";
+  $("#detail").textContent="规划 "+d.plan.length+" 点　预测 "+d.optimal.length+" 点";
+  $("#link").textContent=archive?"离线记录":!online?(frames.at(-1)?.state===4?"已结束 · 可回放":"信号中断 · 保留记录"):follow?"● 实时连接":"历史帧 · 实时接收中";
+}
+function drawProfile(d){
+  const plot=$("#profile"), w=plot.clientWidth,h=plot.clientHeight;
+  plot.width=w*devicePixelRatio;plot.height=h*devicePixelRatio;
+  const g=plot.getContext("2d");
+  g.scale(devicePixelRatio,devicePixelRatio);
+  const X=s=>38+(w-56)*s/3,Y=v=>h-20-v*(h-32)*2;
+  g.font="12px system-ui";g.fillStyle="#adc1d2";g.strokeStyle="#304658";
+  for(const v of [0,.1,.3,.5]){
+    g.fillText(v.toFixed(1),6,Y(v)+4);
+    g.beginPath();g.moveTo(X(0),Y(v));g.lineTo(X(3),Y(v));g.stroke();
+  }
+  for(let j=0;j<=3;j++)g.fillText(j+" m",X(j)-9,h-3);
+  if(!d.profile?.length){g.fillText("等待前进路径",X(.2),Y(.4));return}
+  g.beginPath();g.strokeStyle="#52e2c9";g.lineWidth=2.5;
+  for(const [s,v] of d.profile)g.lineTo(X(s),Y(v));
+  g.stroke();
+}
+function resize(){
+  canvas.width=canvas.clientWidth*devicePixelRatio;canvas.height=canvas.clientHeight*devicePixelRatio;
+  c.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);draw();
+}
+function pause(){clearInterval(timer);timer=null;$("#play").textContent="回放"}
+bar.oninput=()=>{pause();follow=false;draw()};
+$("#now").onclick=()=>{pause();follow=true;bar.value=bar.max;draw()};
+$("#play").onclick=()=>{
+  if(timer)return pause();
+  if(follow||bar.value===bar.max)bar.value=0;
+  follow=false;$("#play").textContent="暂停";
+  timer=setInterval(()=>{if(bar.value===bar.max)return pause();bar.stepUp();draw()},96);
+};
+async function poll(){
+  try{
+    const d=await (await fetch("/display",{signal:AbortSignal.timeout(1500)})).json();
+    if(d.run && d.run!==frames.at(-1)?.run){pause();frames=[];follow=true}
+    if(d.run && d.time!==frames.at(-1)?.time){
+      lastUpdate=Date.now();frames.push(d);
+      if(frames.length>2400){frames.shift();bar.value=Math.max(0,+bar.value-1)}
+      bar.max=frames.length-1;if(follow)bar.value=bar.max;
+    }
+    online=Date.now()-lastUpdate<1800;
+  }catch{online=false}
+  if(!frames.length)$("#link").textContent="等待仿真启动";
+  draw();setTimeout(poll,online?90:1200);
+}
+window.onresize=resize;bar.max=Math.max(0,frames.length-1);resize();
+async function connect(){
+  if(location.port==="18770"){
+    try{
+      const history=await (await fetch("/history")).json();
+      if(history.length){
+        frames=history;bar.max=frames.length-1;bar.value=bar.max;draw();
+      }
+    }catch{}
+  }
+  poll();
+}
+if(!archive)connect();
+</script></html>

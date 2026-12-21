@@ -1001,7 +1001,7 @@ pub.publish(msg)
 
 ## 固定机位开机入口与跌倒播报
 
-当前专用入口为 `scripts/run_robot_onboard.sh`，用户服务为 `roscar-robot.service`；启动/停止方法、运动确认、机位参数和准确率边界见 [10-13 板端联调记录](../2026-10-13板端联调与开机跟随.md)。它复用既有控制服务，不能再叠加第二个 guard。跌倒播报订阅已有 `/perception/fall_alarm`，阶段 JSON `/system/phase` 的 `source=fall`；实际播放使用 `/voice/say`/`/voice/speak`，不增加运动接口。
+当前专用入口为 `scripts/run_robot_onboard.sh`，用户服务为 `roscar-robot.service`；启动/停止方法、运动确认、机位参数和准确率边界见 [10-13 板端联调记录](../archive/2026-10-13板端联调与开机跟随.md)。它复用既有控制服务，不能再叠加第二个 guard。跌倒播报订阅已有 `/perception/fall_alarm`，阶段 JSON `/system/phase` 的 `source=fall`；实际播放使用 `/voice/say`/`/voice/speak`，不增加运动接口。
 
 
 ### 固定机位 2/5 秒找回配置

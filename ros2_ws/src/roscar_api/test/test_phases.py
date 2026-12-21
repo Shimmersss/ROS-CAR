@@ -165,3 +165,26 @@ def test_map_save_outcomes_are_short_and_distinct():
              map_save_text(dict(ok=False, message='Save failed: disk'))]
     assert texts == ['地图已保存', '没有在建图，无法保存', '地图保存失败']
     assert map_save_text({}) == '地图保存失败'
+
+
+def test_restart_suppresses_only_planned_guard_loss(monkeypatch):
+    from subprocess import CompletedProcess, TimeoutExpired
+    from roscar_api import phases
+    error = (1, 'IDLE', 'ERROR', 'guard_lost_or_conflict', None)
+    warning = ['运动保护异常，已停车，请检查']
+    for row, expected in [
+        ('42 roscar-robot.service restart waiting', []),
+        ('42 roscar-robot.service stop running', []),
+        ('42 roscar-robot.service start running', warning),
+        ('42 roscar-demo-guard.service stop running', warning),
+        ('', warning),
+    ]:
+        monkeypatch.setattr(phases.subprocess, 'run', lambda *a, **kw: CompletedProcess([], 0, row))
+        assert _runtime(phases.RuntimeTransitions(), error, error) == expected
+        assert _runtime(phases.RuntimeTransitions(), (2, 'IDLE', 'ERROR', 'guard_unavailable', None)) == warning
+
+    def timeout(*args, **kwargs):
+        raise TimeoutExpired('systemctl', .5)
+
+    monkeypatch.setattr(phases.subprocess, 'run', timeout)
+    assert _runtime(phases.RuntimeTransitions(), error) == warning

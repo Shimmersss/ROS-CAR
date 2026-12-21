@@ -119,7 +119,7 @@ def inside_bounds(x, y, bounds):
 
 
 def clearance(scan, transform, v, w, c, *, active_directions=None, min_turn_radius_m=0.,
-              rear_axle_x_m=0., ignore_near_returns=False):
+              rear_axle_x_m=0., ignore_near_returns=False, mapping_zero_handoff=False):
     """Check scan returns in the chassis and its conservative braking range.
 
     Reject incomplete coverage: unknown/no-return bins cannot establish clearance
@@ -165,6 +165,11 @@ def clearance(scan, transform, v, w, c, *, active_directions=None, min_turn_radi
     if scan.range_max < required_range:
         return False, 'insufficient_sensor_range'
     requested_blocked = False
+    # Only a validated zero command with wheel feedback and no residual
+    # braking direction may hold authority alongside a nearby obstacle.
+    stationary = (mapping_zero_handoff and active_directions is not None
+                  and not active_directions and v == w == 0.)
+    near_at_rest = False
     for i, value in enumerate(scan.ranges):
         if math.isinf(value) and value > 0 and c.allow_infinite_clear:
             continue
@@ -178,9 +183,14 @@ def clearance(scan, transform, v, w, c, *, active_directions=None, min_turn_radi
             if math.hypot(px,py) <= radius:
                 return False, 'obstacle_in_stopping_envelope'
         elif any(inside_bounds(px, py, bounds) for bounds in occupied_bounds):
+            if stationary:
+                near_at_rest = True
+                continue  # Validate every remaining beam.
             return False, 'obstacle_in_stopping_envelope'
         elif inside_bounds(px, py, requested_bounds):
             requested_blocked = True
+    if near_at_rest:
+        return True, 'stationary_near_obstacle'
     if requested_blocked:
         return False, 'requested_direction_blocked'
     if active_directions is not None and direction and -direction in active_directions:

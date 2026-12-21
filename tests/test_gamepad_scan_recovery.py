@@ -8,6 +8,7 @@ from pathlib import Path
 
 import rclpy
 from geometry_msgs.msg import TransformStamped, Twist, TwistStamped
+from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
@@ -19,6 +20,41 @@ from gamepad_teleop.node import GamepadTeleop
 from motion_guard.node import MotionGuard
 
 
+def check_mapping_feedback(guard):
+    from dataclasses import replace
+    from unittest.mock import patch
+    safety = replace(guard.external_safety, max_linear_mps=.20, max_reverse_mps=.10)
+    msg = Odometry()
+    msg.header.frame_id, msg.child_frame_id = 'odom', 'base_footprint'
+    msg.header.stamp.sec = 10
+    twist = msg.twist.twist
+
+    def rejected(reason, now=10.):
+        try:
+            guard.braking_directions(safety, now)
+        except ValueError as error:
+            assert str(error) == reason
+        else:
+            raise AssertionError(reason)
+
+    fault = 'wheel_feedback_outside_clearance_model'
+    with patch.object(guard, 'count_publishers', return_value=1), patch.dict(guard.cfg):
+        guard.on_wheel_odom(msg)
+        for mapping, ignore in ((False, False), (True, False), (False, True), (True, True)):
+            guard.cfg.update(mapping_zero_handoff=mapping, ignore_near_returns=ignore)
+            for v, yaw in ((.212, 0.), (-.115, 0.), (.19, .51)):
+                twist.linear.x, twist.angular.z = v, yaw
+                if mapping and ignore:
+                    assert guard.braking_directions(safety, 10.) == {1 if v > 0 else -1}
+                else:
+                    rejected(fault)
+        for v, side, yaw in ((math.nan, 0., 0.), (.1, .1, 0.), (1.1, 0., 0.), (0., 0., 2.1)):
+            twist.linear.x, twist.linear.y, twist.angular.z = v, side, yaw
+            rejected(fault)
+        rejected('wheel_feedback_stale', 11.)
+    guard.wheel_odom = None
+
+
 def run(directory):
     params = dict(estop_latch_path=str(Path(directory) / 'estop.json'),
                   emergency_kws_required=False, radar_required=True, scan_frame='mid360_scan',
@@ -27,6 +63,7 @@ def run(directory):
     guard = MotionGuard(parameter_overrides=[Parameter(key, value=value) for key, value in params.items()])
     pad = GamepadTeleop()
     robot = Node('scan_recovery_test')
+    check_mapping_feedback(guard)
     executor = SingleThreadedExecutor()
     for node in (guard, pad, robot):
         executor.add_node(node)
@@ -107,6 +144,7 @@ def run(directory):
         axes[1] = 1.
         spin_for(.35)
         assert any(msg.twist.linear.x > 0. for msg in manual)
+        axes[1] = 0.
         assert final and all(msg.linear.x == msg.angular.z == 0. for msg in final)
 
         scan_enabled = False

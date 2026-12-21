@@ -8,9 +8,9 @@ cd "$(dirname "$0")/.." || exit 1
 PY=${PYTHON:-python3}
 # Packages are tested from their own directory: make a relative interpreter path absolute.
 case $PY in */*) PY="$(cd "$(dirname "$PY")" && pwd)/$(basename "$PY")" ;; esac
-# JPEG metadata checks need Pillow; bootstrap this lightweight CI-only dependency.
+# JPEG metadata and the console CDR decoder need these test dependencies.
 if [[ "${GITHUB_ACTIONS:-false}" == true ]]; then
-  "$PY" -m pip install --disable-pip-version-check Pillow==10.4.0 || exit 1
+  "$PY" -m pip install --disable-pip-version-check Pillow==10.4.0 rosbags==0.11.11 || exit 1
 fi
 # These import rclpy; they belong to the ROS runtime checks (Docker/Jetson), not this job.
 NEEDS_ROS=(navigation_bringup/test/test_status_validation.py navigation_bringup/test/test_goal_safety.py navigation_bringup/test/test_depth_obstacles.py xfyun_speech/test/test_asr_timeout.py
@@ -36,5 +36,5 @@ echo "== recording tools"
 "$PY" tests/test_demo_entrypoints.py || status=1
 "$PY" tests/test_entry_paths.py || status=1
 "$PY" tests/test_sync_to_jetson.py || status=1
-"$PY" -m pytest -q -p no:cacheprovider tests/test_robot_cpu_layout.py tests/test_edit_map.py || status=1
+"$PY" -m pytest -q -p no:cacheprovider tests/test_robot_cpu_layout.py tests/test_edit_map.py tests/test_navigation_calibration.py tests/test_webots_navigation.py tests/test_nav_console.py || status=1
 exit $status

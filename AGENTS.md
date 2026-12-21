@@ -2,7 +2,7 @@
 
 1. 每次项目更新后更新 WORKLOG.md，并做与改动范围相称的最小审查；仅在长期规则或项目入口变化时更新 AGENTS.md，避免堆积历史日志。
 2. 缺少必要环境时主动补齐；不得将静态检查描述为编译通过或实机验证。
-3. 项目主线为 Demo 按需整车，Jetson 开机与整车联调入口为 `scripts/run_demo_onboard.sh`，文档入口为 `docs/demo/README.md`。C 提供 Demo 的视觉跟随与跌倒感知，B 保留为通用感知入口的默认选项。A 骨架与红色目标路线已退役。README 只写一条整车路线，不按 Demo、C、B 区分。历史上下文见 `docs/archive/AGENTS历史上下文.md`，逐次记录见 WORKLOG.md。
+3. 项目主线为 Demo 按需整车，Jetson 开机与整车联调入口为 `scripts/run_demo_onboard.sh`，交接入口为 `docs/项目交接文档.md`，整车操作入口为 `docs/demo/README.md`。C 提供 Demo 的视觉跟随与跌倒感知，B 保留为通用感知入口的默认选项。A 骨架与红色目标路线已退役。README 只写一条整车路线，不按 Demo、C、B 区分。历史上下文见 `docs/archive/AGENTS历史上下文.md`，逐次记录见 WORKLOG.md。
 4. 文档新增或退役时同步维护 README.md 的文档索引；过时文档移入 `docs/archive/` 并在其 README 登记原因，不直接删除。
 5. 现行接口手册、契约及通信协议集中在 `docs/interfaces/`，目录入口为其 `README.md`；移动文档时同步修正引用。
 
@@ -50,7 +50,7 @@
 
 ## 当前语音开发约定（2026-10-12，运动关闭试运行）
 
-- 实机试运行入口为 `scripts/run_voice_tongue_trial.sh`，由手动用户服务 `roscar-voice-tongue-trial.service` 监督，固定运动关闭且不自动授权；不能叠加旧整车服务。合并后试运行默认使用 Gemini 独立驱动，必须指定 GEMINI_SERIAL / GEMINI_CALIBRATION；旧 UVC 仅显式 TRIAL_CAMERA_BACKEND=astra 兼容。口头唤醒词“小微小微”与内部“小车唤醒”事件须区分。部署路径、实际验证范围和待验收项见 `docs/2026-10-12语音舌苔实机试运行.md`。
+- 实机试运行入口为 `scripts/run_voice_tongue_trial.sh`，由手动用户服务 `roscar-voice-tongue-trial.service` 监督，固定运动关闭且不自动授权；不能叠加旧整车服务。合并后试运行默认使用 Gemini 独立驱动，必须指定 GEMINI_SERIAL / GEMINI_CALIBRATION；旧 UVC 仅显式 TRIAL_CAMERA_BACKEND=astra 兼容。口头唤醒词“小微小微”与内部“小车唤醒”事件须区分。部署路径、实际验证范围和待验收项见 `docs/archive/2026-10-12语音舌苔实机试运行.md`。
 
 - 以 `docs/语音优化无车实施与验收.md` 为本轮入口和验收边界。没有小车时只做本机软件/模拟/数字音频回放，不宣称板端收音、AEC、制动或物理运动通过。
 - 固定规则运行链使用 `parse_intent -> MotionRequest -> Capability Validator/Ackermann adapter`；旧 `parse_local_text` 仅供兼容文本回归。禁止 LLM 生成底盘运动控制。
@@ -146,7 +146,7 @@
 - 2026-10-19 用户确认跟随/跌倒效果并授权按需 ROS 整合：`ROSCAR-current` 指向 `/home/wheeltec/ROSCAR-demo-20261016`，`roscar-robot.service` 使用 demo runtime 模板直接启动 `scripts/run_demo_onboard.sh`；底盘能力开启、开机 IDLE/DISARMED，只有显式 ROS 跟随/控制调用才授权。距离 1.3 m、上限 0.2 m/s、主人保留 20 秒、不录制；旧 drop-in 已备份移出，旧拍照常驻服务停用，由互斥模块按需替代。启动器不清急停、不自动重启授权。接口与面诊仅采集范围见 `docs/interfaces/Demo按需模式ROS接口.md`。
 - 2026-12-04 用户要求导航开机可用：`ROSCAR-current` 改指 `/home/wheeltec/ROSCAR-switch-20261203`（main 中的 `7cfa334` 双切换版本，原生构建 motion_guard、navigation_bringup、demo_motion、gamepad_teleop，底包为 `ROSCAR-demo-20261016/install`）。底盘独立构建、`.venv-yolo`、ReID/VitTrack 权重、MID360 与 Gemini 驱动均为指向旧目录的链接，整合依赖前不得删除被引用目录。回退：`ROSCAR-current` 改回 `ROSCAR-demo-20261016` 后重启服务。
 
-- `scripts/run_robot_onboard.sh` / `deploy/systemd/roscar-robot.service` 是显式板端 C 入口，默认参数仍运动关闭。板端私有 env 按用户授权开机 FOLLOW 自动授权，并沿用 1.3 m、无避障；用户最新明确选择最高 0.5 m/s（私有 FOLLOW_MAX_LINEAR_MPS），距离/转向增益 1.0/1.6；三项确认仅表示本次临时授权，不作为正式标定验收。启动器不清 ESTOP，进程故障不自动重启授权。见 `docs/2026-10-13板端联调与开机跟随.md`。
+- `scripts/run_robot_onboard.sh` / `deploy/systemd/roscar-robot.service` 是显式板端 C 入口，默认参数仍运动关闭。板端私有 env 按用户授权开机 FOLLOW 自动授权，并沿用 1.3 m、无避障；用户最新明确选择最高 0.5 m/s（私有 FOLLOW_MAX_LINEAR_MPS），距离/转向增益 1.0/1.6；三项确认仅表示本次临时授权，不作为正式标定验收。启动器不清 ESTOP，进程故障不自动重启授权。见 `docs/archive/2026-10-13板端联调与开机跟随.md`。
 - 当前固定机位入口按用户最新确认重新开启 ReID 找回（REID_ENABLED / REID_REACQUIRE_ENABLED=true，锁定 false）：首次连续丢失 2 秒清轨迹/VitTrack，保留主人身份至同一次丢失 5 秒；期限内通过新鲜身份确认返回，5 秒到期清主人及该身份外观库并开放单人三帧新认领。通用默认仍十秒、连续性定时重置关闭；不改 0.6 秒运动宽限或非目标故障锁存。
 - 固定 27 cm / 上仰 15.1° / 横滚 0.5° 使用显式 `pose_fixed_27cm.yaml`；通用 pose.yaml 默认不变。身体高度线索无需头脚全入画；运动时关闭旧像素框延续。安装变化或非平坦地面须重新确认；已有标注录像复评不等于现场跌倒验收。
 

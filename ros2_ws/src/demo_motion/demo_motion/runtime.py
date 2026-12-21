@@ -104,6 +104,6 @@ class GuardOwner(UnitOwner):
     script = 'scripts/run_demo_guard.sh'
 
     def start(self, profile):
-        if profile not in ('camera', 'lidar'):
+        if profile not in ('camera', 'lidar', 'mapping'):
             raise ValueError('unknown_guard_profile')
         self.start_unit(profile)

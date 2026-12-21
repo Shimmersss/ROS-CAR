@@ -82,6 +82,37 @@ with TemporaryDirectory() as tmp:
             pass
     cfg['/**']['ros__parameters']['stopping_model_confirmed'] = True
     profile.write_text(yaml.safe_dump(cfg))
+    mppi = dict(opts, nav_controller='mppi', ackermann_maneuvers='true',
+                nav_gears='false', safety_config=str(share/'config/safety_urdf.yaml'))
+    slow = evaluate(**mppi)
+    plugin = nav2_config(slow)['controller_server']['ros__parameters']['FollowPath']
+    assert plugin['plugin'] == 'nav2_mppi_controller::MPPIController'
+    assert plugin['vx_min'] == -.08 and plugin['vx_max'] == .10
+    assert plugin['AckermannConstraints']['min_turning_r'] == .50
+    assert params(slow, 'velocity_adapter')['mppi_forward'] == .10
+    for invalid in [dict(nav_reverse_mps='.3'), dict(nav_speed_mps='.5'),
+                    dict(directional_clearance='false'), dict(ackermann_maneuvers='false')]:
+        try:
+            evaluate(**{**mppi, **invalid})
+            raise AssertionError('incompatible MPPI setup accepted')
+        except ValueError:
+            pass
+    with TemporaryDirectory() as check:
+        inactive = Path(check)/'standby.yaml'
+        sample = yaml.safe_load(profile.read_text())
+        sample['/**']['ros__parameters'].update(max_reverse_mps=.32, max_angular_rps=.5,
+                                               stopping_model_confirmed=False, motion_enabled=False)
+        inactive.write_text(yaml.safe_dump(sample))
+        high = dict(mppi, safety_config=str(inactive), nav_speed_mps='.50', nav_reverse_mps='.30')
+        for changes in (dict(with_guard='true'), dict(motion_enabled='true')):
+            try:
+                evaluate(**{**high, **changes})
+                raise AssertionError('unconfirmed high speed with motion possible')
+            except ValueError:
+                pass
+        loaded = evaluate(**high)
+        plugin = nav2_config(loaded)['controller_server']['ros__parameters']['FollowPath']
+        assert plugin['vx_max'] == .5 and plugin['vx_min'] == -.3
     geared = evaluate(**opts)
     assert params(geared, 'velocity_adapter')['nav_gears'] is True
     control = nav2_config(geared)['controller_server']['ros__parameters']
@@ -168,14 +199,23 @@ guard_launch = importlib.util.module_from_spec(split_spec)
 split_spec.loader.exec_module(guard_launch)
 context = LaunchContext()
 context.launch_configurations.update(safety_config=estimate['safety_config'],
+                                     mapping_zero_handoff='false', mapping_high_gear='false',
                                      motion_enabled='false', emergency_kws_required='true',
                                      directional_clearance='false', ignore_near_returns='false',
                                      ignore_scan_age='false', ignore_scan_timeout='false',
                                      resume_on_clear='false')
 standalone = params(guard_launch.start(context), 'guard')
-for key in ('ignore_near_returns', 'ignore_scan_age', 'ignore_scan_timeout'):
+for key in ('ignore_near_returns', 'ignore_scan_age', 'ignore_scan_timeout', 'mapping_zero_handoff'):
     assert standalone.pop(key) is False
 assert standalone == guard_overrides
+for mapping, gears in [('false', 'true'), ('true', 'false'), ('true', 'true')]:
+    context.launch_configurations.update(mapping_zero_handoff=mapping, mapping_high_gear=gears)
+    manual = params(guard_launch.start(context), 'guard')
+    if mapping == gears == 'true':
+        assert manual['external_max_linear_mps'] == .50 and manual['external_max_reverse_mps'] == .30
+    else:
+        assert 'external_max_linear_mps' not in manual and 'external_max_reverse_mps' not in manual
+context.launch_configurations.update(mapping_zero_handoff='false', mapping_high_gear='false')
 context.launch_configurations['directional_clearance'] = 'true'
 assert params(guard_launch.start(context), 'guard')['directional_clearance'] is True
 context.launch_configurations.update(ignore_near_returns='true', ignore_scan_timeout='true')

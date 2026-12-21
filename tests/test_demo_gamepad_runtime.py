@@ -80,7 +80,7 @@ pad_state = {'axes': [0., 0., 1., 0., 0., 1., 0., 0.], 'buttons': [0] * 11, 'on'
 stop_flag = threading.Event()
 
 
-def joy_loop():  # joy_node autorepeats at 20 Hz while the pad is connected
+def joy_loop():  # synthetic device samples at 20 Hz
     while not stop_flag.wait(.05):
         if pad_state['on']:
             m = Joy(); m.header.stamp = probe.get_clock().now().to_msg()
@@ -135,20 +135,29 @@ try:
     arm()
     until(lambda: producers() == 1)
     press(LB, linear=1.)
-    until(lambda: vel and vel[-1].linear.x > .1)
-    assert vel[-1].linear.x <= .15 + 1e-9
-    press(LB, linear=1., steer=1.)
+    until(lambda: vel and vel[-1].linear.x == .1)
+    assert vel[-1].linear.x <= .10 + 1e-9
+    press(LB, linear=.9, steer=1.)
     until(lambda: vel[-1].angular.z > .1)
     assert vel[-1].angular.z <= vel[-1].linear.x / .4 + 1e-6
     press(LB, RB, linear=1.)
-    assert not pad.logic.high_gear
+    assert pad.logic.gear == 0
     press(LB); press(LB, RB); press(LB)
-    assert pad.logic.high_gear
-    press(LB, linear=1.)
+    assert pad.logic.gear == 1
+    for value in (.65, .76, .88, 1.):
+        press(LB, linear=value)
+    until(lambda: vel[-1].linear.x == .3)
+    press(LB)
+    until(lambda: vel[-1].linear.x == 0.)
+    press(LB, RB); press(LB)
+    assert pad.logic.gear == 2
+    for value in (.4, .5, .6, .7, .8, .9, 1.):
+        press(LB, linear=value)
     until(lambda: vel[-1].linear.x == .5)
     press(LB)
     until(lambda: vel[-1].linear.x == 0.)
-    press(LB, linear=-1.)
+    for value in (-.6, -.72, -.86, -1.):
+        press(LB, linear=value)
     until(lambda: vel[-1].linear.x == -.3)
     press(linear=1., steer=1.)  # deadman released
     until(lambda: vel[-1].linear.x == 0. and vel[-1].angular.z == 0., 1.)
@@ -158,8 +167,27 @@ try:
     until(lambda: manager.phase == 'IDLE' and guard.authority.state == 'DISARMED')
     until(lambda: producers() == 0)
 
+    # Real events with steady throttle may continue. Losing events stops
+    # both directions even if the last report had LB and throttle held.
+    for throttle in (.85, -.85):
+        arm()
+        press(LB, linear=throttle)
+        until(lambda: vel[-1].linear.x * throttle > 0)
+        moving = len(vel)
+        time.sleep(2.4)
+        assert len(vel) > moving + 20 and all(t.linear.x * throttle > 0 for t in vel[moving:])
+        pad_state['on'] = False
+        until(lambda: manager.phase == 'IDLE' and producers() == 0, 2.)
+        assert not guard.authority.armed and vel[-1].linear.x == 0.
+        stopped = len(vel)
+        pad_state['on'] = True
+        press(LB, linear=throttle)
+        press(LB, linear=-throttle)
+        assert len(vel) > stopped and all(t.linear.x == t.angular.z == 0 for t in vel[stopped:])
+        press()
+
     arm()
-    assert not pad.logic.high_gear and guard.safety.max_linear_mps == .2
+    assert pad.logic.gear == 0 and guard.safety.max_linear_mps == .2
     press(LB, linear=1.)
     until(lambda: vel[-1].linear.x > 0)
     pad_state['on'] = False  # unplugged: /joy stops
@@ -175,17 +203,14 @@ try:
     arm(); press(LB, linear=1.)
     until(lambda: vel[-1].linear.x > 0 and guard.request is not None)
     assert not guard.last_fault, guard.last_fault
-    # Retain the previously stamped request while simulating the VM's clock step.
-    # Stop new timer ticks so a fresh request cannot mask the future-stamp check.
-    manager.timer.cancel()
-    test_clock.offset_ns -= 130_000_000
-    try:
+    # Step only the receiver clock. A shared rollback also trips the pad's
+    # independent watchdog and can disarm before the guard observes skew.
+    guard_clock = TestClock()
+    guard_clock.offset_ns = -130_000_000
+    with patch.object(guard, 'get_clock', return_value=guard_clock):
         until(lambda: guard.authority.state == 'FAULT', .5)
         assert guard.authority.reason == 'request_timestamp', guard.authority.reason
         until(lambda: vel[-1].linear.x == 0. and vel[-1].angular.z == 0., .5)
-    finally:
-        test_clock.offset_ns = 0
-        manager.timer.reset()
     time.sleep(.25)
     assert guard.authority.state == 'FAULT' and vel[-1].linear.x == 0.
     press(B); press()

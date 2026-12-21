@@ -13,7 +13,7 @@
     min_yaw_rps: 0.08
     ackermann: true               # mini_akm: TURN is an arc, never in place
     turn_linear_mps: 0.1
-    min_turn_radius_m: 0.4        # TODO(field): measure on mini_akm, voice adapter uses the same placeholder
+    min_turn_radius_m: 0.4        # 2026-12-17 wheel odometry: achievable (left ~0.46, right ~0.36-0.38 m); not the mechanical minimum
     distance_tolerance_m: 0.03
     angle_tolerance_deg: 3.0
     slowdown_m: 0.15

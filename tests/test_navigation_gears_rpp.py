@@ -1,4 +1,4 @@
-"""Real Humble RPP following one path in a synthetic corridor. No hardware or guard."""
+"""Real Humble RPP or MPPI following one path in a synthetic corridor. No hardware or guard."""
 import json
 import os
 from pathlib import Path
@@ -21,19 +21,31 @@ from navigation_bringup.velocity_adapter import VelocityAdapter
 from test_obstacle_wait_navigation_runtime import Car, WALLS
 
 
-def run(tmp):
+def run(tmp, mppi=False):
+    slow = mppi and os.getenv('TEST_MPPI') == 'low'
+    fwd, rev = (.10, .08) if slow else (.5, .3)
     share = Path(get_package_share_directory('navigation_bringup'))
     data = yaml.safe_load((share/'config/nav2.yaml').read_text())
     control = data['controller_server']['ros__parameters']
     control.update(speed_limit_topic='/navigation/speed_limit', odom_topic='/navigation/lio_odom')
     control['FollowPath'].update(desired_linear_vel=.5, min_approach_linear_velocity=.08,
                                  regulated_linear_scaling_min_speed=.08)
+    if mppi:
+        from navigation_bringup.mppi import configure
+        local = data['local_costmap']['local_costmap']['ros__parameters']
+        local['footprint'] = '[[0.25,0.16],[0.25,-0.16],[-0.25,-0.16],[-0.25,0.16]]'
+        configure(share, data, dict(max_linear_mps=.12 if slow else .52, max_reverse_mps=.12 if slow else .32,
+                                    mount_calibrated=True, geometry_confirmed=True, stopping_model_confirmed=True,
+                                    max_angular_rps=.35 if slow else 1.), fwd, rev, .5)
     config = Path(tmp)/'controller.yaml'
     config.write_text(yaml.safe_dump(data))
     car = Car()
     car.segments = WALLS
     adapter = VelocityAdapter(parameter_overrides=[
-        Parameter('nav_gears', value=True), Parameter('command_loss_s', value=.5),
+        Parameter('mppi_forward', value=fwd if mppi else 0.),
+        Parameter('max_reverse_mps', value=rev if mppi else 0.),
+        Parameter('half_x', value=.25), Parameter('half_y', value=.16),
+        Parameter('nav_gears', value=not slow), Parameter('command_loss_s', value=.5),
         Parameter('output_topic', value='/navigation/cmd_vel_request')])
     executor = SingleThreadedExecutor()
     executor.add_node(car)
@@ -68,7 +80,8 @@ def run(tmp):
             assert future.result().success
         wait(lambda: action.server_is_ready() and adapter.limit_pub.get_subscription_count() == 1)
         assert car.count_publishers('/cmd_vel') == 0
-        adapter.limit_controller()
+        if not slow:
+            adapter.limit_controller()
         goal = FollowPath.Goal()
         goal.path.header.frame_id = 'odom'
         for i in range(81):
@@ -81,7 +94,13 @@ def run(tmp):
         wait(future.done)
         handle = future.result()
         assert handle.accepted
-        for index, speed in enumerate((.3, .5, .1, .3)):
+        if mppi:
+            wait(lambda: adapter.preview.path is not None and adapter.preview.grid is not None)
+            wait(lambda: adapter.command and adapter.command.twist.linear.x > (.05 if slow else .15))
+            assert adapter.command.twist.linear.x <= fwd
+            print('PASS MPPI', adapter.preview.path.header, adapter.command.twist.linear.x, flush=True)
+            assert car.count_publishers('/cmd_vel') == 0
+        for index, speed in enumerate(() if mppi else (.3, .5, .1, .3)):
             if index:
                 gear.publish(String(data=json.dumps(dict(stamp_ns=now(), epoch=23))))
             raw.clear()
@@ -91,6 +110,19 @@ def run(tmp):
         wait(handle.cancel_goal_async().done)
         wait(result.done)
         assert result.result().status == 5  # GoalStatus.STATUS_CANCELED
+        if mppi:
+            for i, p in enumerate(goal.path.poses):
+                p.pose.position.x = -.025*i
+            future = action.send_goal_async(goal)
+            wait(future.done)
+            handle = future.result()
+            assert handle.accepted
+            wait(lambda: adapter.command and adapter.command.twist.linear.x < (-.03 if slow else -.10))
+            assert adapter.command.twist.linear.x >= -rev
+            print('PASS MPPI reverse', adapter.command.twist.linear.x, flush=True)
+            wait(handle.cancel_goal_async().done)
+            wait(lambda: adapter.command and adapter.command.twist.linear.x == 0.)
+            assert car.count_publishers('/cmd_vel') == 0
     finally:
         if proc.poll() is None:
             proc.send_signal(signal.SIGINT)
@@ -109,6 +141,6 @@ if __name__ == '__main__':
     rclpy.init()
     try:
         with TemporaryDirectory() as directory:
-            run(directory)
+            run(directory, os.getenv('TEST_MPPI') in ('1', 'low'))
     finally:
         rclpy.shutdown()

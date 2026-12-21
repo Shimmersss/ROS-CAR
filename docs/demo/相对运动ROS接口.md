@@ -89,4 +89,4 @@ ros2 service call /demo/motion_cancel std_srvs/srv/Trigger '{}'
 
 服务 `/demo/motion_cancel` 取消 action 时，业务结果为 `CANCELED`，ROS action 终态为 ABORTED；使用 action 原生 cancel 时终态为 CANCELED。服务请求占用执行槽直到停车清理完成，第二个动作被拒绝。
 
-验证来源：[车端部署与补录](车端部署与补录.md)、[跌倒暂停与静止延续验收](跌倒暂停与静止延续验收.md)。后者包含相对运动合成回归记录；合成回归不代表实车移动通过。
+验证来源：[车端部署与补录](../archive/车端部署与补录.md)、[跌倒暂停与静止延续验收](跌倒暂停与静止延续验收.md)。后者包含相对运动合成回归记录；合成回归不代表实车移动通过。

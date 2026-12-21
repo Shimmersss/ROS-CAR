@@ -35,7 +35,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from demo_interfaces.srv import SetRuntimeMode
 
-from .logic import GamepadConfig, TeleopLogic
+from .logic import DriveWatchdog, GamepadConfig, TeleopLogic
 
 STATE_TIMEOUT_S = 1.0     # /robot/state is published at 20 Hz
 STATE_SETTLE_S = 0.5      # after set_mode returns, /robot/state may still show STARTING
@@ -63,6 +63,7 @@ class GamepadTeleop(Node):
         self.cfg = GamepadConfig.from_mapping({f.name: self.get_parameter(f.name).value
                                                for f in fields(GamepadConfig)})
         self.logic = TeleopLogic(self.cfg)
+        self.watchdog = DriveWatchdog()
         self.topic = self.get_parameter('request_topic').value
         if self.topic in ('/cmd_vel', '/chassis/cmd_vel', '/control/cmd_vel_request'):
             raise ValueError('Gamepad requests go to the runtime facade, never a guard input or /cmd_vel')
@@ -76,7 +77,6 @@ class GamepadTeleop(Node):
         self.scan_recovery = None
         self.drive_ready = False
         self.settle_until = -math.inf
-        self.lost_stopped = False
         group = ReentrantCallbackGroup()
         self.create_subscription(Joy, self.get_parameter('joy_topic').value, self.on_joy, 10)
         self.create_subscription(String, '/robot/state', self.on_state, 10)
@@ -93,6 +93,8 @@ class GamepadTeleop(Node):
         self.save_client = self.create_client(Trigger, self.get_parameter('save_map_service').value, callback_group=group)
         self.gear_pub = (self.create_publisher(String, '/navigation/gear_request', 1)
                          if self.cfg.nav_gears else None)
+        if self.gear_pub is not None:
+            self.create_subscription(String, '/gamepad/web_gear', self.web_gear, 1)
         self.save_pub = self.create_publisher(String, '/gamepad/map_save', 10)
         self.timer = self.create_timer(.05, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
         cfg = self.cfg
@@ -139,10 +141,49 @@ class GamepadTeleop(Node):
         self.release('RESET')
         self.call(self.reset_clients[latch], Trigger.Request(), 'RESET ' + latch)
 
+    def web_gear(self, message):
+        # Keep the unique gear producer. Never restamp or rebind a web request.
+        now = time.monotonic()
+        if (self.owning or self.mode_call or self.state.get('mapping')
+                or self.runtime(now) != ('NAVIGATION', 'ACTIVE')):
+            return
+        try:
+            request = json.loads(message.data)
+            if (isinstance(request, dict) and type(request.get('epoch')) is int
+                    and request['epoch'] == self.state.get('authority_epoch')
+                    and type(request.get('stamp_ns')) is int
+                    and 0 <= self.get_clock().now().nanoseconds - request['stamp_ns'] <= 300_000_000):
+                self.gear_pub.publish(message)
+        except ValueError:
+            return
+
+    def input_fault(self, reason, detail):
+        self.scan_recovery = None
+        # Require new release edges for mode changes. Preserve emergency buttons.
+        self.logic.released.intersection_update((self.cfg.estop_button, self.cfg.stop_button))
+        self.logic.update([], [], time.monotonic())
+        if self.owning:
+            self.get_logger().error(f'Gamepad input unsafe: {reason}; stopping ROS_CONTROL ({detail})')
+            self.release(reason)
+            self.call(self.stop_client, Trigger.Request(), 'STOP(' + reason + ')')
+
     def on_joy(self, message):
         now = time.monotonic()
         continuous = self.logic.fresh(now)
+        stamp = message.header.stamp
+        stamp_ns = stamp.sec*1_000_000_000 + stamp.nanosec
+        clock_ns = self.get_clock().now().nanoseconds
+        previous_ns = self.watchdog.last_stamp
+        gap = now - self.logic.joy_at
+        valid_stamp = self.watchdog.valid_stamp(stamp_ns, clock_ns)
         events = self.logic.update(message.axes, message.buttons, now)
+        if (not valid_stamp or not self.logic.valid or (self.owning and not continuous)):
+            self.input_fault('joy_timestamp' if not valid_stamp else 'joy_lost',
+                             f'source=callback gap_ms={gap*1000:.1f} '
+                             f'age_ms={(clock_ns-stamp_ns)/1e6:.1f} '
+                             f'stamp_delta_ms={(stamp_ns-previous_ns)/1e6:.1f} '
+                             f'valid_axes_buttons={self.logic.valid}')
+            events = [event for event in events if event in ('STOP', 'ESTOP')]
         # Held LB is fine. Never inherit throttle from a pending handover or reconnect.
         if (not continuous or not self.logic.valid or not self.owning
                 or not self.active(now) or self.mode_call is not None
@@ -190,8 +231,8 @@ class GamepadTeleop(Node):
                     self.gear_pub.publish(String(data=json.dumps(dict(
                         stamp_ns=self.get_clock().now().nanoseconds, epoch=epoch))))
             elif event == 'GEAR' and self.cfg.high_gear_enabled and self.owning and self.active(now):
-                self.logic.high_gear = not self.logic.high_gear
-                self.get_logger().info('Gamepad gear: ' + ('high' if self.logic.high_gear else 'low'))
+                self.logic.cycle_gear()
+                self.get_logger().info('Gamepad gear: ' + ('low', 'medium', 'high')[self.logic.gear])
 
     def save_map(self):
         """Ask the mapping stack to save; never touches ownership, modes or motion."""
@@ -281,7 +322,7 @@ class GamepadTeleop(Node):
                 self.release('set_mode unavailable')
 
     def take(self):
-        self.logic.high_gear = False
+        self.logic.gear = 0
         self.logic.reset_output()
         if self.pub is None:
             self.pub = self.create_publisher(TwistStamped, self.topic, 1)
@@ -296,7 +337,7 @@ class GamepadTeleop(Node):
         self.owning = False
         self.scan_recovery = None
         self.drive_ready = False
-        self.logic.high_gear = False
+        self.logic.gear = 0
         self.logic.reset_output()
 
     # --- service helper -------------------------------------------------------------------
@@ -325,6 +366,16 @@ class GamepadTeleop(Node):
     # --- 20 Hz output -----------------------------------------------------------------------
     def tick(self):
         now = time.monotonic()
+        if self.owning:
+            fresh = self.logic.fresh(now)
+            age_ns = self.get_clock().now().nanoseconds - self.watchdog.last_stamp
+            if not fresh or (self.drive_ready and not self.logic.throttle_idle()
+                             and not 0 <= age_ns <= 200_000_000):
+                cause = 'drive_stamp' if fresh else 'input_timeout'
+                self.input_fault('joy_lost', f'source=timer cause={cause} '
+                                 f'gap_ms={(now-self.logic.joy_at)*1000:.1f} '
+                                 f'age_ms={age_ns/1e6:.1f}')
+                return
         if self.scan_recovery is not None and (now > self.scan_recovery[0]
                 or not self.logic.deadman(now) or not self.logic.throttle_idle()):
             self.scan_recovery = None
@@ -342,14 +393,6 @@ class GamepadTeleop(Node):
             self.logic.reset_output()
             v, w = 0., 0.
         self.publish(v, w)
-        if not self.logic.fresh(now):
-            if not self.lost_stopped:
-                self.lost_stopped = True
-                self.get_logger().error('Gamepad input lost or malformed; stopping ROS_CONTROL')
-                self.release('joy lost')
-                self.call(self.stop_client, Trigger.Request(), 'STOP(joy_lost)')
-        else:
-            self.lost_stopped = False
 
     def publish(self, v, w):
         if self.pub is None:

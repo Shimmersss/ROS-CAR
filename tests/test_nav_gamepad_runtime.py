@@ -116,8 +116,10 @@ try:
     time.sleep(.3)
     assert all(m.linear.x == 0. for m in vel[-5:]), 'adapter output must not pass in ROS_CONTROL'
     press(LB, linear=1.)
-    until(lambda: vel and vel[-1].linear.x > .1)
-    assert vel[-1].linear.x <= .15 + 1e-9
+    until(lambda: vel and vel[-1].linear.x == .1)
+    assert vel[-1].linear.x <= .10 + 1e-9
+    press(LB)  # Keep manual ownership without simulating a frozen throttle during goal rejection.
+    until(lambda: vel[-1].linear.x == 0.)
     send_goal()
     assert reason() == 'goal_rejected:select_navigation_mode_first', reason()
     epoch_manual = runtime.epoch
