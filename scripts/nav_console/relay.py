@@ -193,7 +193,9 @@ class Relay(Node):
                 self.halt("驾驶输入中断超过 160 ms")
             elif t - self.heartbeat > 0.45:
                 self.halt("手动接管心跳中断超过 450 ms")
-        if self.pending and t - self.pending[1] > 95:
+        # Relocalization restarts the navigation module (~60 s on the loaded Jetson) and then waits
+        # up to 100 s; never stop it from here while the runtime is still working.
+        if self.pending and t - self.pending[1] > 180:
             self.pending = None
             self.halt()
         self.tickets = {k: v for k, v in self.tickets.items() if t - v < 0.65}
