@@ -6,6 +6,8 @@
 - 验证：车静止、DISARMED，摇杆未动时 /joy_raw 约 1108 Hz、/joy 约 52 Hz，二者均唯一发布者，驱动死区为 0。接管实测见下条。回退：解压 before.tgz 覆盖后，在车上重新编译两包并重启手柄进程。
 - 随后用户一次接管被 motion_not_ready:obstacle_in_stopping_envelope 拒绝，期间无 joy_lost。雷达显示车左侧 0.15–0.29 m、右侧 0.34–0.54 m 有回波。用户要求在导航开着、旁边有东西时也能手柄接管。run_demo_guard.sh 的 lidar 配置改为默认开启 mapping_zero_handoff（新开关 NAV_ZERO_HANDOFF，默认 true，可设 false）：静止零速、车轮反馈新鲜时，可在近障碍旁保持或取得授权，进入车身静止包络或朝请求方向的运动仍被拦截，依赖方向停车保护。运动保护代码未改，扫描车身裁剪和停车模型均未放宽。车端旧脚本备份为 run_demo_guard.sh.before，新脚本 git blob 076cb615。
 - 部署后申请 NAVIGATION 返回 relocalization_required（开机后那次重定位被取消），全局重定位又报 global_match_failed，因此新 lidar guard 尚未在车上启动验证。
+- 之后车端日志出现 ARMED_MANUAL、reason=stationary_near_obstacle：新 lidar guard 已运行，静止贴近障碍可接管。但接管后仍多次因 joy_timestamp 被停，/joy 接收年龄 200.3–204.2 ms，超过 200 ms 上限，另有一次 scan_timestamp 故障锁存。原因是 Jetson 满载，平均负载约 14：runtime_manager 约 40–47%，Foxglove 桥约 41%，Mac 控制台在车端的 relay.py 约 30%，另有 Point-LIO、导航、运动保护、手柄容器等。
+- 按用户要求：停止 Foxglove 桥进程，并在 robot.env 末尾加 DEMO_FOXGLOVE=false 关闭开机启动，原文件备份到 ~/.config/roscar/backups/foxglove-20261221/，其他键未变；同时关闭 Mac 控制台和 relay。停桥后 30 s 内 /joy 年龄中位 2.2 ms、p95 8.4 ms、最大 192 ms，无超时。再按用户要求把 gamepad_teleop 的 /joy 年龄上限（回调与 20 Hz 输出两处）由 200 ms 放宽到 350 ms，常量 MAX_JOY_AGE_NS，仍小于 joy_timeout_s 0.5 s。车端 logic.py / node.py 源码与 install 已替换（git blob 72f10e22 / b3df0b7a），旧文件备份在 gamepad-fix-20261221/age350/。先 /robot/stop、确认车速为 0，再按进程组只重启手柄进程，新进程同样不在服务的可选进程列表里。runtime_manager 高 CPU 未处理：它只订阅 /control/state、/robot/state、/odom 等 20 Hz 话题和 4 Hz、约 51 KB/s 的 lio_cloud，占用偏高的原因待查。
 
 ## 2026-12-21 车端关闭 LIO 倾斜/高度门禁
 
