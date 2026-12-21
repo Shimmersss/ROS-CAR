@@ -1,3 +1,12 @@
+## 2026-12-21 室内外拼接图上车与人工指定位姿重定位（车端未完成确认）
+
+- 用户要求加载导航测试。先传 12-19 edited2 三件套到 ~/ROSCAR-maps/ 并选用；随后用户更正为其修改的室内外拼接图 indoor_outdoor_both_doors_edited。拼接图原只有栅格，按 artifacts/map-join-1219/fit.json 的同一变换（偏航 −95.11°、平移 (4.586, 6.617) m、z −0.094 m）把 181052_final 与 edited2 点云合成，5 cm 去重后 193447 点。墙点与栅格吻合度同原图量级。三件套 SHA-256 前缀 d5c8d29c / ff9207e3 / bba8670e，传车后核对一致，经 nav_console/selection.py 设为导航地图。
+- 按用户“先默认已测完”的决定，把车端私有 safety_mppi_standby_20261218.yaml 的 stopping_model_confirmed 临时置 true，并在行内注明为临时值；原文件备份在 ~/.config/roscar/backups/safety-stopping-20261221/。高速制动实测未完成。用户要求把车载 USB 声卡 PCM 从 0 dB 调到 −24 dB（约原来的 20%），未持久化。
+- 拼接图在室内右侧长走廊上全局重定位多次报 ambiguous_global_match，次优候选与最优只差约 0.07–0.09。改动：global_match.first_clear_match 只对 weak / ambiguous / insufficient_geometry 换全新扫描重试，最多 6 次，总时限 28 s，其他错误与最后一次拒绝原样抛出。新增话题 /navigation/operator_pose（PoseStamped，map 系，锁存，10 分钟内有效），收到时跳过全局搜索，仍须新鲜配准、TF 与导航状态在 0.35 m、6° 内连续确认。新增车端脚本 scripts/relocalize_at.sh X Y 朝向°。
+- 车端部署：备份原 global_match.py / global_relocalize.py 的源码与 install 副本到 ~/ROSCAR-backups/relocalize-retry-20261221/（附 SHA256SUMS），已部署重试版。部署指定位姿版时用户中断，随后车辆没电断网，未能核对车端最终版本，也未在车上跑过指定位姿流程，scripts/relocalize_at.sh 尚未上车。现场排查：重定位重启模块后，运行时偶发 stationary_disarmed_required，平时 /odom 与 /control/state 最大间隔约 0.08 s，未改该保护。
+- 用户确认车位于候选 1：拼接图右侧走廊顶端，约 (4.72, 7.05, −85°)，局部配准对此位置收敛。车端停在 IDLE、DISARMED、导航模块已加载，从未申请授权。
+- 本机：check_project、ci_unit_tests（test_global_match 4 项，含重试 2 项）、git diff --check、bash -n 通过。未做 colcon 编译或 ROS 运行时测试，指定位姿流程未实车验证。
+
 ## 2026-12-21 车端雷达外参替换
 
 - 用户确认后，车端 IDLE / DISARMED、无模块、无雷达进程时，备份 ~/.config/roscar/mid360_topdeck_trial_20261210.yaml 至 ~/.config/roscar/backups/mid360-mount-20261221/（SHA-256 c2653623…），原地替换为 xyz (−0.0027, 0.001, 0.250)、rpy 不变的版本（387bfbfa…），权限 600。robot.env、服务和 ROSCAR-current 未改，未重启、未动车。

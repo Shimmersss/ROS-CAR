@@ -9,14 +9,15 @@ import time
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import PoseWithCovarianceStamped
+from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import PointCloud2
 from std_msgs.msg import String, Header
 from tf2_ros import Buffer, TransformListener, TransformException
 
-from .global_match import load_map, match, rotation
+from .global_match import first_clear_match, load_map, match, rotation
 from .localization_health import LOCALIZATION_TOPIC
 from .mid360_core import parse_pointcloud2_cdr
 
@@ -29,6 +30,12 @@ def stamp(t):
     return t.sec*10**9+t.nanosec
 
 
+# A pose the operator asserts for the vehicle. It replaces the global search only; fresh
+# registration must still confirm it before the runtime accepts the localization.
+OPERATOR_POSE_TOPIC = '/navigation/operator_pose'
+OPERATOR_POSE_MAX_AGE_NS = 600*10**9
+
+
 class Search(Node):
     def __init__(self, generation):
         super().__init__('stationary_global_localization')
@@ -36,6 +43,7 @@ class Search(Node):
         self.clouds = deque(maxlen=8)
         self.states = {}
         self.odom = None
+        self.hint = None
         self.seed_ns = self.last_fix = self.fixes = 0
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
@@ -43,6 +51,9 @@ class Search(Node):
         self.create_subscription(PointCloud2, '/navigation/lio_cloud', self.cloud, 2, raw=True)
         self.create_subscription(Odometry, '/navigation/lio_odom', self.odometry, 1)
         self.create_subscription(Header, LOCALIZATION_TOPIC, self.health, 10)
+        # Latched so the operator may send it before calling /robot/relocalize.
+        self.create_subscription(PoseStamped, OPERATOR_POSE_TOPIC, self.on_hint,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         for topic in ('/robot/state', '/control/state', '/navigation/state'):
             self.create_subscription(String, topic, lambda m, key=topic: self.state(key, m), 1)
 
@@ -74,6 +85,21 @@ class Search(Node):
         if (frame == 'odom' and 0 <= self.now_ns()*1e-9-t < .6 and len(points)
                 and (not self.clouds or t > self.clouds[-1][0])):
             self.clouds.append((t, points))
+
+    def on_hint(self, m):
+        p = m.pose
+        self.hint = (stamp(m.header.stamp), m.header.frame_id, p.position.x, p.position.y, yaw(p.orientation))
+
+    def operator_hint(self):
+        """Operator map pose (x, y, yaw) of base_footprint, or None when absent, stale or malformed."""
+        if self.hint is None:
+            return None
+        t, frame, x, y, heading = self.hint
+        if (frame != 'map' or not 0 <= self.now_ns()-t <= OPERATOR_POSE_MAX_AGE_NS
+                or not all(math.isfinite(v) for v in (x, y, heading))):
+            self.get_logger().warning('ignoring stale or invalid operator pose')
+            return None
+        return x, y, heading
 
     def health(self, m):
         t = stamp(m.stamp)
@@ -119,22 +145,49 @@ class Search(Node):
         world = load_map(os.environ['NAV_MAP'], os.environ['NAV_CLOUD_MAP'])
         self.wait(lambda: self.permitted() and self.inputs() and self.seed.get_subscription_count() > 0,
                   25., 'localization_inputs_missing')
-        _, center, heading = self.odom
-        scan = np.vstack([p for _, p in self.clouds])
-        scan[:, :2] -= center
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            result = pool.submit(match, world, scan)
-            self.wait(result.done, 20., 'global_search_timeout')
-            x, y, angle, score, runner = result.result()
-        if (not self.permitted() or not self.inputs() or np.linalg.norm(self.odom[1]-center) > .06
-                or abs(math.remainder(self.odom[2]-heading, 2*math.pi)) > .05):
-            raise RuntimeError('vehicle_or_authority_changed')
-        x, y = np.array([x, y]) + (self.odom[1]-center) @ rotation(angle)
-        heading = angle+self.odom[2]
-        if not all(math.isfinite(v) for v in (x, y, heading)):
-            raise RuntimeError('invalid_global_pose')
-        self.get_logger().info(f'global candidate x={x:.3f} y={y:.3f} yaw={heading:.3f} '
-                               f'support={score:.3f} alternative={runner:.3f}')
+        operator = self.operator_hint()
+        if operator is not None:
+            x, y, heading = operator
+            self.get_logger().info(f'using operator pose x={x:.3f} y={y:.3f} yaw={heading:.3f}; '
+                                   'global search skipped')
+        else:
+            # Point-LIO right after a module restart, or a near-symmetric room, can leave the best
+            # pose only marginally ahead. Retry on completely new scans while stationary and
+            # disarmed; the runtime still stops the worker after 65 s or on any motion/authority.
+            deadline = time.monotonic()+28.
+
+            def fresh(attempt):
+                if attempt:
+                    newest = self.clouds[-1][0]
+                    self.wait(lambda: self.permitted() and self.inputs() and self.clouds[0][0] > newest,
+                              max(.1, min(8., deadline-time.monotonic())), 'localization_inputs_missing')
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('global_search_timeout')
+                _, center, heading = self.odom
+                scan = np.vstack([p for _, p in self.clouds])
+                scan[:, :2] -= center
+                return center, heading, scan
+
+            def solve(data):
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    result = pool.submit(match, world, data[2])
+                    self.wait(result.done, max(1., deadline-time.monotonic()), 'global_search_timeout')
+                    try:
+                        return result.result()
+                    except ValueError as exc:
+                        self.get_logger().warning(f'global search rejected: {exc}')
+                        raise
+
+            (center, heading, _), (x, y, angle, score, runner) = first_clear_match(fresh, solve, 6)
+            if (not self.permitted() or not self.inputs() or np.linalg.norm(self.odom[1]-center) > .06
+                    or abs(math.remainder(self.odom[2]-heading, 2*math.pi)) > .05):
+                raise RuntimeError('vehicle_or_authority_changed')
+            x, y = np.array([x, y]) + (self.odom[1]-center) @ rotation(angle)
+            heading = angle+self.odom[2]
+            if not all(math.isfinite(v) for v in (x, y, heading)):
+                raise RuntimeError('invalid_global_pose')
+            self.get_logger().info(f'global candidate x={x:.3f} y={y:.3f} yaw={heading:.3f} '
+                                   f'support={score:.3f} alternative={runner:.3f}')
         m = PoseWithCovarianceStamped()
         m.header.frame_id = 'map'
         m.header.stamp = self.get_clock().now().to_msg()
