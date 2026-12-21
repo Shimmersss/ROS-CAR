@@ -2,7 +2,8 @@
 
 - 用户在网页上用位姿 (4.559, 6.697, -88.4°) 重定位，返回 registration_not_confirmed。车端日志：重定位重启导航模块时 Point-LIO 段错误后被拉起。worker 在 671.5 s 发出位姿，12 s 后判失败；Nav2 生命周期却到 703 s 才激活。confirmed() 要求 /navigation/state ready，所以这次失败只是时间不够，与位姿无关。事后 small_gicp 已收敛到 (4.60, 6.99, -87.9°)，与用户给的位置相差约 0.3 m、0.5°，localization_health 约 16.7 Hz，nav ready。但 runtime 仍要求重定位成功后才允许进入 NAVIGATION。
 - 修复：global_relocalize 发出初始位姿后，先最多等 45 s 让 /navigation/state ready，超时报 navigation_not_ready，再用原来的 12 s 和原判据（0.35 m、6°）确认。runtime 的重定位 worker 上限从 65 s 改为 100 s。全局搜索路径同样受益。判据没有放宽，不增加跳过配准的强制模式。
-- 验证：本机 ci_unit_tests 通过；容器内 test_demo_nav_follow_switch --map-actions、test_demo_runtime_manager、test_global_match 通过。均为合成测试，尚未部署到车端。
+- 验证：本机 ci_unit_tests 通过；容器内 test_demo_nav_follow_switch --map-actions、test_demo_runtime_manager、test_global_match 通过。均为合成测试。
+- 用户确认后部署：车端源码与 install 的 global_relocalize.py（sha256 前缀 089427ff）、runtime_node.py（8f48ce76）均已替换，旧文件备份在 ~/ROSCAR-backups/relocalize-wait-20261221/。先确认车速 0、/robot/stop，停掉临时 Foxglove 桥和网页控制台，再重启 roscar-robot.service。重启后服务和 guard 均 active，IDLE/DISARMED，camera guard，新 runtime 已加载 LOCALIZATION_WORKER_S。之后按 ROS 域 182 和 runtime 的 DDS 配置临时重开 Foxglove 桥（nice 19，不归服务管理），Mac 控制台连上，显示车端已选 indoor_outdoor_both_doors_edited。尚未实际重试重定位。
 
 ## 2026-12-21 网页控制台指定初始位置
 
