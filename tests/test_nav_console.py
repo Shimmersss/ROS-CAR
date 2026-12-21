@@ -200,18 +200,23 @@ def test_readonly_rejects_even_same_origin(feed):
 
 def test_map_override_is_paired_and_persistent(tmp_path, monkeypatch):
     from nav_console import selection as s
-    from shutil import copyfile
 
     root = tmp_path / "ROSCAR-maps"
     root.mkdir()
     monkeypatch.setattr(s, "ROOT", root)
     monkeypatch.setattr(s, "CONFIG", tmp_path)
     monkeypatch.setattr(s, "CHOICE", tmp_path / "selection.json")
-    source = Path(__file__).resolve().parents[1] / "data/maps"
-    names = ["map_20261211_180237", "map_20261211_181052_final"]
-    for name in names:
-        for ext in [".pgm", ".pcd", ".yaml"]:
-            copyfile(source / (name + ext), root / (name + ext))
+    # Synthetic bundles: real maps live outside Git and are absent in CI.
+    names = ["map_a", "map_b_final"]
+    for i, name in enumerate(names):
+        (root / (name + ".pgm")).write_bytes(b"P5\n4 3\n255\n" + bytes([254, 0, 205, 254] * 3))
+        (root / (name + ".yaml")).write_text(
+            f"image: {name}.pgm\nresolution: 0.05\norigin: [{i}.0, -1.0, 0.0]\n"
+            "negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n")
+        points = np.array([[0, 0, 0.2], [1, i, 0.4]], dtype="<f4")
+        (root / (name + ".pcd")).write_bytes(
+            b"VERSION .7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nCOUNT 1 1 1\n"
+            b"WIDTH 2\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS 2\nDATA binary\n" + points.tobytes())
     for name in names:
         s.select(name)
         assert s.selected() == name and s.resolve() == root / (name + ".yaml")

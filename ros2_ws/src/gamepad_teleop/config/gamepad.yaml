@@ -25,7 +25,7 @@
     high_linear_mps: 0.50
     high_reverse_mps: 0.30
     max_angular_rps: 0.5
-    min_turn_radius_m: 0.4  # full right stick = tightest arc; no speed = no turn (Ackermann)
+    min_turn_radius_m: 0.4  # full right stick = tightest arc; no speed = no turn (Ackermann). 12-17: achievable, not the mechanical minimum
     linear_accel_mps2: 0.4
     angular_accel_rps2: 1.5
     joy_timeout_s: 0.5
