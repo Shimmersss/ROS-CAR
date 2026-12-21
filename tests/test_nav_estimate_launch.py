@@ -203,9 +203,9 @@ context.launch_configurations.update(safety_config=estimate['safety_config'],
                                      motion_enabled='false', emergency_kws_required='true',
                                      directional_clearance='false', ignore_near_returns='false',
                                      ignore_scan_age='false', ignore_scan_timeout='false',
-                                     resume_on_clear='false')
+                                     resume_on_clear='false', manual_override='false')
 standalone = params(guard_launch.start(context), 'guard')
-for key in ('ignore_near_returns', 'ignore_scan_age', 'ignore_scan_timeout', 'mapping_zero_handoff'):
+for key in ('ignore_near_returns', 'ignore_scan_age', 'ignore_scan_timeout', 'mapping_zero_handoff', 'manual_override'):
     assert standalone.pop(key) is False
 assert standalone == guard_overrides
 for mapping, gears in [('false', 'true'), ('true', 'false'), ('true', 'true')]:
@@ -216,6 +216,8 @@ for mapping, gears in [('false', 'true'), ('true', 'false'), ('true', 'true')]:
     else:
         assert 'external_max_linear_mps' not in manual and 'external_max_reverse_mps' not in manual
 context.launch_configurations.update(mapping_zero_handoff='false', mapping_high_gear='false')
+context.launch_configurations['manual_override'] = 'true'
+assert params(guard_launch.start(context), 'guard')['manual_override'] is True
 context.launch_configurations['directional_clearance'] = 'true'
 assert params(guard_launch.start(context), 'guard')['directional_clearance'] is True
 context.launch_configurations.update(ignore_near_returns='true', ignore_scan_timeout='true')

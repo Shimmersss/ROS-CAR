@@ -1,3 +1,10 @@
+## 2026-12-21 导航下手柄接管不受雷达拦截
+
+- 用户在车左侧贴近障碍时手柄接管成功，但推杆无效。原因：lidar guard 对所有 EXTERNAL 指令按最高车速 0.52 m/s、减速度 0.114 m/s² 计算刹车包络，要求四周各约 2.07 m 无障碍；当时左侧障碍离车身仅约 4–15 cm，即使上限降到 0.10 m/s 也会被拦。另测得 runtime_manager 约 40% CPU，主要是 rclpy 处理消息的固定开销：同等实体数、每秒约 75 条消息的空节点在 Jetson 上即占 20–28%，没有发现死循环。
+- 按用户要求“手柄接管为最高权限”：motion_guard 新增 manual_override（只用于 lidar guard），runtime 在 source=manual 且为 lidar/mapping guard 时，把转发指令的 frame_id 设为 base_link_manual。guard 对这类指令不检查扫描发布者、时效和刹车包络，其余检查不变。导航指令仍为 base_link，照常检查。NAV_MANUAL_OVERRIDE 默认 true，runtime 与 guard 两个脚本都做取值校验。新增 tests/test_guard_manual_override.py（已加入 test_demo_container.sh），并更新入口测试和导航 guard 启动测试。
+- 验证：本机 ci_unit_tests、check_project、test_demo_entrypoints 通过。roscar-navigation-test 容器内通过：新测试、motion_guard 单测（27）、test_gamepad_scan_recovery、test_demo_runtime_manager、test_nav_estimate_launch、test_demo_gamepad_runtime、test_demo_nav_follow_switch --map-actions（连续 3 次）。test_demo_nav_follow_switch 默认场景报 manual_publisher_conflict，改动前的 HEAD 同样失败，属既有问题，未处理。均为合成 ROS 测试，不代表实车验证。
+- 车端已部署：guard node.py、runtime_node.py、navigation_guard.launch.py、run_demo_guard.sh、run_demo_runtime.sh，源码与 install 均已替换（sha256 前缀 73ceef69 / 97b0f039 / 21c5684a / ab3c0712 / fa5c58cd），旧文件备份在 ~/ROSCAR-backups/manual-override-20261221/。runtime_manager 属服务核心进程，需重启 roscar-robot.service 才生效，待用户确认。
+
 ## 2026-12-21 车端部署手柄断流修复
 
 - 现象：开机后用 LB+START 接管成功，约 0.5 s 后 gamepad_teleop 报 joy_lost 并停车，连续两次。原因：车端 ROSCAR-main-20261214 仍是 affc58c 之前的手柄链路，joy_node 自带 5% 死区且不重发。摇杆停在死区内读数不变时不产生事件，0.5 s 内无 /joy，即判输入中断。

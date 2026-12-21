@@ -169,6 +169,8 @@ Python/C++ 调用方需要在每帧填写当前时间戳，并在 ROS_CONTROL �
 
 启动前已有的按键不会触发动作。接管期间，`/joy` 超过 0.5 秒没有更新，或接收到格式不符的输入时，手柄节点发零并调用 `/robot/stop`。语音、API 或冲突导致调度器离开 `ROS_CONTROL` 时，手柄节点释放发布者，需重新按 LB+START。Demo 启动时设 `follow_button=2`、`navigation_button=3`、`map_action_axis=6`、`save_map_axis=7`。单独启动手柄节点时这些功能默认关闭。
 
+**导航下手柄接管不受雷达拦截（2026-12-21 用户要求）**　雷达 guard（lidar、mapping）默认开启 `manual_override`，由 `NAV_MANUAL_OVERRIDE` 控制，取值 true/false，默认 true，runtime 与 guard 读取同一值。手柄接管（ROS_CONTROL）时，runtime 把转发到 `/chassis/cmd_vel` 的指令 `frame_id` 设为 `base_link_manual`；guard 遇到这类指令时，不检查 `/scan` 的发布者、时效和刹车包络。导航发来的指令仍为 `base_link`，照常全部检查。授权 epoch、急停锁存、任务保持、请求时效、速度上限、发布者唯一性、LB 死人键、手柄时效和底盘串口看门狗不变。相机 guard 不接受该 frame。开启后，导航模式下可用手柄把车开到障碍物上，避障全靠操作者自己注意。
+
 导航模块保留且车辆因 `scan_timeout` 或 `scan_timestamp` 停在 IDLE 时，等扫描恢复后重新按 LB+START。手柄通过 `/control/recover_scan_fault` 复位这两种扫描故障，随后按新授权流程接管。持续按住 START 不会自动重试。急停和其他故障仍按上表复位。
 
 **切换播报（2026-12-04）。** 阶段播报器同时读 `/robot/state`，经唯一 TTS 队列播报：加载导航或跟随模块时「正在加载导航/跟随，请稍候」，就绪时「导航已就绪」「手柄已接管」，导航或手柄模式停车时「已停车」，启动失败时「导航启动失败／跟随启动失败／手柄接管失败」加简短原因（停车包络内有障碍、需解除急停或复位故障、主人认领失败、模块未启动）。跟随的开始/暂停、急停及其复位仍由 guard 状态播报，camera guard 启动时不再误报「跟随已暂停」。播报只观察状态，不调用模式或运动接口。

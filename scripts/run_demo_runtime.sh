@@ -27,6 +27,10 @@ fi
 # goals. Optional: it never commands motion and its exit leaves the core running.
 DEMO_FOXGLOVE="${DEMO_FOXGLOVE:-true}"
 [[ "$DEMO_FOXGLOVE" == true || "$DEMO_FOXGLOVE" == false ]] || { echo 'DEMO_FOXGLOVE must be true/false' >&2; exit 2; }
+# Gamepad takeover under the lidar guard skips scan checks (user 2026-12-21); guard reads the same value.
+NAV_MANUAL_OVERRIDE="${NAV_MANUAL_OVERRIDE:-true}"
+[[ "$NAV_MANUAL_OVERRIDE" == true || "$NAV_MANUAL_OVERRIDE" == false ]] || {
+  echo 'NAV_MANUAL_OVERRIDE must be true/false' >&2; exit 2; }
 [[ "${GAMEPAD_DEVICE_ID:-0}" =~ ^[0-9]+$ ]] || { echo 'GAMEPAD_DEVICE_ID must be a non-negative integer' >&2; exit 2; }
 PIDS=()
 OPTIONAL=()  # stopped with the core, but their exit does not restart it
@@ -53,7 +57,8 @@ start chassis bash "$ROOT/scripts/run_chassis_io.sh"
 start voice bash "$ROOT/scripts/run_voice_assistant.sh" with_motion_adapter:=false voice_estop_enabled:=false enable_speech_action:=true
 start speech ros2 launch roscar_api speech_api.launch.py with_announcements:=true
 start manager ros2 run demo_motion runtime_manager --ros-args -p project_root:="$ROOT" \
-  -p nav_min_turn_radius_m:="${NAV_MIN_TURN_RADIUS_M:-0.4}"
+  -p nav_min_turn_radius_m:="${NAV_MIN_TURN_RADIUS_M:-0.4}" \
+  -p manual_override:="$NAV_MANUAL_OVERRIDE"
 if [[ "$DEMO_GAMEPAD" == true ]]; then
   # Gamepad -> /robot/set_mode ROS_CONTROL + /robot/cmd_vel; LB+START to drive, B stop, BACK ESTOP,
   # LB+A to reset a latched ESTOP/FAULT (disarmed only), hold LB+D-pad 1 s: left relocalize, right new map, up/down save.
