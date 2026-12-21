@@ -1,3 +1,39 @@
+## 2026-12-21 本地无损清理与 NAS 无数据备份
+
+- 无损清理：git lfs dedup 把三个 LFS 工作区文件改为 APFS 写时复制克隆，回收约 1.6 GB，舌诊 ZIP、helmet、PCB 的 SHA-256 与 LFS 指针一致，git lfs fsck 通过；删除 87 个 Python/pytest/ruff 缓存目录及 36 个 .DS_Store；git gc 后松散对象由 192 MB 降至 25 MB。未删除录像、artifacts、厂商原包或 .venv。
+- 备份：rsync 至 /Volumes/NAS/调度台项目/ROSCAR/，含完整 .git（含 LFS）、源码、文档、脚本、models、厂商原包、camera_info、data/maps 及已跟踪的小文件；排除未跟踪 Gemini 录像、data/external、artifacts、.venv、缓存与构建产物，约 6.5 GB。旁附 .venv 的 pip freeze 清单供 Mac 端重建。SMB 上文件权限均显示为 755，备份目录内 git 已设 core.fileMode=false。仅校验了 git/LFS 完整性和哈希，未在 NAS 副本上构建或运行。
+
+## 2026-12-19 归档验证日志并移除两个本地工作树
+
+- 将 blissful-davinci-2197b4 的验证日志保存至 artifacts/worktree-archive-20261219-blissful-davinci-2197b4/acceptance.log。逐字节比对通过，移除后复核 SHA-256 为 88d5f21c47b126e7f981a3af701a7c1eda035c2e71e6a85c7a583882a616d619。
+- 确认两个工作树均无待提交变更，本地设置与主目录相同。用 git worktree remove 移除 blissful-davinci-2197b4 和 stoic-pare-ac1e19。复核仅剩主工作树，所有本地分支指向未变，claude/guard-request-scheduling 和 claude/sync-skip-gitignored 仍分别指向 2ba2eb2 和 51c5c07。
+
+## 2026-12-19 双门版室内墙线收薄（本地）
+
+- 基于用户保存的 indoor_outdoor_both_doors_edited，在 artifacts/map-join-1219/ 独立生成 indoor_outdoor_10cm.pgm 和同名 YAML。仅将室内外缘 3184 格障碍改为未知，直墙按两格 10 cm，转角和门框保留局部差异。对照页 thin.html。
+- 复读逐格确认原 38282 个空闲格、用户修改、两门区域和原室外已知格未变。逐门隔断检查另一门仍连通，双封则断开。两份源 PCD 哈希与拼接记录一致，未部署、未实车验收。
+
+## 2026-12-19 室内外双门拼接预览
+
+- 用户确认位置及左门通行。沿用室外坐标与原拼接变换，左门打开 26 格，侧边 1 格未知补为障碍，右门不变。另存 artifacts/map-join-1219/indoor_outdoor_both_doors.pgm 和同名 YAML，对照页 both.html。原图及两份点云未修改。
+- 复读后分别封一门，另一门均能四邻域连通，双封则断开。按距非空闲格中心大于 15 cm 筛选，左路断开，右路仍连通。未验证实车通行或部署。
+
+## 2026-12-19 室内外二维拼接候选图（仅本地）
+
+- 车端离线，用上次部署记录的室外 map_20261211_181052_final 与室内 map_20261219_172756_edited2。在 artifacts/map-join-1219/ 保留独立 PGM、YAML、变换和预览。原始输入哈希未变，未写合并 PCD、未部署。
+- 全局搜索返回 weak_global_match。按两侧墙角、对面走廊与用户指出的门位限定局部匹配，室内到室外偏航约 −95.11°，XY 平移 (4.586,6.617) m。室外坐标原点不变。保留左门障碍，右门 22 个原室外障碍格改用室内原始及修整图共同支持的空闲格。
+- 复读栅格四邻域连通，封右门后分成两块。距非空闲格中心超过 15 cm 可连通，超过 20 cm 在右门内侧中断。只是静态栅格分析，不能作为实际宽度、点云定位或阿克曼路径验收。
+
+## 2026-12-19 二维地图第二版墙线与外围闭合（仅本机）
+
+- 以第一版为基准沿走廊方向分段拟合，另存 map_20261219_172756_edited2。外围 1171 格障碍改未知，2629 格未知补入推定边界，原空闲中 560 格改障碍、99 格改未知。内部有低位回波的疑点保留。未新增空闲格。
+- 复读地图，7616 个空闲格四邻域连通，八邻域不直接接触未知，未触及地图外沿。原件与第一版哈希均未变，配套 PCD 与原件逐字节一致。保留原点、尺寸与分辨率。推定边界不代表现场测得墙体，未实测车辆通过性、未部署。对照与核验见 artifacts/map-view-172756/straight/。
+
+## 2026-12-19 17:27:56 存档二维栅格修整（本机）
+
+- 使用 scripts/edit_map.py 的 Maps.save 另存 artifacts/mapping-checkpoints/20261219_172756/map_20261219_172756_edited，保留 250×238、0.05 m 分辨率、原点和阈值。原始五个文件哈希未变，同名配套 PCD 为原样副本。未部署或切换导航地图。
+- 将主空闲区外的 1144 格和边缘细支 515 格标为未知，不新增空闲格，保留全部 4526 格障碍。修后 8275 个空闲格四邻域连通。以非空闲格中心为参照，距离超过 3 格的位置和距离值逐格一致。此为离线几何检查，未验收实际通行、定位和规划。对照网页、标记图和校验记录在 artifacts/map-view-172756/repair/。
+
 ## 2026-12-21 车端雷达外参替换
 
 - 用户确认后，车端 IDLE / DISARMED、无模块、无雷达进程时，备份 ~/.config/roscar/mid360_topdeck_trial_20261210.yaml 至 ~/.config/roscar/backups/mid360-mount-20261221/（SHA-256 c2653623…），原地替换为 xyz (−0.0027, 0.001, 0.250)、rpy 不变的版本（387bfbfa…），权限 600。robot.env、服务和 ROSCAR-current 未改，未重启、未动车。
