@@ -1,3 +1,18 @@
+## 2026-12-21 车端关闭 LIO 倾斜/高度门禁
+
+- 用户在知晓影响后要求直接关闭 lio_odom_bridge 的 lio_nonplanar_pose 门禁。车端日志此前触发 4 次，最近一次在 14:30 前后，z 0.28 m、横滚 6.2°、俯仰 −10°，疑为没电后搬车。
+- 只改车端私有 ~/.config/roscar/mid360_topdeck_trial_20261210.yaml 的 lio 段：max_height_m 0.15 → 1000.0，max_tilt_deg 6.0 → 180.0，均加行内注释，新 SHA-256 前缀 fdf82941。原文件备份在 ~/.config/roscar/backups/lio-tilt-gate-20261221/，前缀 387bfbfa，与外参替换后一致。保留 lio_pose_jump（1.5 m/s、3 rad/s）检查，包内配置与代码未改。
+- 修改时整车处于 NAVIGATION，正在运行的模块仍用旧阈值，下次加载导航或建图模块时生效。关闭后，车被抬起、倾翻或驶上坡道都不会因姿态停车，平面里程计在倾斜时可能失真。回退：把备份复制回原路径，再重新加载模块。
+
+## 2026-12-21 室内外拼接图上车与人工指定位姿重定位（已部署，未实车确认）
+
+- 用户要求加载导航测试。先传 12-19 edited2 三件套到 ~/ROSCAR-maps/ 并选用；随后用户更正为其修改的室内外拼接图 indoor_outdoor_both_doors_edited。拼接图原只有栅格，按 artifacts/map-join-1219/fit.json 的同一变换（偏航 −95.11°、平移 (4.586, 6.617) m、z −0.094 m）把 181052_final 与 edited2 点云合成，5 cm 去重后 193447 点。墙点与栅格吻合度同原图量级。三件套 SHA-256 前缀 d5c8d29c / ff9207e3 / bba8670e，传车后核对一致，经 nav_console/selection.py 设为导航地图。
+- 按用户“先默认已测完”的决定，把车端私有 safety_mppi_standby_20261218.yaml 的 stopping_model_confirmed 临时置 true，并在行内注明为临时值；原文件备份在 ~/.config/roscar/backups/safety-stopping-20261221/。高速制动实测未完成。用户要求把车载 USB 声卡 PCM 从 0 dB 调到 −24 dB（约原来的 20%），未持久化。
+- 拼接图在室内右侧长走廊上全局重定位多次报 ambiguous_global_match，次优候选与最优只差约 0.07–0.09。改动：global_match.first_clear_match 只对 weak / ambiguous / insufficient_geometry 换全新扫描重试，最多 6 次，总时限 28 s，其他错误与最后一次拒绝原样抛出。新增话题 /navigation/operator_pose（PoseStamped，map 系，锁存，10 分钟内有效），收到时跳过全局搜索，仍须新鲜配准、TF 与导航状态在 0.35 m、6° 内连续确认。新增车端脚本 scripts/relocalize_at.sh X Y 朝向°。
+- 车端部署：备份原 global_match.py / global_relocalize.py 的源码与 install 副本到 ~/ROSCAR-backups/relocalize-retry-20261221/（附 SHA256SUMS），已部署重试版。部署指定位姿版时用户中断，随后车辆没电。充电开机后核对，车端源码与 install 均为本提交版本（global_match d5b697d2、global_relocalize 0d14b3e5），已补传 scripts/relocalize_at.sh（b2e567d1）；/tmp 临时文件随重启清除。开机后整车 IDLE、无模块、DISARMED，已选拼接图；音量因未持久化已恢复原值。指定位姿流程尚未在车上跑过。现场排查：重定位重启模块后，运行时偶发 stationary_disarmed_required，平时 /odom 与 /control/state 最大间隔约 0.08 s，未改该保护。
+- 用户确认车位于候选 1：拼接图右侧走廊顶端，约 (4.72, 7.05, −85°)，局部配准对此位置收敛。车端停在 IDLE、DISARMED、导航模块已加载，从未申请授权。
+- 本机：check_project、ci_unit_tests（test_global_match 4 项，含重试 2 项）、git diff --check、bash -n 通过。未做 colcon 编译或 ROS 运行时测试，指定位姿流程未实车验证。
+
 ## 2026-12-21 车端雷达外参替换
 
 - 用户确认后，车端 IDLE / DISARMED、无模块、无雷达进程时，备份 ~/.config/roscar/mid360_topdeck_trial_20261210.yaml 至 ~/.config/roscar/backups/mid360-mount-20261221/（SHA-256 c2653623…），原地替换为 xyz (−0.0027, 0.001, 0.250)、rpy 不变的版本（387bfbfa…），权限 600。robot.env、服务和 ROSCAR-current 未改，未重启、未动车。

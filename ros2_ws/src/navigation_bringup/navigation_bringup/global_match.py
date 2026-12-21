@@ -7,6 +7,24 @@ import numpy as np
 import yaml
 
 
+RETRYABLE = frozenset(('weak_global_match', 'ambiguous_global_match', 'insufficient_geometry'))
+
+
+def first_clear_match(next_input, solve, attempts):
+    """Return (input, result) for the first attempt with a clear match.
+
+    next_input(i) must supply a completely fresh scan for attempt i; it may raise to stop.
+    Only weak, ambiguous or thin-geometry rejections are retried. Any other error, and the
+    last rejection, propagate unchanged. A rejected scan is never reused or combined."""
+    for i in range(attempts):
+        data = next_input(i)
+        try:
+            return data, solve(data)
+        except ValueError as exc:
+            if str(exc) not in RETRYABLE or i == attempts-1:
+                raise
+
+
 def load_map(yaml_path, pcd_path):
     """Read the binary XYZ layout written by the MID360 map recorder."""
     path = Path(yaml_path)
