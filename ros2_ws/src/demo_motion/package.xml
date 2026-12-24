@@ -9,7 +9,7 @@
   <exec_depend>std_msgs</exec_depend><exec_depend>std_srvs</exec_depend>
   <exec_depend>roscar_interfaces</exec_depend><exec_depend>demo_interfaces</exec_depend>
   <exec_depend>person_interfaces</exec_depend><exec_depend>capture_task_interfaces</exec_depend>
-  <exec_depend>capture_task</exec_depend>
+  <exec_depend>capture_task</exec_depend><exec_depend>navigation_bringup</exec_depend>
   <test_depend>python3-pytest</test_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

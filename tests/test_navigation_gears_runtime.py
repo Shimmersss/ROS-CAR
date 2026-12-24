@@ -1,6 +1,7 @@
 """Isolated ROS: gamepad to adapter, speed limit, request and spoken gear. No hardware."""
 import json
 import os
+import sys
 import time
 
 import rclpy
@@ -28,7 +29,7 @@ def main():
     pad = GamepadTeleop(parameter_overrides=params(nav_gears=True, high_gear_enabled=False))
     adapter = VelocityAdapter(parameter_overrides=params(
         nav_gears=True, output_topic='/navigation/cmd_vel_request', min_turn_radius_m=.4,
-        max_angular_rps=.35, command_loss_s=.5))
+        max_angular_rps=.35, command_loss_s=.5, hold_on_gap='--hold' in sys.argv))
     speaker = PhaseAnnouncements()
     executor = SingleThreadedExecutor()
     for node in (probe, pad, adapter, speaker):
@@ -55,7 +56,9 @@ def main():
         runtime.publish(String(data=json.dumps(dict(mode='NAVIGATION', phase='ACTIVE', authority_epoch=epoch))))
         status.publish(String(data=json.dumps(dict(task='goal', stamp_ns=t, active=moving, ready=True,
                                                  allow_motion=moving, fault=False, armed_epoch=epoch))))
-        joy.publish(Joy(axes=[0.]*8, buttons=buttons))
+        sample = Joy(axes=[0.]*8, buttons=buttons)
+        sample.header.stamp = probe.get_clock().now().to_msg()
+        joy.publish(sample)
         m = Twist()
         m.linear.x, m.angular.z = velocity, angular
         raw.publish(m)

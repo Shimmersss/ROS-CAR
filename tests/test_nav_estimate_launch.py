@@ -63,11 +63,15 @@ with TemporaryDirectory() as tmp:
         trial = evaluate(**scoped, runtime_gateway='true', with_guard='false')
         assert params(trial, 'velocity_adapter')['command_loss_s'] == expected
         assert params(trial, 'goal_navigator')['accept_clicked_point'] is True
+        assert params(trial, 'goal_navigator')['last_pose_file'].endswith('roscar/last_pose.json')
+        assert params(trial, 'goal_navigator')['map_file'] == str(profile)
+        assert params(trial, 'goal_navigator')['cloud_file'] == str(cloud)
         registration = params(trial, 'small_gicp_relocalization_node')
         assert registration['correction_odom_topic'] == params(trial, 'goal_navigator')['odom_topic']
         assert registration['tracking_dist_sq'] == 0.0225 and registration['max_dist_sq'] == 1.0
         assert registration['max_iterations'] == 20 and registration['max_result_age_s'] == 1.25
         assert params(evaluate(**scoped), 'goal_navigator')['accept_clicked_point'] is False
+        assert 'last_pose_file' not in params(evaluate(**scoped), 'goal_navigator')
         assert 'command_loss_s' not in params(evaluate(**scoped), 'velocity_adapter')
     # Synthetic launch configuration only. The field profile stays unchanged.
     opts = dict(scoped, runtime_gateway='true', with_guard='false', nav_gears='true',
@@ -90,6 +94,18 @@ with TemporaryDirectory() as tmp:
     assert plugin['vx_min'] == -.08 and plugin['vx_max'] == .10
     assert plugin['AckermannConstraints']['min_turning_r'] == .50
     assert params(slow, 'velocity_adapter')['mppi_forward'] == .10
+    assert nav2_config(slow)['controller_server']['ros__parameters']['progress_checker']['movement_time_allowance'] == 5.
+    assert 'escape_half_x_m' not in params(slow, 'goal_navigator')  # needs blocked_wait_s
+    waiting = evaluate(**dict(mppi, resume_on_clear='true', blocked_wait_s='120.0'))
+    options = params(waiting, 'goal_navigator')
+    corner = [options['escape_half_x_m'], options['escape_half_y_m']]
+    planned = nav2_config(waiting)['global_costmap']['global_costmap']['ros__parameters']['footprint']
+    assert str(corner) in planned, (corner, planned)
+    assert all(.1 < v < .5 for v in corner) and options['min_turn_radius_m'] >= .5
+    # Wheel feedback overshoots the command in sharp turns; both limits leave room below the guard's.
+    ceiling = yaml.safe_load((share/'config/safety_urdf.yaml').read_text())['/**']['ros__parameters']['max_angular_rps']
+    assert plugin['wz_max']*1.68 <= ceiling + 1e-9
+    assert params(slow, 'velocity_adapter')['max_angular_rps'] == plugin['wz_max']
     for invalid in [dict(nav_reverse_mps='.3'), dict(nav_speed_mps='.5'),
                     dict(directional_clearance='false'), dict(ackermann_maneuvers='false')]:
         try:
@@ -173,8 +189,17 @@ config = nav2_config(close)
 follow_path = config['controller_server']['ros__parameters']['FollowPath']
 assert follow_path['desired_linear_vel'] == .1 and follow_path['min_approach_linear_velocity'] == .08
 assert params(close, 'guard')['resume_on_clear'] is True
+assert params(close, 'velocity_adapter')['hold_on_gap'] is True
+assert params(nodes, 'velocity_adapter')['hold_on_gap'] is False
 assert params(close, 'goal_navigator')['blocked_wait_s'] == 120.
 assert 'resume_wait_s' not in params(close, 'goal_navigator')
+# With the guard's path check, Nav2 plans with that check's body plus the scan sampling margin.
+import ast
+narrow = evaluate(**urdf, directional_clearance='true', path_clearance='true', nav_speed_mps='0.10',
+                  resume_on_clear='true', blocked_wait_s='120.0')
+half = [ast.literal_eval(nav2_config(n)['global_costmap']['global_costmap']['ros__parameters']['footprint'])[0]
+        for n in (narrow, close)]
+assert all(abs(a-b) < 1e-9 for a, b in zip(half[0], (.34/2+.05, .22/2+.05))) and half[1][1] > half[0][1], half
 scan_body = params(close, 'mid360_scan')
 assert (scan_body['body_length_m'], scan_body['body_width_m']) == (.34, .22)
 for costmap in ('local_costmap', 'global_costmap'):
@@ -203,9 +228,11 @@ context.launch_configurations.update(safety_config=estimate['safety_config'],
                                      motion_enabled='false', emergency_kws_required='true',
                                      directional_clearance='false', ignore_near_returns='false',
                                      ignore_scan_age='false', ignore_scan_timeout='false',
-                                     resume_on_clear='false', manual_override='false')
+                                     resume_on_clear='false', manual_override='false', path_clearance='false',
+                                     auto_resume='false')
 standalone = params(guard_launch.start(context), 'guard')
-for key in ('ignore_near_returns', 'ignore_scan_age', 'ignore_scan_timeout', 'mapping_zero_handoff', 'manual_override'):
+for key in ('ignore_near_returns', 'ignore_scan_age', 'ignore_scan_timeout', 'mapping_zero_handoff', 'manual_override', 'path_clearance',
+            'auto_resume'):
     assert standalone.pop(key) is False
 assert standalone == guard_overrides
 for mapping, gears in [('false', 'true'), ('true', 'false'), ('true', 'true')]:

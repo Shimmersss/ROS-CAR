@@ -2,10 +2,32 @@
 from dataclasses import dataclass
 import math
 
+import numpy as np
+
 STATIONARY_LINEAR_MPS = .005
 STATIONARY_YAW_RPS = .03
+# The chassis driver keeps executing the last command this long when no newer one arrives.
+DRIVER_HOLD_S = .5
+# Tightest curvature the vehicle really follows. The URDF limit gives a rear axle radius of 0.35 m,
+# but the wheels measured 0.32 m in navigation (2026-12-22) and 0.31 m (p95) in 2026-12-17 right turns.
+MAX_CURVATURE = 1/.30
+PATH_STEP_M = .02
 SOFT_STOPS = frozenset(('requested_direction_blocked', 'direction_change_wait'))
 OBSTACLE_STOPS = frozenset(('obstacle_in_stopping_envelope', 'requested_direction_blocked'))
+
+# Late or missing data. With auto_resume the guard outputs zero and keeps the authorization until the
+# data is good again (user 2026-12-23). Target losses in FOLLOW have their own recovery.
+DATA_STOPS = frozenset((
+    'request_timeout', 'request_timestamp', 'scan_timeout', 'scan_timestamp', 'malformed_scan',
+    'incomplete_scan_coverage', 'unknown_scan_return', 'tf_unavailable_at_scan_time',
+    'wheel_feedback_stale', 'wheel_feedback_outside_clearance_model'))
+PUBLISHERS = 'missing_or_multiple_publishers:'
+
+
+def data_pause(enabled, armed, ready, reason):
+    """Hold zero without a FAULT. A second /cmd_vel publisher is another driver and still latches."""
+    return enabled and armed and not ready and (
+        reason in DATA_STOPS or (reason.startswith(PUBLISHERS) and reason != PUBLISHERS+'/cmd_vel'))
 
 
 def obstacle_pause(enabled, armed_external, ready, reason):
@@ -118,13 +140,72 @@ def inside_bounds(x, y, bounds):
     return bounds[0] <= x <= bounds[1] and abs(y) <= bounds[2]
 
 
+def curvature(v, w):
+    return max(-MAX_CURVATURE, min(MAX_CURVATURE, w/v))
+
+
+@dataclass(frozen=True)
+class PathMotion:
+    """Arcs (signed speed, curvature) of the rear axle that the vehicle may follow while stopping.
+
+    committed: motion that can no longer be recalled (wheel feedback, commands the driver may
+    still execute). requested: the new command, including the steering transition into it.
+    """
+    committed: tuple = ()
+    requested: tuple = ()
+    rear_axle_x_m: float = 0.
+
+    @classmethod
+    def build(cls, v, w, measured, emitted, rear_axle_x_m):
+        measured_v, measured_w = measured
+        committed, requested = [(a, curvature(a, b)) for a, b in emitted if a], []
+        moving = abs(measured_v) > STATIONARY_LINEAR_MPS
+        if moving:
+            committed.append((measured_v, curvature(measured_v, measured_w)))
+        if v:
+            bend, speed = curvature(v, w), v
+            requested.append((v, bend))
+            if moving and measured_v*v > 0:
+                # The vehicle keeps its present speed and bend until the new command takes hold.
+                speed = math.copysign(max(abs(v), abs(measured_v)), v)
+                now = curvature(measured_v, measured_w)
+                requested += [(speed, bend), (speed, now), (speed, (bend+now)/2)]
+        return cls(tuple(dict.fromkeys(committed)), tuple(dict.fromkeys(requested)), rear_axle_x_m)
+
+    def reach(self, config):
+        speed = max((abs(v) for v, _ in (*self.committed, *self.requested)), default=0.)
+        return stopping_distance(speed, config)
+
+
+def sweep_hit(points, arcs, config, rear_axle_x_m):
+    """Whether any point enters the padded body on the way to a full stop along any arc."""
+    if not len(points) or not arcs:
+        return False
+    half_x, half_y = config.length_m/2+config.margin_m, config.width_m/2+config.margin_m
+    x, y = points[:, 0]-rear_axle_x_m, points[:, 1]
+    for v, bend in arcs:
+        distance = stopping_distance(abs(v), config)
+        s = math.copysign(1., v)*np.linspace(0., distance, max(2, math.ceil(distance/PATH_STEP_M)+1))[:, None]
+        turn = bend*s
+        # sin(t)/t forms stay exact for a straight path.
+        dx = x-s*np.sinc(turn/math.pi)
+        dy = y-s*np.sinc(turn/(2*math.pi))*np.sin(turn/2)
+        cos, sin = np.cos(turn), np.sin(turn)
+        along, across = dx*cos+dy*sin+rear_axle_x_m, dy*cos-dx*sin
+        if np.any((np.abs(along) <= half_x) & (np.abs(across) <= half_y)):
+            return True
+    return False
+
+
 def clearance(scan, transform, v, w, c, *, active_directions=None, min_turn_radius_m=0.,
-              rear_axle_x_m=0., ignore_near_returns=False, mapping_zero_handoff=False):
+              rear_axle_x_m=0., ignore_near_returns=False, mapping_zero_handoff=False, path=None):
     """Check scan returns in the chassis and its conservative braking range.
 
     Reject incomplete coverage: unknown/no-return bins cannot establish clearance
     unless the operator explicitly opts into the sensor's +inf free-space contract.
     transform = planar laser->base (x,y,yaw), from timestamped TF.
+    path (PathMotion, with active_directions) checks the body swept along the actual arcs
+    instead of one box sized for the maximum speed and steering in both directions.
     """
     if (not all(map(math.isfinite,(v,w)))
             or not -c.max_reverse_mps <= v <= c.max_linear_mps
@@ -152,6 +233,12 @@ def clearance(scan, transform, v, w, c, *, active_directions=None, min_turn_radi
         travel = stopping_distance(max(c.max_linear_mps, c.max_reverse_mps), c)
         radius = (math.hypot(c.length_m, c.width_m)/2 + c.margin_m + travel
                   + c.sampling_margin_m + travel*scan.angle_increment)
+    elif path is not None:
+        if not direction and w:
+            return False, 'invalid_velocity_request'
+        rest = (-c.length_m/2-c.margin_m, c.length_m/2+c.margin_m, c.width_m/2+c.margin_m)
+        occupied_bounds, requested_bounds = [rest], rest
+        radius = math.hypot(rest[1], rest[2]) + 2*abs(path.rear_axle_x_m) + path.reach(c)
     else:
         if not direction and w:
             return False, 'invalid_velocity_request'
@@ -168,8 +255,9 @@ def clearance(scan, transform, v, w, c, *, active_directions=None, min_turn_radi
     # Only a validated zero command with wheel feedback and no residual
     # braking direction may hold authority alongside a nearby obstacle.
     stationary = (mapping_zero_handoff and active_directions is not None
-                  and not active_directions and v == w == 0.)
+                  and not active_directions and v == w == 0. and not (path and path.committed))
     near_at_rest = False
+    near = []
     for i, value in enumerate(scan.ranges):
         if math.isinf(value) and value > 0 and c.allow_infinite_clear:
             continue
@@ -179,6 +267,8 @@ def clearance(scan, transform, v, w, c, *, active_directions=None, min_turn_radi
             continue
         angle = scan.angle_min+i*scan.angle_increment+yaw
         px, py = x+value*math.cos(angle), y+value*math.sin(angle)
+        if path is not None and math.hypot(px, py) <= radius:
+            near.append((px, py))
         if active_directions is None:
             if math.hypot(px,py) <= radius:
                 return False, 'obstacle_in_stopping_envelope'
@@ -187,10 +277,15 @@ def clearance(scan, transform, v, w, c, *, active_directions=None, min_turn_radi
                 near_at_rest = True
                 continue  # Validate every remaining beam.
             return False, 'obstacle_in_stopping_envelope'
-        elif inside_bounds(px, py, requested_bounds):
+        elif path is None and inside_bounds(px, py, requested_bounds):
             requested_blocked = True
     if near_at_rest:
         return True, 'stationary_near_obstacle'
+    if near:
+        near = np.array(near)
+        if sweep_hit(near, path.committed, c, path.rear_axle_x_m):
+            return False, 'obstacle_in_stopping_envelope'
+        requested_blocked = sweep_hit(near, path.requested, c, path.rear_axle_x_m)
     if requested_blocked:
         return False, 'requested_direction_blocked'
     if active_directions is not None and direction and -direction in active_directions:

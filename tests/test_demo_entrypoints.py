@@ -109,6 +109,14 @@ class DemoEntry(unittest.TestCase):
             camera = subprocess.check_output(['bash', str(launcher), 'camera'], env=env, text=True).splitlines()
             self.assertEqual(camera[:3], ['launch', 'motion_guard', 'follow.launch.py'])
             self.assertIn('motion_enabled:=false', camera)
+            for profile in ('camera', 'lidar', 'mapping'):
+                for value, expected in ((None, 'true'), ('true', 'true'), ('false', 'false')):
+                    extra = {} if value is None else {'DEMO_AUTO_RESUME': value}
+                    args = subprocess.check_output(['bash', str(launcher), profile], env=dict(env, NAV_SHARE='/test', **extra),
+                                                   text=True).splitlines()
+                    self.assertIn('auto_resume:='+expected, args)
+            self.assertEqual(subprocess.run(['bash', str(launcher), 'camera'], env=dict(env, DEMO_AUTO_RESUME='yes'),
+                                            capture_output=True).returncode, 2)
             self.assertIn('target_auto_recover:=false', camera)
             self.assertIn('external_max_linear_mps:=0.50', camera)
             self.assertIn('external_max_reverse_mps:=0.30', camera)
@@ -125,6 +133,12 @@ class DemoEntry(unittest.TestCase):
                                  capture_output=True)
             self.assertEqual(bad.returncode, 2)
             self.assertIn('manual_override:=true', lidar)
+            self.assertIn('path_clearance:=false', lidar)
+            for value, code in (('true', 0), ('yes', 2)):
+                opted = subprocess.run(['bash', str(launcher), 'lidar'], env=dict(env, NAV_PATH_CLEARANCE=value),
+                                       capture_output=True, text=True)
+                self.assertEqual(opted.returncode, code)
+                self.assertEqual('path_clearance:=true' in opted.stdout, code == 0)
             self.assertFalse(any(arg.startswith('manual_override') for arg in camera))
             off = subprocess.check_output(['bash', str(launcher), 'lidar'], env=dict(env, NAV_MANUAL_OVERRIDE='false'),
                                           text=True).splitlines()

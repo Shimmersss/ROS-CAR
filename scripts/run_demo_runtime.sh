@@ -25,6 +25,12 @@ if [[ "${NAV_SPEED_GEARS:-false}" == true ]]; then
 fi
 # Foxglove bridge on port 8765 (user request 2026-12-04): view the map and click navigation
 # goals. Optional: it never commands motion and its exit leaves the core running.
+# Load navigation after boot, idle and disarmed (user 2026-12-23), so localization takes seconds.
+DEMO_NAV_PRELOAD="${DEMO_NAV_PRELOAD:-true}"
+# Point-LIO lost while standing: reload it and localize from the last pose, still disarmed.
+DEMO_AUTO_RELOCALIZE="${DEMO_AUTO_RELOCALIZE:-true}"
+[[ "$DEMO_AUTO_RELOCALIZE" == true || "$DEMO_AUTO_RELOCALIZE" == false ]] || { echo 'DEMO_AUTO_RELOCALIZE must be true/false' >&2; exit 2; }
+[[ "$DEMO_NAV_PRELOAD" == true || "$DEMO_NAV_PRELOAD" == false ]] || { echo 'DEMO_NAV_PRELOAD must be true/false' >&2; exit 2; }
 DEMO_FOXGLOVE="${DEMO_FOXGLOVE:-true}"
 [[ "$DEMO_FOXGLOVE" == true || "$DEMO_FOXGLOVE" == false ]] || { echo 'DEMO_FOXGLOVE must be true/false' >&2; exit 2; }
 # Gamepad takeover under the lidar guard skips scan checks (user 2026-12-21); guard reads the same value.
@@ -58,7 +64,8 @@ start voice bash "$ROOT/scripts/run_voice_assistant.sh" with_motion_adapter:=fal
 start speech ros2 launch roscar_api speech_api.launch.py with_announcements:=true
 start manager ros2 run demo_motion runtime_manager --ros-args -p project_root:="$ROOT" \
   -p nav_min_turn_radius_m:="${NAV_MIN_TURN_RADIUS_M:-0.4}" \
-  -p manual_override:="$NAV_MANUAL_OVERRIDE"
+  -p manual_override:="$NAV_MANUAL_OVERRIDE" \
+  -p preload_navigation:="$DEMO_NAV_PRELOAD" -p auto_relocalize:="$DEMO_AUTO_RELOCALIZE"
 if [[ "$DEMO_GAMEPAD" == true ]]; then
   # Gamepad -> /robot/set_mode ROS_CONTROL + /robot/cmd_vel; LB+START to drive, B stop, BACK ESTOP,
   # LB+A to reset a latched ESTOP/FAULT (disarmed only), hold LB+D-pad 1 s: left relocalize, right new map, up/down save.
@@ -69,7 +76,9 @@ if [[ "$DEMO_GAMEPAD" == true ]]; then
   OPTIONAL+=("$!")
 fi
 if [[ "$DEMO_FOXGLOVE" == true ]]; then
-  setsid nice -n 19 bash "$ROOT/scripts/run_foxglove.sh" >"$ROOT/artifacts/demo-runtime/foxglove.log" 2>&1 &
+  # Normal priority: at nice 19 or 5 the bridge overflowed its UDP buffer on the busy Jetson, positions
+  # reached the page 10 s late, and the resends also delayed navigation (measured 2026-12-24).
+  setsid bash "$ROOT/scripts/run_foxglove.sh" >"$ROOT/artifacts/demo-runtime/foxglove.log" 2>&1 &
   OPTIONAL+=("$!")
 fi
 wait -n "${PIDS[@]}"

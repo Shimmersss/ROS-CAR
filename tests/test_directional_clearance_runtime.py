@@ -95,8 +95,12 @@ def run_trial(executor, fixture, guard, obstacle_distance, resume_on_clear):
     rear_range = 3.
     request.twist.linear.x = -.10
     wait(lambda: reason('direction_change_wait'))
+    held = time.monotonic()
     wait(lambda: output[-1].linear.x == 0.)
     wait(lambda: output[-1].linear.x < 0.)
+    if guard.cfg['path_clearance']:
+        # Standing wheels end the wait after the driver's own hold, not after the worst possible stop.
+        assert .3 < time.monotonic()-held < 1., time.monotonic()-held
     print('PASS direction change held zero during braking before admitting reverse', flush=True)
 
     rear_range = obstacle_distance
@@ -132,7 +136,7 @@ def run_trial(executor, fixture, guard, obstacle_distance, resume_on_clear):
     print('PASS obstruction while already backing latches a fault and retains zero after obstacle removal', flush=True)
 
 
-def main(calibrated_geometry, resume_on_clear):
+def main(calibrated_geometry, resume_on_clear, path_clearance):
     with TemporaryDirectory() as temp:
         rclpy.init()
         fixture = Node('directional_clearance_fixture', parameter_overrides=[Parameter('use_sim_time', value=True)])
@@ -145,12 +149,22 @@ def main(calibrated_geometry, resume_on_clear):
             parameters['resume_on_clear'] = resume_on_clear
         if calibrated_geometry:
             parameters.update(directional_min_turn_radius_m=.35, directional_rear_axle_x_m=-.07)
+        if path_clearance:
+            try:
+                MotionGuard(parameter_overrides=[Parameter(k, value=v) for k, v in dict(
+                    parameters, path_clearance=True, directional_rear_axle_x_m=0.).items()])
+            except ValueError as error:
+                assert 'rear axle' in str(error)
+            else:
+                raise AssertionError('path_clearance without the rear axle must be refused')
+            parameters.update(path_clearance=True, directional_rear_axle_x_m=-.07)
         guard = MotionGuard(parameter_overrides=[Parameter(k, value=v) for k, v in parameters.items()])
         executor = SingleThreadedExecutor()
         executor.add_node(guard)
         executor.add_node(fixture)
         try:
-            run_trial(executor, fixture, guard, .40 if calibrated_geometry else .50, resume_on_clear)
+            run_trial(executor, fixture, guard, .35 if path_clearance else .40 if calibrated_geometry else .50,
+                      resume_on_clear)
         finally:
             executor.shutdown()
             guard.destroy_node()
@@ -162,5 +176,6 @@ if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('--calibrated-geometry', action='store_true')
     parser.add_argument('--resume-on-clear', action='store_true')
+    parser.add_argument('--path-clearance', action='store_true')
     options = parser.parse_args()
-    main(options.calibrated_geometry, options.resume_on_clear)
+    main(options.calibrated_geometry, options.resume_on_clear, options.path_clearance)

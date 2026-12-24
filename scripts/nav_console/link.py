@@ -14,6 +14,9 @@ import time
 from urllib.parse import urlsplit
 
 
+RETRY_S = 3
+
+
 def grid_value(grid, px, py):
     """Occupancy at a map point, or None outside the grid."""
     x, y, a = grid["origin"]
@@ -90,32 +93,45 @@ class Link:
             f"export ROS_DOMAIN_ID={domain} ROS_LOCALHOST_ONLY=0 && exec python3 -Bu scripts/nav_console/relay.py"
             + (" --high" if high else "")
         )
-        self.p = subprocess.Popen(
-            [
-                "ssh",
-                "-T",
-                "-oBatchMode=yes",
-                "-oStrictHostKeyChecking=yes",
-                "-oConnectTimeout=5",
-                "-oServerAliveInterval=2",
-                "-oServerAliveCountMax=2",
-                f"wheeltec@{host}",
-                "bash -c " + shlex.quote(script),
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-            bufsize=1,
-        )
+        self.command = [
+            "ssh",
+            "-T",
+            "-oBatchMode=yes",
+            "-oStrictHostKeyChecking=yes",
+            "-oConnectTimeout=5",
+            "-oServerAliveInterval=2",
+            "-oServerAliveCountMax=2",
+            f"wheeltec@{host}",
+            "bash -c " + shlex.quote(script),
+        ]
+        self.p = None
         self.lock = threading.Lock()
         self.results = {}
         self.current = {}
-        self.updated = 0
+        self.updated = -math.inf
         self.last = None
-        threading.Thread(target=self.read, daemon=True).start()
+        self.selected = None  # last map choice the car reported; kept while reconnecting
+        threading.Thread(target=self.run, daemon=True).start()
 
-    def read(self):
-        for line in self.p.stdout:
+    def run(self):
+        # The car is switched off to charge while this page stays open, so keep reconnecting.
+        while True:
+            try:
+                p = subprocess.Popen(
+                    self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
+                )
+                with self.lock:
+                    self.p = p
+                self.read(p)
+                p.wait()
+            except OSError as e:
+                print("控制通道:", type(e).__name__, flush=True)
+            with self.lock:
+                self.p, self.current, self.updated, self.last = None, {}, -math.inf, None
+            time.sleep(RETRY_S)
+
+    def read(self, p):
+        for line in p.stdout:
             try:
                 v = json.loads(line)
             except ValueError:
@@ -123,6 +139,7 @@ class Link:
             with self.lock:
                 if "ticket" in v:
                     self.current = v
+                    self.selected = v.get("selected")
                     self.updated = time.monotonic()
                 elif "result" in v:
                     self.last = v
@@ -131,9 +148,14 @@ class Link:
 
     def status(self):
         with self.lock:
-            if self.p.poll() is not None or time.monotonic() - self.updated > 0.18:
+            if self.p is None or self.p.poll() is not None or time.monotonic() - self.updated > 0.18:
                 return {}
             return dict(self.current, last=self.last)
+
+    def linked(self):
+        """Tolerates the brief gaps that already withhold a ticket in status()."""
+        with self.lock:
+            return time.monotonic() - self.updated < 2
 
     def send(self, q):
         rid = q["id"] = secrets.token_hex(12)
@@ -142,6 +164,10 @@ class Link:
         line = json.dumps(q, allow_nan=False) + "\n"
         wait = queue.Queue()
         with self.lock:
+            # Never leave a command in the pipe of a connection that is still starting: it would
+            # run late. A ticket proves the relay is reading.
+            if self.p is None or not self.current:
+                raise ValueError("控制通道未连接，指令没有发出")
             if len(self.results) > 8 and q["action"] not in ("estop", "stop"):
                 raise ValueError("通道忙")
             self.results[rid] = wait

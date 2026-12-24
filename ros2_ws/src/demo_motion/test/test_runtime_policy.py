@@ -2,7 +2,7 @@ import math
 from pathlib import Path
 from unittest.mock import patch, Mock
 import pytest
-from demo_motion.runtime import manual_command, validate_mode, validate_nav_mode, ModuleOwner
+from demo_motion.runtime import disturbed, manual_command, validate_mode, validate_nav_mode, ModuleOwner
 
 
 def test_manual_watchdog_and_ackermann():
@@ -44,3 +44,14 @@ def test_navigation_runtime_modes_and_custom_limits():
         with pytest.raises(ValueError):validate_nav_mode(mode,target)
     # The navigation runtime passes its own turn radius; |w| <= |v| / radius still holds.
     assert manual_command((.2,0,0,0,0,1.),.1,'base_link',max_linear=.2,max_angular=.5,radius=.5) == (.2,.4)
+
+
+def test_only_real_motion_or_authority_disturbs_localization():
+    free={'authority_state':'DISARMED','command_mode':'IDLE'}
+    before=(3,(1.,2.))
+    assert not disturbed(before,before,free)  # late messages change nothing
+    assert not disturbed(before,(3,(1.02,2.)),free)
+    assert disturbed(before,(4,(1.,2.)),free)
+    assert disturbed(before,(3,(1.1,2.)),free)  # moved while messages were lost
+    assert disturbed(before,before,dict(free,authority_state='ARMED_MANUAL'))
+    assert disturbed(before,before,dict(free,command_mode='EXTERNAL'))

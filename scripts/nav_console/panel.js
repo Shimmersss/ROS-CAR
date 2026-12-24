@@ -208,16 +208,18 @@ const owner = () =>
   state.data['/robot/state']?.mode === 'ROS_CONTROL' &&
   state.data['/robot/state'].generation === lease.generation &&
   state.data['/control/state']?.authority_epoch === lease.epoch;
-window.canNavigate = () =>
-  liveControl() &&
-  !localView &&
-  map?.source === '/map' &&
-  map.id === state.grids['/map'] &&
-  state.car &&
-  state.data['/navigation/state']?.ready &&
-  !state.data['/navigation/state']?.active &&
-  state.data['/robot/state']?.mode === 'NAVIGATION' &&
-  state.data['/control/state']?.authority_state === 'ARMED_MANUAL';
+// Returns a reason the goal cannot be sent now, or '' when it can.
+window.navigateBlock = () => {
+  const r = state.data['/robot/state'] || {},
+    n = state.data['/navigation/state'] || {};
+  return !state.writable ? '只读模式，不能发车' : !liveControl() ? '等待控制连接' :
+    r.module !== 'NAVIGATION' ? '导航未启动，请先定位' : r.mapping ? '建图中不能导航' :
+    r.localization_required || !state.car ? '尚未定位成功，请先定位' :
+    r.mode !== 'NAVIGATION' || state.data['/control/state']?.authority_state !== 'ARMED_MANUAL' ? '未授权导航，请按 LB+Y' :
+    n.active ? '已有导航任务，请先停车' : !n.ready ? '导航未就绪' :
+    localView || map?.source !== '/map' || map.id !== state.grids['/map'] ? '正在等待车端实时地图' : '';
+};
+window.canNavigate = () => !window.navigateBlock();
 // Returns a reason the pose cannot be sent now, or '' when it can.
 window.canLocate = () => {
   const r = state.data['/robot/state'] || {},
@@ -279,7 +281,7 @@ function updatePanel() {
     reset: !['FAULT', 'ESTOP'].includes(g.authority_state),
     gear: !gear || !c.gears || gear.epoch !== r.authority_epoch,
     recover: g.authority_state !== 'FAULT',
-    navigate: !!r.mapping,
+    navigate: !!r.mapping || (!!r.localization_required && !r.last_pose),
   };
   for (const b of all('[data-action]')) {
     const a = b.dataset.action;
@@ -306,7 +308,7 @@ function updatePanel() {
   if (c.last && lastResult !== c.last.result) {
     lastResult = c.last.result;
     if (c.last.detail !== 'stopped')
-      notifyUser((c.last.ok ? '已完成 · ' : '提示 · ') + c.last.detail, !c.last.ok);
+      notifyUser((c.last.ok ? '已完成 · ' : '提示 · ') + translate(c.last.detail), !c.last.ok);
   }
   if (press && !owner()) releaseStick();
   if (drawer.open && !$('decisionPanel').hidden) {

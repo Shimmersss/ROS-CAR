@@ -1,8 +1,9 @@
+import math
 import unittest
 
 import numpy as np
 
-from navigation_bringup.ackermann_smoothing import FootprintGrid, smooth_path
+from navigation_bringup.ackermann_smoothing import FootprintGrid, relax_end, smooth_path
 
 
 class AckermannSmoothingTest(unittest.TestCase):
@@ -31,6 +32,41 @@ class AckermannSmoothingTest(unittest.TestCase):
                 path, sections = smooth_path(self.outbound, self.grid(), .5, .35)
                 np.testing.assert_array_equal(path, self.outbound)
                 self.assertEqual(sections, [])
+
+    def bent_end(self, before=()):
+        """1.5 m straight, then a full-lock left turn of 60 degrees into the goal heading."""
+        poses = [*before, *((.08*i, 0., 0.) for i in range(20))]
+        for a in np.arange(.16, 1.05, .16):
+            poses.append((1.52+.5*math.sin(a), .5-.5*math.cos(a), a))
+        return np.array(poses)
+
+    def test_goal_is_reached_without_turning_to_its_heading(self):
+        route = self.bent_end()
+        grid = FootprintGrid(self.cells, (-4., -4.), .05, .22, .16, False)
+        path = relax_end(route, grid, .5)
+        np.testing.assert_array_equal(path[-1, :2], route[-1, :2])
+        d = np.diff(path[:, :2], axis=0)
+        step = np.hypot(*d.T)
+        self.assertLess(step.max(), .1)
+        self.assertLess(np.max(np.abs(np.diff(path[:, 2]))/step), 1/(1.6*.5)+.05)
+        np.testing.assert_allclose(np.arctan2(d[:, 1], d[:, 0]), (path[1:, 2]+path[:-1, 2])/2, atol=.05)
+        straight = self.bent_end()[:20]
+        self.assertIs(relax_end(straight, grid, .5), straight)
+
+    def test_goal_turn_stays_where_it_is_needed(self):
+        route = self.bent_end()
+        # A wall on the shortcut: keep the planner's way around it.
+        self.cells[78:86, 99:103] = 100
+        grid = FootprintGrid(self.cells, (-4., -4.), .05, .22, .16, False)
+        self.assertIs(relax_end(route, grid, .5), route)
+        # Never reach back over a direction change or touch a reverse end.
+        self.cells[:] = 0
+        grid = FootprintGrid(self.cells, (-4., -4.), .05, .22, .16, False)
+        short = np.vstack(([(1.8-.08*i, 0., 0.) for i in range(5)], self.bent_end()[19:]))
+        np.testing.assert_array_equal(relax_end(short, grid, .5)[:5], short[:5])
+        backwards = route.copy()
+        backwards[:, 2] += math.pi
+        self.assertIs(relax_end(backwards, grid, .5), backwards)
 
     def test_coincident_poses_keep_endpoint_heading(self):
         goal = self.outbound[-1].copy()

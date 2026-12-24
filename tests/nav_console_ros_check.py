@@ -44,7 +44,7 @@ def trigger(name):
     def run(req, res):
         calls.append(name)
         if name == "locate":
-            calls.append(("pose_publishers", n.count_publishers("/navigation/operator_pose")))
+            calls.append(("held_pose", runtime.get("operator_pose")))
         if name in ("stop", "estop"):
             runtime.update(mode="IDLE", phase="IDLE", authority_epoch=None)
             guard.update(authority_epoch=44, authority_state="DISARMED")
@@ -98,10 +98,10 @@ def read():
 threading.Thread(target=read, daemon=True).start()
 
 
-def until(key, match=lambda m: True):
-    deadline = time.monotonic() + 3
+def until(key, match=lambda m: True, timeout=3):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        msg = messages.get(timeout=3)
+        msg = messages.get(timeout=timeout)
         if key in msg and match(msg):
             return msg
     raise AssertionError(key)
@@ -180,14 +180,29 @@ try:
     n.create_subscription(PoseStamped, "/navigation/operator_pose", poses.append,
                           QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
     send("locateAt", False, x=1.0, y=float("inf"), yaw=0.5)
+    # The runtime never reports the pose: fail, and never fall back to a global search.
+    before = len(calls)
     send("locateAt", x=1.5, y=-2.0, yaw=0.5)
+    lost = until("result", lambda m: m["result"] == "locateAt", timeout=5)
+    assert not lost["ok"] and lost["detail"] == "operator_pose_not_received", lost
+    assert len(calls) == before and n.count_publishers("/navigation/operator_pose") == 0, calls
+    # A stop while waiting drops the request as well.
+    send("locateAt", x=1.5, y=-2.0, yaw=0.5)
+    send("stop")
     time.sleep(0.2)
-    assert calls[-2:] == ["locate", ("pose_publishers", 1)], calls
-    assert len(poses) == 1 and poses[0].header.frame_id == "map", poses
+    assert calls[before:] == ["stop"], calls
+    poses.clear()
+    send("locateAt", x=1.5, y=-2.0, yaw=0.5)
+    time.sleep(0.3)
+    assert len(calls) == before + 1 and len(poses) == 1 and poses[0].header.frame_id == "map", (calls, poses)
+    stamp = poses[0].header.stamp.sec * 10**9 + poses[0].header.stamp.nanosec
+    runtime["operator_pose"] = stamp
+    time.sleep(0.3)
+    assert calls[-2:] == ["locate", ("held_pose", stamp)], calls
     import math
     assert (poses[0].pose.position.x, poses[0].pose.position.y) == (1.5, -2.0)
     assert abs(2 * math.atan2(poses[0].pose.orientation.z, poses[0].pose.orientation.w) - 0.5) < 1e-9
-    assert n.count_publishers("/navigation/operator_pose") == 0  # dropped after the call returns
+    assert n.count_publishers("/navigation/operator_pose") == 0  # dropped once the runtime holds it
     for a in ("new", "locate", "follow", "idle"):
         send(a)
         time.sleep(0.12)

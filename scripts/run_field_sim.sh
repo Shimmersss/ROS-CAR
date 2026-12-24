@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Webots field from the saved map + the car's own navigation in a container. Never talks to the car.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export DOCKER_HOST="${DOCKER_HOST:-unix://$HOME/.colima/default/docker.sock}"
+WEBOTS="${WEBOTS_APP:-$HOME/Applications/Webots.app}/Contents/MacOS/webots"
+OUT="$PWD/artifacts/field-sim"; NAME="${FIELD_NAME:-roscar-field}"
+[[ -x "$WEBOTS" ]] || { echo "Webots not found: $WEBOTS" >&2; exit 2; }
+docker image inspect roscar-navigation-test >/dev/null || { echo 'Missing image roscar-navigation-test' >&2; exit 2; }
+if docker container inspect "$NAME" >/dev/null 2>&1; then echo "Already running: $NAME" >&2; exit 2; fi
+.venv/bin/python -B scripts/field_sim/scene.py ${FIELD_MAP:+--map "$FIELD_MAP"}
+mkdir -p "$OUT/runs"
+RUN="$(date +%Y%m%d-%H%M%S)${FIELD_NAME:+-$FIELD_NAME}"
+export FIELD_LOG="$OUT/runs/$RUN.jsonl" FIELD_BRIDGE_PORT="${FIELD_BRIDGE_PORT:-18773}" FIELD_PORT="${FIELD_PORT:-8790}"
+docker volume create "$NAME-build" >/dev/null
+# The UDP profile ignores ROS_LOCALHOST_ONLY, so every simulator needs its own domain.
+docker run -d --rm --name "$NAME" -p "127.0.0.1:$FIELD_BRIDGE_PORT:$FIELD_BRIDGE_PORT" -e FIELD_BRIDGE_PORT \
+    -e ROS_DOMAIN_ID="$((FIELD_BRIDGE_PORT % 90 + 10))" \
+    -e FIELD_SPEED -e FIELD_REVERSE -e FIELD_MAX_SPEED -e FIELD_MAX_REVERSE -e FIELD_MAX_TURN -e FIELD_REACTION -e FIELD_DECEL \
+    -v "$PWD:/workspace:ro" -v "$OUT:/field:ro" -v "$NAME-build:/build" \
+    roscar-navigation-test bash /workspace/scripts/field_sim/start.sh >/dev/null
+docker logs -f "$NAME" > "$OUT/runs/$RUN-navigation.log" 2>&1 &
+trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
+echo "Web page: http://127.0.0.1:$FIELD_PORT/   log: $FIELD_LOG"
+for _ in $(seq 120); do
+    grep -q 'Bridge waiting for Webots' "$OUT/runs/$RUN-navigation.log" && break
+    docker container inspect "$NAME" >/dev/null 2>&1 || { tail -30 "$OUT/runs/$RUN-navigation.log" >&2; exit 1; }
+    sleep 1
+done
+# --batch: no pop-up may hold up the start.
+# shellcheck disable=SC2086
+"$WEBOTS" --batch --mode=realtime --stdout --stderr ${WEBOTS_ARGS:-} "$OUT/worlds/field.wbt"

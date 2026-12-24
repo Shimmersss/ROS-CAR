@@ -9,10 +9,9 @@ import time
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
+from geometry_msgs.msg import PoseWithCovarianceStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import PointCloud2
 from std_msgs.msg import String, Header
 from tf2_ros import Buffer, TransformListener, TransformException
@@ -30,11 +29,7 @@ def stamp(t):
     return t.sec*10**9+t.nanosec
 
 
-# A pose the operator asserts for the vehicle. It replaces the global search only; fresh
-# registration must still confirm it before the runtime accepts the localization.
-OPERATOR_POSE_TOPIC = '/navigation/operator_pose'
-OPERATOR_POSE_MAX_AGE_NS = 600*10**9
-NAV_READY_TIMEOUT_S = 45.
+NAV_READY_TIMEOUT_S = 75.  # the runtime shortens it for a module that is already loaded
 # A dragged operator pose is only a seed and is often 0.3-0.5 m off; small_gicp must still converge
 # from it and pass its own fitness gate. Global search candidates keep the tight check.
 OPERATOR_TOLERANCE = (1.0, math.radians(20.))
@@ -42,13 +37,15 @@ SEARCH_TOLERANCE = (.35, math.radians(6.))
 
 
 class Search(Node):
-    def __init__(self, generation):
+    def __init__(self, generation, operator=None):
         super().__init__('stationary_global_localization')
         self.generation = generation
+        # Map pose (x, y, yaw) the operator asserts, handed over by the runtime. It replaces the
+        # global search only; fresh registration must still confirm it.
+        self.operator = operator
         self.clouds = deque(maxlen=8)
         self.states = {}
         self.odom = None
-        self.hint = None
         self.seed_ns = self.last_fix = self.fixes = 0
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
@@ -56,9 +53,6 @@ class Search(Node):
         self.create_subscription(PointCloud2, '/navigation/lio_cloud', self.cloud, 2, raw=True)
         self.create_subscription(Odometry, '/navigation/lio_odom', self.odometry, 1)
         self.create_subscription(Header, LOCALIZATION_TOPIC, self.health, 10)
-        # Latched so the operator may send it before calling /robot/relocalize.
-        self.create_subscription(PoseStamped, OPERATOR_POSE_TOPIC, self.on_hint,
-                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         for topic in ('/robot/state', '/control/state', '/navigation/state'):
             self.create_subscription(String, topic, lambda m, key=topic: self.state(key, m), 1)
 
@@ -90,21 +84,6 @@ class Search(Node):
         if (frame == 'odom' and 0 <= self.now_ns()*1e-9-t < .6 and len(points)
                 and (not self.clouds or t > self.clouds[-1][0])):
             self.clouds.append((t, points))
-
-    def on_hint(self, m):
-        p = m.pose
-        self.hint = (stamp(m.header.stamp), m.header.frame_id, p.position.x, p.position.y, yaw(p.orientation))
-
-    def operator_hint(self):
-        """Operator map pose (x, y, yaw) of base_footprint, or None when absent, stale or malformed."""
-        if self.hint is None:
-            return None
-        t, frame, x, y, heading = self.hint
-        if (frame != 'map' or not 0 <= self.now_ns()-t <= OPERATOR_POSE_MAX_AGE_NS
-                or not all(math.isfinite(v) for v in (x, y, heading))):
-            self.get_logger().warning('ignoring stale or invalid operator pose')
-            return None
-        return x, y, heading
 
     def health(self, m):
         t = stamp(m.stamp)
@@ -150,7 +129,7 @@ class Search(Node):
         world = load_map(os.environ['NAV_MAP'], os.environ['NAV_CLOUD_MAP'])
         self.wait(lambda: self.permitted() and self.inputs() and self.seed.get_subscription_count() > 0,
                   25., 'localization_inputs_missing')
-        operator = self.operator_hint()
+        operator = self.operator
         if operator is not None:
             x, y, heading = operator
             self.get_logger().info(f'using operator pose x={x:.3f} y={y:.3f} yaw={heading:.3f}; '
@@ -158,7 +137,7 @@ class Search(Node):
         else:
             # Point-LIO right after a module restart, or a near-symmetric room, can leave the best
             # pose only marginally ahead. Retry on completely new scans while stationary and
-            # disarmed; the runtime still stops the worker after 100 s or on any motion/authority.
+            # disarmed; the runtime still stops the worker after 125 s or on any motion/authority.
             deadline = time.monotonic()+28.
 
             def fresh(attempt):
@@ -184,7 +163,9 @@ class Search(Node):
                         raise
 
             (center, heading, _), (x, y, angle, score, runner) = first_clear_match(fresh, solve, 6)
-            if (not self.permitted() or not self.inputs() or np.linalg.norm(self.odom[1]-center) > .06
+            # Messages may be late under load; the runtime stops this worker on motion or authority.
+            self.wait(lambda: self.permitted() and self.inputs(), 3., 'vehicle_or_authority_changed')
+            if (np.linalg.norm(self.odom[1]-center) > .06
                     or abs(math.remainder(self.odom[2]-heading, 2*math.pi)) > .05):
                 raise RuntimeError('vehicle_or_authority_changed')
             x, y = np.array([x, y]) + (self.odom[1]-center) @ rotation(angle)
@@ -200,22 +181,33 @@ class Search(Node):
         m.pose.pose.orientation.z, m.pose.pose.orientation.w = math.sin(heading/2), math.cos(heading/2)
         self.seed_ns = stamp(m.header.stamp)
         self.seed.publish(m)
-        # Nav2 can take ~30 s to activate after the module restart on a loaded Jetson; small_gicp
+        # Nav2 needs time to activate after a module restart on the loaded Jetson; small_gicp
         # registers meanwhile. Wait for it first so a correct pose is not rejected for timing alone.
-        self.wait(lambda: self.current('/navigation/state').get('ready') is True, NAV_READY_TIMEOUT_S,
+        self.wait(lambda: self.current('/navigation/state').get('ready') is True,
+                  float(os.environ.get('NAV_READY_TIMEOUT_S', NAV_READY_TIMEOUT_S)),
                   'navigation_not_ready')
         tolerance = OPERATOR_TOLERANCE if operator is not None else SEARCH_TOLERANCE
         self.wait(lambda: self.confirmed((x, y, heading), tolerance), 12., 'registration_not_confirmed')
         self.get_logger().info('Global pose confirmed by fresh registration, TF and navigation')
 
 
+def operator_argument(values):
+    if not values:
+        return None
+    x, y, heading = map(float, values)
+    if not all(map(math.isfinite, (x, y, heading))):
+        raise ValueError('operator pose must be finite')
+    return x, y, heading
+
+
 def main():
     rclpy.init()
-    node = Search(int(sys.argv[1]))
+    node = Search(int(sys.argv[1]), operator_argument(sys.argv[2:]))
     try:
         node.run()
     except Exception as exc:
         node.get_logger().error(f'Global localization failed: {exc}')
+        print(exc, flush=True)  # stdout carries only the reason; the runtime reports it
         return 1
     finally:
         node.destroy_node()

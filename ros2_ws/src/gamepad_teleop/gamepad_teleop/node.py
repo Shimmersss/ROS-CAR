@@ -37,6 +37,10 @@ from demo_interfaces.srv import SetRuntimeMode
 
 from .logic import MAX_JOY_AGE_NS, DriveWatchdog, GamepadConfig, TeleopLogic
 
+# A gamepad gap only outputs zero. Driving continues with the next good sample while LB is held, needs a
+# neutral throttle after RESUME_GAP_S, and leaves ROS_CONTROL after LOSS_STOP_S; user 2026-12-23.
+RESUME_GAP_S = 1.0
+LOSS_STOP_S = 5.0
 STATE_TIMEOUT_S = 1.0     # /robot/state is published at 20 Hz
 STATE_SETTLE_S = 0.5      # after set_mode returns, /robot/state may still show STARTING
 MODE_CALL_TIMEOUT_S = 60.  # FOLLOW may start camera and models
@@ -64,6 +68,7 @@ class GamepadTeleop(Node):
                                                for f in fields(GamepadConfig)})
         self.logic = TeleopLogic(self.cfg)
         self.watchdog = DriveWatchdog()
+        self.good_at, self.paused = -math.inf, False
         self.topic = self.get_parameter('request_topic').value
         if self.topic in ('/cmd_vel', '/chassis/cmd_vel', '/control/cmd_vel_request'):
             raise ValueError('Gamepad requests go to the runtime facade, never a guard input or /cmd_vel')
@@ -167,6 +172,13 @@ class GamepadTeleop(Node):
             self.release(reason)
             self.call(self.stop_client, Trigger.Request(), 'STOP(' + reason + ')')
 
+    def pause_drive(self, detail):
+        self.logic.released.intersection_update((self.cfg.estop_button, self.cfg.stop_button))
+        self.logic.reset_output()
+        if not self.paused:
+            self.paused = True
+            self.get_logger().warning(f'Gamepad data late, zero until it returns ({detail})')
+
     def on_joy(self, message):
         now = time.monotonic()
         continuous = self.logic.fresh(now)
@@ -177,15 +189,21 @@ class GamepadTeleop(Node):
         gap = now - self.logic.joy_at
         valid_stamp = self.watchdog.valid_stamp(stamp_ns, clock_ns)
         events = self.logic.update(message.axes, message.buttons, now)
-        if (not valid_stamp or not self.logic.valid or (self.owning and not continuous)):
+        lost = now - self.good_at
+        if self.logic.valid and self.owning and lost <= LOSS_STOP_S and (not valid_stamp or not continuous):
+            self.pause_drive(f'gap_ms={gap*1000:.1f} age_ms={(clock_ns-stamp_ns)/1e6:.1f}')
+            events = [event for event in events if event in ('STOP', 'ESTOP')]
+        elif (not valid_stamp or not self.logic.valid or (self.owning and not continuous)):
             self.input_fault('joy_timestamp' if not valid_stamp else 'joy_lost',
                              f'source=callback gap_ms={gap*1000:.1f} '
                              f'age_ms={(clock_ns-stamp_ns)/1e6:.1f} '
                              f'stamp_delta_ms={(stamp_ns-previous_ns)/1e6:.1f} '
                              f'valid_axes_buttons={self.logic.valid}')
             events = [event for event in events if event in ('STOP', 'ESTOP')]
+        if valid_stamp and self.logic.valid:
+            self.good_at, self.paused = now, False
         # Held LB is fine. Never inherit throttle from a pending handover or reconnect.
-        if (not continuous or not self.logic.valid or not self.owning
+        if ((lost > RESUME_GAP_S if self.owning else not continuous) or not self.logic.valid or not self.owning
                 or not self.active(now) or self.mode_call is not None
                 or not self.logic.deadman(now)):
             self.drive_ready = False
@@ -369,13 +387,13 @@ class GamepadTeleop(Node):
         if self.owning:
             fresh = self.logic.fresh(now)
             age_ns = self.get_clock().now().nanoseconds - self.watchdog.last_stamp
-            if not fresh or (self.drive_ready and not self.logic.throttle_idle()
-                             and not 0 <= age_ns <= MAX_JOY_AGE_NS):
-                cause = 'drive_stamp' if fresh else 'input_timeout'
-                self.input_fault('joy_lost', f'source=timer cause={cause} '
-                                 f'gap_ms={(now-self.logic.joy_at)*1000:.1f} '
-                                 f'age_ms={age_ns/1e6:.1f}')
-                return
+            if not fresh or not 0 <= age_ns <= MAX_JOY_AGE_NS:
+                detail = (f'source=timer cause={"input_stamp" if fresh else "input_timeout"} '
+                          f'gap_ms={(now-self.good_at)*1000:.1f} age_ms={age_ns/1e6:.1f}')
+                if now - self.good_at > LOSS_STOP_S:
+                    self.input_fault('joy_lost', detail)
+                    return
+                self.pause_drive(detail)
         if self.scan_recovery is not None and (now > self.scan_recovery[0]
                 or not self.logic.deadman(now) or not self.logic.throttle_idle()):
             self.scan_recovery = None
@@ -387,7 +405,7 @@ class GamepadTeleop(Node):
             self.release(f'runtime {mode}/{phase}')
         if self.pub is None:
             return
-        if self.active(now) and self.logic.deadman(now) and self.drive_ready:
+        if self.active(now) and self.logic.deadman(now) and self.drive_ready and not self.paused:
             v, w = self.logic.velocity(now)
         else:
             self.logic.reset_output()

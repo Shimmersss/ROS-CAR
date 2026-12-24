@@ -1,7 +1,10 @@
 """Regression checks for goal authorization and independent localization freshness."""
 
 import json
+import math
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock
 
 import rclpy
@@ -9,7 +12,7 @@ from rclpy.parameter import Parameter
 from rclpy.duration import Duration
 from geometry_msgs.msg import PointStamped, PoseStamped, TransformStamped
 from action_msgs.msg import GoalStatus
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import OccupancyGrid, Odometry
 from std_msgs.msg import Header, String
 
 from navigation_bringup.goal_navigator import GoalNavigator
@@ -55,6 +58,40 @@ class GoalFixture(unittest.TestCase):
         # The intermediate disarmed state can be missed by a depth-one subscription.
         self.node.on_guard(String(data=json.dumps(dict(
             authority_state='ARMED_MANUAL', command_mode='EXTERNAL', authority_epoch=epoch))))
+
+
+class RememberedPose(GoalFixture):
+    def test_records_only_a_confirmed_fresh_localization(self):
+        from navigation_bringup import last_pose
+        folder = Path(tempfile.mkdtemp())
+        grid, cloud, path = folder/'m.yaml', folder/'m.pcd', folder/'last_pose.json'
+        grid.write_text('g'); cloud.write_text('c')
+        self.node.destroy_node()
+        self.node = GoalNavigator(parameter_overrides=[Parameter(k, value=v) for k, v in dict(
+            localization_health_timeout_s=1.25, runtime_state_topic='/robot/state', last_pose_file=str(path),
+            map_file=str(grid), cloud_file=str(cloud)).items()])
+        self.addCleanup(self.node.destroy_node)
+        self.node.count_publishers = Mock(return_value=1)
+        self.node.client.server_is_ready = Mock(return_value=True)
+        self.feed_live_transforms()
+
+        def runtime(**values):
+            self.node.on_runtime(String(data=json.dumps(dict(dict(
+                module='NAVIGATION', phase='IDLE', mapping=False, localization_required=False), **values))))
+            self.node.record_pose()
+
+        runtime()  # inputs without registration
+        self.assertFalse(path.exists())
+        self.register()
+        for refused in (dict(localization_required=True), dict(mapping=True), dict(phase='RELOCALIZING'),
+                        dict(module=None)):
+            runtime(**refused)
+            self.assertFalse(path.exists(), refused)
+        runtime()
+        self.assertEqual(last_pose.load(path, last_pose.map_key(grid, cloud))[0], (0., 0., 0.))
+        written = path.stat().st_mtime_ns
+        runtime()  # unchanged pose
+        self.assertEqual(path.stat().st_mtime_ns, written)
 
 
 class GoalSafety(GoalFixture):
@@ -312,6 +349,128 @@ class BlockedGoal(GoalSafety):
         self.assertIsNone(self.node.blocked_since)
         self.assertTrue(self.node.active)
 
+    def assert_held(self):
+        """These losses end a goal without blocked_wait_s; with it the car waits and keeps the goal."""
+        self.assertEqual((self.node.active, self.node.fault, self.node.reason), (True, False, 'waiting_for_inputs'))
+        self.node.pub = Mock()
+        self.node.tick()
+        self.assertFalse(self.sent()['allow_motion'])
+        self.node.client.send_goal_async.assert_not_called()
+
+    def test_lost_odometry_still_cancels_goal(self):
+        self.register()
+        self.node.on_goal(self.goal)
+        self.node.odom_at -= 1.1
+        self.node.tick()
+        self.assert_held()
+
+    def test_registration_failure_survives_runtime_cancel(self):
+        self.register()
+        self.node.on_goal(self.goal)
+        self.node.localization.update(Header(frame_id='map'))
+        self.node.tick()
+        self.assert_held()
+        self.node.cancel_service(None, Mock())
+        self.register()
+        self.node.tick()
+        self.assertFalse(self.node.active)
+
+    def test_guard_state_gap_within_timeout_keeps_goal(self):
+        self.register()
+        self.node.on_goal(self.goal)
+        self.node.guard_at -= 1.1
+        self.node.tick()
+        self.assert_held()
+
+    def test_fresh_tf_and_scans_cannot_substitute_for_registration(self):
+        self.register()
+        self.node.on_goal(self.goal)
+        self.node.localization.update(Header(frame_id='map'))
+        self.feed_live_transforms()
+        self.node.tick()
+        self.assert_held()
+
+    def test_republished_old_registration_still_expires(self):
+        self.register()
+        self.node.on_goal(self.goal)
+        self.node.localization.observed_ns -= 2_000_000_000
+        self.feed_live_transforms()
+        self.node.tick()
+        self.assert_held()
+
+    def place(self, x, yaw=0.):
+        tf = TransformStamped(header=Header(stamp=self.node.get_clock().now().to_msg(), frame_id='map'),
+                              child_frame_id='base_footprint')
+        tf.transform.translation.x = x
+        tf.transform.rotation.z, tf.transform.rotation.w = math.sin(yaw/2), math.cos(yaw/2)
+        self.node.buffer.lookup_transform = Mock(return_value=tf)
+
+    def sent(self):
+        return json.loads(self.node.pub.publish.call_args.args[0].data)
+
+    def test_late_inputs_hold_the_goal_and_continue(self):
+        self.start()
+        self.node.pub = Mock()
+        self.fresh_tick()
+        self.assertTrue(self.sent()['allow_motion'])
+        handle = self.node.goal_handle
+        for lose in (lambda: setattr(self.node, 'odom_at', self.node.odom_at-1.1),
+                     lambda: self.node.localization.update(Header(frame_id='map')),
+                     lambda: setattr(self.node, 'guard_at', self.node.guard_at-1.5)):
+            lose()
+            self.node.tick()
+            self.assertEqual((self.node.active, self.node.fault, self.node.reason), (True, False, 'waiting_for_inputs'))
+            self.assertFalse(self.sent()['allow_motion'])
+            self.guard_epoch(42)
+            self.fresh_tick()
+            self.assertTrue(self.sent()['allow_motion'])
+            self.assertEqual(self.node.reason, 'navigating')
+        handle.cancel_goal_async.assert_not_called()
+        self.assertEqual(self.node.client.send_goal_async.call_count, 1)
+
+    def test_goal_ends_when_inputs_stay_away(self):
+        self.start()
+        self.node.localization.update(Header(frame_id='map'))
+        self.node.tick()
+        self.node.blocked_since -= 121.
+        self.node.tick()
+        self.assertEqual((self.node.active, self.node.fault), (False, False))
+        self.fresh_tick()
+        self.assertFalse(self.node.active)
+
+    def test_stop_during_a_hold_ends_the_goal(self):
+        self.start()
+        self.node.localization.update(Header(frame_id='map'))
+        self.node.tick()
+        self.assertTrue(self.node.active)
+        self.node.on_guard(String(data=json.dumps(dict(
+            authority_state='DISARMED', command_mode='IDLE', authority_epoch=43))))
+        self.assertFalse(self.node.active)
+        self.guard_epoch(44)
+        self.fresh_tick()
+        self.assertFalse(self.node.active)
+
+    def test_localization_that_returns_elsewhere_never_drives(self):
+        for x, yaw, ok in ((.2, .1, True), (1., 0., False), (0., 3.1, False)):
+            self.start()
+            self.node.fault = False
+            self.place(0.)
+            self.register()
+            self.node.tick()
+            self.node.localization.update(Header(frame_id='map'))
+            self.node.tick()
+            self.place(x, yaw)
+            self.register()
+            self.node.odom_at -= 1.1  # the last cause is not the localization
+            self.node.tick()
+            self.node.odom_at += 1.1
+            self.node.tick()
+            self.assertEqual((self.node.active, self.node.fault), (ok, not ok), (x, yaw))
+            if not ok:
+                self.assertEqual(self.node.reason, 'localization_jumped')
+                self.node.cancel_service(None, Mock())
+            self.node.active = self.node.fault = False
+
     def test_lost_authority_is_never_retried(self):
         self.start()
         self.guard_epoch(43)
@@ -319,3 +478,108 @@ class BlockedGoal(GoalSafety):
         self.assertFalse(self.node.active)
         self.assertTrue(self.node.fault)
         self.assertIsNone(self.node.requested)
+
+
+class BackOff(BlockedGoal):
+    """A footprint touching an obstacle: back off first, then plan again under the same goal."""
+
+    def setUp(self):
+        super().setUp()
+        self.node.destroy_node()
+        self.node = GoalNavigator(parameter_overrides=[Parameter(k, value=v) for k, v in dict(
+            localization_health_timeout_s=1.25, blocked_wait_s=120., escape_half_x_m=.2357,
+            escape_half_y_m=.1757, min_turn_radius_m=.5).items()])
+        self.addCleanup(self.node.destroy_node)
+        self.node.count_publishers = Mock(return_value=1)
+        self.node.client.server_is_ready = Mock(return_value=True)
+        self.node.client.send_goal_async = Mock()
+        self.feed_live_transforms()
+        self.guard_epoch(42)
+
+    def costmap(self, blocked):
+        grid = OccupancyGrid()
+        grid.info.width = grid.info.height = 80
+        grid.info.resolution = .05
+        grid.info.origin.position.x = grid.info.origin.position.y = -2.
+        grid.data = [100 if blocked(-2+(c+.5)*.05) else 0 for _ in range(80) for c in range(80)]
+        self.node.on_grid(grid)
+
+    def stuck_twice(self):
+        self.start()
+        self.abort()
+        self.node.retry_at = 0.
+        self.fresh_tick()
+        self.node.pending, self.node.goal_handle = None, Mock()
+        self.abort()
+        self.node.retry_at = 0.
+        self.node.pub = Mock()
+        self.sends = self.node.client.send_goal_async.call_count
+
+    def tick_at(self, x):
+        self.register()
+        self.place(x)
+        self.node.tick()
+        return self.sent()
+
+    def test_backs_off_then_plans_again(self):
+        self.stuck_twice()
+        self.costmap(lambda x: x > .2)
+        state = self.tick_at(0.)
+        self.assertEqual((state['reason'], state['allow_motion']), ('backing_off', False))
+        self.assertEqual(state['escape'], [-.08, -0.])
+        self.assertEqual(self.tick_at(-.03)['escape'][0], -.08)
+        state = self.tick_at(-.16)
+        self.assertEqual((state['escape'], state['reason']), (None, 'waiting_for_clear_path'))
+        self.assertEqual(self.node.client.send_goal_async.call_count, self.sends)
+        self.node.retry_at = 0.
+        self.tick_at(-.16)
+        self.assertEqual(self.node.client.send_goal_async.call_count, self.sends+1)
+
+    def test_one_failure_or_open_floor_only_retries(self):
+        self.start()
+        self.abort()
+        self.costmap(lambda x: x > .2)
+        self.node.retry_at = 0.
+        self.node.pub = Mock()
+        self.assertIsNone(self.tick_at(0.)['escape'])
+        self.node.pending, self.node.goal_handle = None, Mock()
+        self.abort()
+        self.node.retry_at = 0.
+        self.costmap(lambda x: x > 1.)
+        self.assertIsNone(self.tick_at(0.)['escape'])
+        self.assertIsNotNone(self.node.pending)
+
+    def test_no_way_out_stays_put_and_says_so(self):
+        self.stuck_twice()
+        self.costmap(lambda x: abs(x) > .2)
+        state = self.tick_at(0.)
+        self.assertEqual((state['escape'], state['reason'], state['active']), (None, 'no_room_to_back_off', True))
+
+    def test_guard_hold_or_closing_gap_ends_it(self):
+        self.stuck_twice()
+        self.costmap(lambda x: x > .2)
+        self.tick_at(0.)
+        self.node.backing['moved_at'] -= 4.1
+        self.assertEqual(self.tick_at(0.)['reason'], 'no_room_to_back_off')
+        self.node.stuck, self.node.retry_at = 2, 0.
+        self.assertIsNotNone(self.tick_at(0.)['escape'])
+        self.costmap(lambda x: abs(x) > .2)
+        self.assertIsNone(self.tick_at(0.)['escape'])
+
+    def test_stop_loss_and_stale_costmap_never_move(self):
+        self.stuck_twice()
+        self.costmap(lambda x: x > .2)
+        self.node.grid_at -= 5.
+        self.assertIsNone(self.tick_at(0.)['escape'])
+        self.stuck_twice()
+        self.costmap(lambda x: x > .2)
+        self.assertIsNotNone(self.tick_at(0.)['escape'])
+        self.node.odom_at -= 2.
+        self.node.tick()
+        self.assertEqual((self.sent()['escape'], self.sent()['reason']), (None, 'waiting_for_inputs'))
+        self.stuck_twice()
+        self.costmap(lambda x: x > .2)
+        self.assertIsNotNone(self.tick_at(0.)['escape'])
+        self.guard_epoch(43)  # B, ESTOP or a mode change
+        self.node.tick()
+        self.assertEqual((self.sent()['escape'], self.sent()['active']), (None, False))

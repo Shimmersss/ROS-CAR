@@ -5,7 +5,7 @@
       <SmoothPath unsmoothed_path="{raw}" smoothed_path="{path}" smoother_id="ackermann_jerk"
                   check_for_collisions="true" max_smoothing_duration="0.35" server_timeout="600"/>
       <PipelineSequence name="ReplanInvalidPathAndFollow">
-        <RateController hz="1.0">
+        <RateController hz="2.0">
           <Fallback>
             <ReactiveSequence>
               <Inverter><GoalUpdated/></Inverter>

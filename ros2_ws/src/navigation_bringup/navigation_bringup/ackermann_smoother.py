@@ -14,7 +14,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
 
-from .ackermann_smoothing import FootprintGrid, smooth_path
+from .ackermann_smoothing import FootprintGrid, relax_end, smooth_path
 
 
 def yaw_of(q):
@@ -70,11 +70,13 @@ class AckermannSmoother(Node):
         if self.grid is not None and started-self.grid_at <= 2.5 and 0. <= age <= 2.5 and budget > 0.:
             poses = np.array([(p.pose.position.x, p.pose.position.y, yaw_of(p.pose.orientation))
                               for p in path.poses])
+            relaxed = relax_end(poses, self.grid, self.turn_radius)
             try:
-                output, sections = smooth_path(poses, self.grid, self.turn_radius, budget)
+                output, sections = smooth_path(relaxed, self.grid, self.turn_radius,
+                                               max(.05, budget-(time.monotonic()-started)))
             except np.linalg.LinAlgError:
-                sections = []
-            if sections:
+                output, sections = relaxed, []
+            if sections or relaxed is not poses:
                 path = Path(header=path.header)
                 for x, y, yaw in output:
                     pose = PoseStamped(header=path.header)

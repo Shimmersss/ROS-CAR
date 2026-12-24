@@ -1,3 +1,253 @@
+## 2026-12-24 跟拍视频分析（只分析，未改代码）
+
+- 三段 Osmo Action 5 Pro 视频的 720p 预览版在 `artifacts/nav-run-20261223/video-20261224/`（不入库，已与相机卡逐字节核对），原片只在相机卡里。
+- 按车的动作对时：相机时钟比车快约 6 分 40 秒（误差约 1 秒）。第三段对应录制 `nav-20261224-115142` 的第 42–245 秒；第二段结尾接上录制开头约 10 秒；第一段是录制前约 5 分钟的另一趟，没有车上数据。
+- 碰撞：第三段 111.8–113.4 秒，车把平放在地上的泡沫板推动并转了方向（以地砖对齐画面确认）。板倒在车旁后，`/scan` 左侧距离从 0.26 m 变为约 2–3 m，即雷达看不到它，guard 未停车。雷达离地约 25 cm、向下只看 7°，按此推算 10 cm 高的物体在约 1.2 m 以内看不到（推算，板厚未量）。
+- 第一段 95–98 秒，前轮压上地上的橙色电缆，随后有人把车搬开。电缆低于扫描的 5 cm 最低高度，本来就不会被当作障碍。
+- 上一条里“最近约 3 cm”的未建图物体是现场放的泡沫板（立着时雷达能看到，车停下、后退、绕开，画面中未见碰到）；约 6 cm 的一处是搭着衣服的椅子。
+- 来回挪在第一段也出现，73–95 秒约 20 秒，周围有空地，与规划造成的判断一致。
+
+## 2026-12-24 起步和终点来回挪（未部署）
+
+- 更正上一条分析：来回挪不只是换向点多。每段 8.7 cm 短于 MPPI 换向点容差 0.10 m，局部路线退化成一个点，车离换向点约 3 cm、朝向差约 37°，没有转向指令。
+- 改动：规划 `change_penalty` 0.15 → 5.0；`maneuver.py` 增加换向点原地转到位；`ackermann_smoothing.py` 去掉终点摆正车头的急弯。说明见 `docs/MID360导航接入.md`。
+- 过程中的问题：转到位逻辑最初在终点也生效，车在终点旁打转 15 秒，已限定离目标 0.5 m 以外。只改前两项时调头段最慢 99.7 秒，偏出终点 11 cm 后反复挪动；加上终点修正后为 55–62 秒。
+- 仿真（Webots，前进 0.50 / 倒车 0.30）：录下的障碍图上最终代码跑起步 4 次、调头 2 次、侧廊 2 次，全部到达；标准地图 9 个场景全部到达，用时 11.9–55.4 秒；均无碰撞。`room` 窄门新旧代码各 3 次都只到达 1 次，另有一次新代码用时 88 秒，未解决。
+- 验证：导航单测 161 项、ci_unit_tests、check_project、test_webots_navigation、test_demo_entrypoints；Humble 容器 estimate、ackermann_maneuvers、directional_clearance 4 种、navigation_gears 2 种、gears_rpp 3 种、mppi_yaw_overshoot、costmap_live_obstacles、navigation_bridges、obstacle_wait 4 种、nav_gamepad 通过。未在 Jetson 或实车运行。
+- `test_navigation_stack` 不稳定：全新容器中，新代码 5 次通过 3 次，关掉本次改动 3 次通过 2 次；失败多为请求超时或输入未就绪，另在复用的容器中见过 AMCL 收不到初始位姿。两边都会失败，未见与本次改动有关，原因未查清。
+- 终点坐标改为与目标完全一致（最后一行改动）之后，重跑了导航单测、ackermann_maneuvers、navigation_stack、ci_unit_tests 和 check_project；仿真和其余容器测试是在这之前跑的。
+- 复现起步问题用的地图在 `artifacts/field-rec-1224/rec.yaml`（原地图加录下的未建图障碍，不入库），用 `FIELD_MAP` 指定。
+- `scripts/field_sim/trial.py` 新增 `rock`、`uturn`、`side` 三个来自这次行驶的起点。
+
+## 2026-12-24 首次 0.50 m/s 实车行驶分析（只分析，未改代码）
+
+- 录制 `nav-20261224-115142`（254 秒，两端 SHA-256 一致，quick_check ok），本机在 `artifacts/nav-run-20261223/`。
+- 结果：6 段目标全部到达，误差 0.05–0.09 m；前进 62.1 m、倒车 3.3 m，任务内平均 0.28 m/s，最高 0.52 m/s。无 FAULT/ESTOP，无需人工恢复授权。定位修正单步最大 0.055 m，累计 0.01 m，未跑飞，因此自动恢复未触发。
+- 起步慢：第 1 段 51:50–52:04 在约 ±0.1 m 内来回挪，角速度约 0。首条规划在最初 0.35 m 内有 5 个换向点；控制器超时报 `Failed to make progress` 后重新规划才转出去。
+- 窄处顿挫：`Optimizer fail to compute path` 共 8 次，每次中止任务、停车约 0.4–1 秒再重试。guard 另有多次 0.05–0.16 秒的零速，主要在 53:25–53:27，障碍点位于检查边界（半宽 0.16 m）附近，判断反复切换。
+- 净空：按 0.34×0.22 m 车身计算，最近约 3 cm（地图系约 (-4.35,-3.55)、(-5.07,-1.70)、(2.9,0.15)），这几处物体都不在已存地图里。
+- 刹车：0.50 m/s 时指令归零，约 0.2 秒后开始明显减速，0.8 秒降到约 0.14 m/s，已走约 0.27 m；当时指令随后恢复，没有完整停下。推算停车约 0.3–0.35 m，而安全配置按 1.09 m 预留。单次数据，不能据此修改参数。
+- 录制启动时车已在导航，51:46–51:49 出现 5 次 Point-LIO 间隔 0.31–0.62 秒并短暂停车，时间上与录制启动重合，之后 4 分钟没有超过 0.25 秒的间隔。以后先开录制再授权。
+- 电池 10.58 → 10.47 V。
+
+## 2026-12-24 定位跑飞后自动恢复（已部署，故障恢复未实车验证）
+
+- 现象：车静止时网页报 `lio_pose_jump`。录制 `nav-20261224-110826` 显示轮速为零、IMU 平稳；11:10:22–24 雷达和 IMU 数据晚到或缺失，11:10:25 Point-LIO 输出跳变并锁存，之后自身位置漂到 z=0.73 m。推断为 CPU 卡顿导致，只能重启模块。
+- 原状态：故障期间 `/robot/state` 仍显示 ACTIVE、已定位，车不动，需用户手动定位。人工重定位还会先在坏掉的模块上白试约 25 秒。
+- 改动（`demo_motion/runtime_node.py`）：订阅 `/navigation/lio_state`，车停稳 2 秒后自动重启导航并从上次位置定位，成功后仍需用户授权。手动驾驶、建图、FAULT/ESTOP 时不动作；10 分钟最多 3 次，失败不重试。故障时人工重定位直接重启模块。开关 `DEMO_AUTO_RELOCALIZE`，Demo 默认开。网页补充中文提示。
+- 修正 test_demo_nav_follow_switch 默认场景的旧失败（`manual_publisher_conflict`）：测试没有设置 `NAV_MAP`，导航被当成建图。
+- 验证：本机 ci_unit_tests、check_project、test_demo_entrypoints、test_nav_console；Humble 容器 test_demo_nav_follow_switch（默认和 --map-actions，后者新增自动恢复场景）、test_demo_runtime_manager、test_nav_gamepad_runtime、test_nav_estimate_launch 通过。均为合成测试，定位进程为替身，未用真实 Point-LIO 或实车验证。
+- 部署：用户确认后，先停车撤权，替换 `ROSCAR-main-20261214` 的 `runtime_node.py`（源码与 install）和 `run_demo_runtime.sh`，重启 `roscar-robot.service`。备份 `~/ROSCAR-backups/auto-relocalize-20261224-114101`。启动后参数为 true、`/robot/state.auto_relocalize=true`，预热后从 11:41:46 起约 15 秒定位成功，保持 DISARMED。真实跑飞后的自动恢复尚未发生过。
+
+## 2026-12-24 监控台卡顿：低优先级订阅者丢包（已部署）
+
+- 现象：监控台的小车和雷达最长 10–20 秒才更新。Mac 服务约 2 ms 返回，SSH 控制通道正常，车内 `/tf` 延迟约 0.1 秒。
+- 原因：Foxglove 桥 nice 19、录制 nice 15，CPU 忙时来不及收包。桥的 UDP 接收缓冲堆到 7 MB，`/tf` 到网页时已旧约 10 秒；本机回环约 10 万包/秒、每秒丢约 1.9 万包，推断为可靠传输反复重发。先试 nice 5，无效。
+- 改动：`run_demo_runtime.sh` 的桥和 `record_navigation_run.sh` 的录制都改为普通优先级。只重启了桥和录制，未重启 `roscar-robot.service`；每次都先确认车静止、无任务。旧桥不响应 SIGTERM，用 SIGKILL 结束。旧脚本备份 `~/ROSCAR-backups/run_demo_runtime.sh.20261224`。
+- 结果：网页收到的 `/tf` 0.8 → 15.9 Hz、`/scan` 4.4 → 9.5 Hz；丢包约 1.9 万 → 750/秒，CPU 空闲 9% → 30%。导航 ready 占比（25 秒对照）：桥 nice 5 为 88.9%，nice 0 为 97.8%；录制也改后 30 秒为 93.4%。均为车静止时测得，行驶中未验证。
+- `nav-20261224-105500` 录制不完整（`/tf` 4.2 Hz、最长缺 8.9 秒），无行驶内容；新录制从 11:08 开始（`nav-20261224-110826`）。
+- 通过：`tests/test_demo_entrypoints.py` 7 项、脚本语法检查。
+
+## 2026-12-24 首次试跑前：录制中断与网页控制延迟
+
+- 录制 `nav-20261224-104538` 在 10:49:56 被 SIGABRT 终止，共 254 秒，数据完整（quick_check ok），没有行驶内容。终止时刻正在用脚本读取同一个 sqlite 文件，推断为数据库锁导致录制程序异常。录制期间不要读取正在写入的 db3，看状态用 `status` 或直接订阅话题。已重新开始录制。
+- 急停为重启前保留的锁存（`persisted_estop`），不是网页断线造成；断线只触发普通停车。用户已自行复位。
+- 车上未检测到手柄接收器，`/joy` 无数据。
+- 用户关闭了车端 Wi-Fi 省电（重启后恢复）。ping 平均 15–18 → 13–14 ms，最高仍为 81–115 ms，尖峰没有改善。网页虚拟摇杆 160 ms 无输入即停车，仍可能中断。
+
+## 2026-12-24 提速与转弯改动装车（未实车行驶）
+
+- 按用户“直接上 0.50”的决定，把 `deploy-nav-050.tgz`（sha256 abd60bf8…）装到 `ROSCAR-main-20261214` 并重启 `roscar-robot.service`。安装前 guard 为 ESTOP，车空闲。
+- 核对：预期外的差异只有 `relative_motion.yaml` 一行注释；车端 `cloud_map_recorder.py`、`mapping_resume.py` 仍为旧版，未动。被替换的文件没有车端独有改动。
+- 车上读回：前进 0.50、倒车 0.30、角速度 0.50，guard 上限 0.52、反应 1.35 s，路径检查开启，规划半宽 0.16 m，等待服务 20 s。启动后导航已预热，未定位，急停锁存保留，未授权。
+- 备份 `~/ROSCAR-backups/nav-050-20261224-104111`；回退 `bash ~/deploy-nav-050-20261224/car.sh rollback <备份目录>`。
+- 以上只证明程序和参数已装上，制动、转弯和 Jetson 上的规划耗时待实车行驶确认。
+
+## 2026-12-24 转弯限速放开，规划轮廓收窄（未部署）
+
+- 用户反馈转弯太保守。原因：限速预判量的是车头正前方的净空，且把半个车宽算了两次，车头朝向墙或人就降到 0.10 m/s。
+- 改动：预判改看规划弧线上的净空，实际指令再按当前舵角核对能否停下（`mppi.py`、`speed_profile.py`、`velocity_adapter.py`）；侧向加速度上限 0.16 → 0.25 m/s²。motion_guard 未改。
+- 约 0.6 m 宽的门口（`room`）新旧代码都卡住。原因是 Nav2 轮廓比 guard 检查的车身每侧多 4 cm。`navigation.launch.py` 新增 `path_clearance`，由 `NAV_PATH_CLEARANCE` 传入，开启时轮廓收窄 2 cm。改后跑一趟到达，但换向 9 次，仍慢。
+- `nav2.yaml` 的 `wait_for_service_timeout` 1 → 20 秒：启动慢时 bt_navigator 会永久放弃，每个目标都被拒。
+- 仿真对比见 `docs/MID360导航接入.md`“动态速度与换向”。最终代码九个场景各一趟，均到达、无接触。
+- 通过：navigation_bringup 与 motion_guard 共 189 项、ci_unit_tests、结构检查；运行时测试 启动参数（新增轮廓检查）、MPPI 两档、RPP、横摆上限、贴墙、绕行、等障、数据中断、阿克曼、方向检查四种、导航栈、代价地图、手动接管、换挡两种、导航手柄、扫描恢复、运行时管理、切换 `--map-actions`、`test_demo_entrypoints`。
+- 部署包重建：仍是 13 个文件，另在车端 `scripts/run_demo_module.sh` 加一行 `path_clearance`，保留该文件其余内容。断网容器演练通过：已授权时拒绝、失败自动还原、安装、手动回退，还原后哈希一致。systemctl 与 guard 状态为模拟，车端尚未安装。
+
+## 2026-12-24 仿真网页改三维，更正堵路场景（未部署）
+
+- 用户反馈网页太抽象。`page.html` 改为 WebGL 三维画面，无外部依赖：真实车模（车轮转动和舵角按车速、角速度推算）、按地图立起的墙、人形行人、影子、规划路径和雷达点，俯视图留作小地图。`web3d.py` 在启动时由车模、地图和点云生成网格。墙和地面颜色为示意。
+- 更正：原 `closed` 场景两人之间留了约 1 m，车从中间穿过，没有测到堵死，改名 `gap`。新 `closed` 用四人堵死走廊。
+- 结果（前进 0.50、倒车 0.30、最大转向 0.84）：堵死两趟 28.2、28.9 秒，停车等待，人离开后 1.8、1.2 秒自己起步；突然有人两趟 30.7、30.2 秒；绕过站立的人 18.6 秒。均到达、无接触。
+- 未解释：绕人场景有一趟目标没有被导航接收，车原地 30 秒未动。连发 60 个目标、停车重新授权再发 31 次均未复现。桥接已加目标投递记录。
+- 仅本机仿真，没有改车端程序和部署包。
+
+## 2026-12-23 动态速度、倒车提速与换向横跳修正（未部署）
+
+- 用户反馈：倒车慢、被挡后规划慢、反复横跳，要求接上动态速度。先在仿真场地量，再改。
+- 动态限速原已接好，被 0.18 m/s 上限压住。仿真上限改为前进 0.50、倒车 0.30 m/s，停车模型改用 12-17 实测余移（反应 1.35 s、减速 0.30 m/s²）。
+- 横跳原因：规划只要换向 1 次，执行时换了 3–7 次。换向点附近局部路径只剩一点，适配器给零；MPPI 低速时正反样本相消，指令在 ±0.02 m/s 间翻转；guard 每次换向固定等约 2.8 秒。
+- 改动：新增 `navigation_bringup/maneuver.py`（倒车段和急转沿规划弧线走）；guard 在路径检查下按车轮实测停住结束换向等待；限速预判改用 guard 的停车距离；失败后清实时障碍并 0.4 秒重试；路径检查 2 Hz；进展判定 5 秒；舵角按车速放开。参数、原因和对比表见 `docs/MID360导航接入.md`“动态速度与换向”。
+- 发现幽灵障碍：1° 扫描在 5 m 外漏扫 5 cm 格子，人离开后残留，目标落在其中时每次规划耗满 2 秒并失败。
+- 仿真结果：直行 13 m 96 → 32 秒，掉头 68–83 → 18–20 秒，突然有人 66 → 31 秒。最终代码 13 趟均到达、无接触。
+- 仿真工具：可并行两套，新增 long、stepin、closed 场景和换向、站立指标；去掉 FIELD_BEFORE；滑行距离改按实测。
+- 通过：navigation_bringup 144 项、motion_guard 23 项、ci_unit_tests、结构检查；运行时测试 guard 方向检查四种、手动接管、等障、绕行、贴墙、阿克曼、MPPI 两档、RPP、横摆上限、导航栈、代价地图、换挡两种、导航手柄、扫描恢复、运行时管理、切换 `--map-actions`。
+- 未解释：数据中断测试 5 次中 1 次在 60 秒内未到终点（停在 x=3.93，状态正常），同样负载下重跑未复现，走的是 RPP。横摆上限测试在整机卡顿时出现过一次 0.519（上限 0.5）。
+- 部署包（车未开机，尚未安装）：`artifacts/deploy-nav-050/`，用户决定直接用前进 0.50、倒车 0.30 m/s。`car.sh check|install|verify|rollback`：核对车端差异、要求未授权、备份、替换 13 个文件（src 与 install）、由现有私有安全配置生成 `safety_nav_050_20261223.yaml`、改 robot.env 三项（两个速度、安全配置路径）并重启；中途失败自动还原。不清急停、不授权。
+- 底盘驱动把角速度硬限在 0.50 rad/s，因此 guard 上限取 0.84（指令 0.50），不用 0.85。仿真默认值同步改为 0.84，12-24 用 0.84 重跑了有阻挡的场景。
+- 断网容器中用旧版代码演练：已授权时拒绝、服务起不来自动还原、安装、手动回退，还原后文件和 robot.env 哈希一致。systemctl 与 guard 状态为模拟，不代表车端安装成功。
+- 附带变化：车端已开手柄高速档，导航加载时手柄不再被限在 0.20 m/s，高速档可到前进 0.50、倒车 0.30 m/s。
+
+## 2026-12-23 文档同步当前导航路线
+
+- README 新增“导航技术路线”，状态更新到 12-23。同步 MID360 导航接入、交接文档、整车操作、实机调试计划、架构、路线图、导航与自动绕障说明和 navigation_bringup 包说明。
+- 改掉的过时内容：MPPI 只做过零速待机、制动未确认会阻止授权、手柄断流修复未部署、导航只走前进路线、雷达离地 8.6 cm，以及 README 和 AGENTS 中 ROSCAR-current 的旧指向。
+- 车端数值取自已有部署记录，本次没有连车核对，没有改代码。雷达地面可见起点约 2 m 为几何推算。
+
+## 2026-12-23 仿真场地与脱困触发修正（未部署）
+
+- 新增 `scripts/run_field_sim.sh` 与 `scripts/field_sim/`：由当前拼接地图和点云生成 Webots 场地（26.9×13.9 m），容器内运行车端导航程序。用法和不含项见 `docs/MID360导航接入.md`。
+- 可信度核对：扫描与地图投影误差中位数 1.8 cm。掉头到朝向目标，录包约 53 s，仿真（新版）55、53、42 s。
+- 仿真发现脱困的缺陷：轮廓离墙 3.75–6.25 cm 时规划失败，但未到触发线，车一直不动。`escape.py` 的触发线与脱困线统一为 1.25 格。修正后贴墙场景 2 次均到达，用时 34、32 s。
+- 旧行为（`FIELD_BEFORE=1`）对比：掉头一次 48 s，一次 75 s 内未完成；连同贴墙一趟，Failed to make progress 合计 19 次。贴墙一次 46 s 到达，未复现实车的长时间卡住。样本少，10 s 判定的收益仍须实车确认。
+- 仿真中修正的失真：雷达安装转角漏算；虚拟机校时回拨；扫描与坐标同时到达时 Nav2 坐标更新停住（改用录包延迟和车端 UDP 配置后未再出现，根因未逐一隔离）。
+- 启动时出现过一次 guard 未发现 /chassis/cmd_vel 发布者、一次运行测试报 /cmd_vel 发布者缺失，重启或重跑后正常，原因未查明。仿真启动已改为依次进行。
+- 通过：navigation_bringup 138 项（容器），`--wall` 单独重跑 2 次，ci_unit_tests，结构检查，场地测试 4 项。均非实车验证。
+
+## 2026-12-23 贴墙脱困与掉头进展判定（未部署）
+
+- 新增 `navigation_bringup/escape.py`；`goal_navigator` 在同一位置连续两次失败且轮廓贴障碍时慢速退开，`velocity_adapter` 只在目标有效、已授权、状态新鲜时发出，限 0.08 m/s；控制台显示原因。
+- MPPI 进展判定由 4 s 改为 10 s。录包显示 18:24:12、18:24:21 两次都在车刚起步时被 4 s 判定打断。10 s 能否完全避免，须实车确认；把转角计入进展对录包几乎无改善，未采用。
+- 录包回放：366 帧代价地图中只有 18:21:14–18:23:02 的 71 帧判为贴障碍，方案为倒车 0.075–0.10 m。
+- 仿真（真实 Nav2，断网 Humble 容器，guard 用路径检查）：`test_obstacle_wait_navigation_runtime.py --wall` 关闭脱困时规划失败 28 次、车不动；开启后退 0.10 m 并到达目标。guard 用整块区域检查时倒车被拦，车保持停止。
+- 通过：navigation_bringup 137 项单测、ci_unit_tests、控制台与入口 25 项、启动参数、等障/绕行/数据中断、阿克曼、路径检查、MPPI 两档与 RPP、横摆上限、导航栈、桥接、代价地图、运行时管理、导航手柄、换挡、切换 `--map-actions`。换挡 `--hold` 并行时失败一次，单独 5 次均通过。
+- 切换默认场景仍失败（manual_publisher_conflict），改动前代码结果相同，为已记录的旧问题。
+- 部署时替换：navigation_bringup 的 escape.py（新文件）、goal_navigator.py、velocity_adapter.py、mppi.py、launch/navigation.launch.py。
+
+## 2026-12-23 实车录包 nav-20261223-181726 分析
+
+- 录包 18:17:33–18:26:54，已拷至 `artifacts/nav-run-20261223/`，SHA-256 与车端一致。两个目标到达，第三个 (7.36,-2.88) 剩 3.7 m 时用户在网页点了急停，非故障。
+- 18:19:51 定位数据晚到，保留授权和目标，约 1 s 后自动继续并到达：自动恢复首次实车生效。
+- 10 次 Failed to make progress：MPPI 配置为 4 s 内净位移 0.06 m（`mppi.py`），换向等待常占其中 37–62%，掉头挪车被误判并反复重规划。
+- (-7.6,-1.2) 停约 100 s：走廊中有地图外物体，车从物体与墙之间穿行，停下时规划轮廓一角压到墙的一格。18:22:40 前物体已离开，仍持续报 Starting point in lethal space。18:23:02–18:23:04 位姿移动约 0.17 m 而速度指令为零、轮速几乎为零，判断为被人挪动后才恢复，不是自动脱困。
+- (2.3,-0.25)：地图外物体出现在车头左前约 0.3 m，车停下后倒车绕行成功。
+
+## 2026-12-23 普通故障停车后自动继续
+
+- 现场：17:48 起实车导航，到达 (-4.75,-2.98) 和 (-10.20,-0.38) 两个目标，前往 (7.22,-3.02) 途中三次“找不到路”。17:52:29 第三次规划用时约 2.07 秒，速度适配器的首次规划等待上限为 2 秒，超时后发出无效时间戳，guard 锁存 request_timestamp。当时车静止。
+- 规划失败原因：用故障后取回的代价地图离线重放，16 条全部成功，最慢 0.023 秒，规划表 20/10/5 m 无差别，不是提速改动造成。在车前约 0.9 m 放直径 0.5 m 障碍时 8 条全部失败，放在更远两处均可绕行。推断当时近处有人或物，没有录包，不能确定。
+- 内核日志：手柄 USB 17:44:35 断开，到 17:54 取日志时没有重连记录。这趟行驶期间手柄很可能不在线，此前“手柄 17:20 后没再断过”的说法不对。断开原因未查明。
+- 用户要求锁车后能及时自动恢复。guard 新增 auto_resume（Demo 用 DEMO_AUTO_RESUME，默认 true）：指令、雷达、轮速、TF 或发布者短暂缺失时输出零速、保留授权，恢复后继续，原因写入 /control/state.holding。急停、B、模式切换、第二个 /cmd_vel 发布者、配置错误、来源自报故障（零时间戳）不变。
+- 导航：blocked_wait_s 大于 0 时，输入缺失不再取消目标，报 waiting_for_inputs 并停车，120 秒无进展放弃。恢复位置与停车前相差超过 0.5 m 或 0.5 rad 时报 localization_jumped 并停。速度适配器 hold_on_gap 用新鲜零速代替无效时间戳。
+- 手柄：断流先输出零，1 秒内恢复且仍按住 LB 直接继续，1–5 秒需油门回空挡，超过 5 秒撤权。读取进程崩溃后的自动重启仍未做。
+- 验证（Humble 容器，非实车）：navigation_bringup 106 项、纯 Python CI 通过。真实 Nav2 合成车行驶中分别中断雷达、定位和车轮数据 3 秒以上，均停车，恢复后 0.7 秒续行，同一目标和授权到达。绕障、等人、方向保护五种组合、MPPI、角速度、阿克曼、手柄、调度、模式切换、启动参数回归通过。test_navigation_bridges 并行时失败一次（目标数据过期），单独重跑通过。
+- test_navigation_gears_runtime 在旧代码上同样失败：手柄消息缺时间戳，补上后仍受虚拟机校时影响，改用稳定时钟后 6 次全过，Demo 设置（--hold）1 次通过。test_navigation_stack 与 test_costmap_live_obstacles 也通过。
+- 更正：17:48–17:52 的行驶没有录包，录制在 17:43 被停止。已有三段录包均无自动导航行驶（最多为手柄试动约 0.1 m）。文字日志显示 8 次 Failed to make progress，其中 3 次在 (-6.3,-0.8)、至少 4 次在 (-9.5,-0.8) 附近，原因不明。
+- 部署：经用户授权，18:16 替换 motion_guard、navigation_bringup、gamepad_teleop 共 8 个文件（src 与 install）和 scripts/run_demo_guard.sh，SHA-256 一致，备份 ~/ROSCAR-backups/auto-resume-20261223。18:16:47 重启，18:17:17 导航预热完成，guard auto_resume、适配器 hold_on_gap 为 true，IDLE/DISARMED。18:17:26 开始录制 nav-20261223-181726（30 分钟），已确认文件增长。此时车上没有识别到手柄。自动恢复尚未实车验证。
+- 数据：今天三段录包和日志存于本机 artifacts/car-data-20261223、artifacts/nav-flicker-20261223，录包 SHA-256 与车端一致。
+
+## 2026-12-23 网页车位闪烁
+
+- 现象：定位成功后网页车位反复消失。停录制后 30 秒内仍消失 3 次，当时导航 ready、LIO ok，只有 /tf 到网页超过 1.2 秒的显示时限。车端 ready 本身要求定位 TF 不超过 0.5 秒，因此不是定位丢失。/tf 迟到的底层原因未查明，录包中 /tf 也只收到约 2 Hz、延迟中位约 10 秒，而同进程的 /navigation/lio_odom 约 9.5 Hz（录制进程优先级低，数值含其自身延迟）。
+- 改动（仅 Mac 网页）：车端 ready 新鲜时保留最后车位，最长 6 秒，超过 1.2 秒在坐标旁显示延迟秒数；车端未就绪或状态过期仍按 1.2 秒隐藏。重定位结束时清掉旧 TF，不把旧位置当成结果。
+- 另有真实的 ready 闪断：录包 244 秒内 8 段，都在 17:39:47–17:41:06，与在车端启动 ROS 查询工具的时间接近；之后 155 秒没有。重启网页后约 2 秒也出现一次。推断是新节点或新连接接入时 CPU 和通信突增，具体哪项输入超时没有直接记录。行驶中出现会停车，尚未处理。
+- 验证：test_nav_console 18 项通过。实车静止连续采样 45 秒，除重连后的那一次外未消失。
+
+## 2026-12-23 导航开机预热、定位复用已加载模块、规划器启动提速
+
+- 起因：每次定位都会重启导航模块，规划器 configure 在车端要 40–60 秒。用户要求像预热一样提前加载。
+- 规划器：耗时来自 Smac Hybrid 启动时计算的距离表（lookup_table_size 20 m）。用车端实际启动参数和拼接地图在 Humble 容器中对比 20/10/5 m，configure 为 4.0/1.1/0.4 秒。26 条路线（含往返 (7.15, −3.50)）全部成功，平均长度 11.37/11.38/11.40 m，最长规划时间 15/25/23 ms。改用 5 m。车端耗时按比例估计约 6 秒，未实测。
+- 复用：模块在运行、非建图、所载地图文件与当前所选一致时，重定位只发布新位置并重新核对，不重启。失败原因属于重启可解决的几类时，自动重启再试一次，两次合计不超过 170 秒。核对标准不变。
+- 预热：DEMO_NAV_PRELOAD 默认 true。开机完成后切到雷达 guard 并加载导航，保持 IDLE/DISARMED、未定位，可被任何请求打断。代价是空闲时 CPU 和耗电增加，手动驾驶从开机起就使用导航的速度上限（本机私有配置为 0.2 m/s，相机 guard 下为 0.5 m/s）。显式 IDLE 或跟随卸载后不再自动预热。
+- 换地图仍要求先退出模块：曾尝试在预热状态下允许换图，但网页会继续显示旧图，点选的位置可能对错地图，已撤回。
+- 验证：test_demo_nav_follow_switch --map-actions 新增复用、失败重启一次、不可解决原因不重启、地图变更重启、预热不授权、预热被手柄接管打断。test_nav_gamepad_runtime、test_demo_runtime_manager、test_nav_estimate_launch、test_costmap_live_obstacles、test_mppi_yaw_overshoot、test_obstacle_wait_navigation_runtime 两种场景、test_demo_entrypoints 和 ci_unit_tests 通过。定位程序在这些测试中由替身代替，真实点云配准复用只核对了代码。
+- 部署：12-23 17:37 经用户授权替换 runtime_node.py、switching.py、nav2.yaml、global_relocalize.py（src 与 install）和 scripts/run_demo_runtime.sh，旧文件在车端 ~/ROSCAR-backups/nav-preload-20261223/，重启 roscar-robot。实测规划器 configure 8.8 秒（此前 58–60 秒），重启后约 48 秒导航全部激活，保持 IDLE/DISARMED、未定位。17:39:22 网页位姿定位直接复用已加载模块，7 秒成功，未重启导航。
+
+## 2026-12-23 手柄 USB 断开与导航启动等待
+
+- 17:15:28 手柄 USB 接收器断开，gamepad 输入容器在 SDL 内段错误（joy::Joy::eventThread → strdup(NULL)）退出，不会自动重启，手柄失效。用户重插后，17:19:55 经授权重启 roscar-robot，17:20:21 起约 55 秒内 /joy 47 Hz、最大间隔 28 ms，LB+START 接管成功。17:19:31、17:20:17 又各断开一次，17:20:26 重连后到 17:23 未再断开，断开原因未定。掉线后自动恢复尚未实现。
+- 17:21:18 网页位姿定位没有再误判静止，79 秒后因 navigation_not_ready 失败。规划器 configure 用了 60.3 秒，导航在放弃后约 2.3 秒就绪。历次 configure 为 40–60 秒，原来的 45 秒等待余量不足。录制进程当时约占 0.37 个核心，已停止。
+- 改动：等待导航就绪由 45 秒改为 75 秒，定位程序总时限由 100 秒改为 125 秒，仍在控制台 180 秒之内。ci_unit_tests 通过。
+- 部署：经用户授权只替换车端 global_relocalize.py（src 与 install），未重启服务，每次定位会重新加载它。旧文件在 ~/ROSCAR-backups/nav-ready-wait-20261223/。车端 runtime_node.py 的总时限仍是 100 秒，尚未替换。
+
+## 2026-12-23 定位不再把消息晚到当成车动了
+
+- 现象：17:07:30 网页指定位置后定位开始，31 秒后以 stationary_disarmed_required 取消。录包显示期间 /odom 速度一直为 0，guard 一直 DISARMED/IDLE。
+- 原因：run_localization 每 0.05 秒要求轮速 0.3 秒内、guard 状态 0.5 秒内有新消息，单次不满足就取消。导航启动时 CPU 很忙，录包中 /odom 最长间隔 1.7 秒（录制进程 Nice 15，自身也可能延迟；取消瞬间具体是哪条超时没有直接记录）。
+- 改动：按用户意见去掉定位过程中的消息时效门限，只在真的动了（轮速消息显示运动，或轮式里程计位置偏移超过 5 cm）或授权状态改变时取消。消息长期中断由定位程序处理，它确认位姿时仍要求雷达、里程计、guard 和导航状态都是新的，超时即失败。开始定位前的静止确认不变。global_relocalize 搜索完成后的一次性检查改为最多等 3 秒新消息，位移检查不变。
+- 验证：新增策略单测；test_demo_nav_follow_switch --map-actions 增加两例，轮速中断 1.7 秒时定位继续并成功（同一时刻旧条件不成立），轮子转动时立即取消。test_nav_gamepad_runtime、test_demo_runtime_manager、navigation_bringup 单测和 ci_unit_tests 通过。均为合成 ROS。
+- 部署：12-23 17:14 经用户授权，车端停着、未授权时替换 runtime.py、runtime_node.py、global_relocalize.py（src 与 install 各一份），旧文件备份在车端 ~/ROSCAR-backups/relocalize-stale-20261223/，重启 roscar-robot。重启后 IDLE/DISARMED，手柄有数据，录制未中断，电压 11.67 V。修复后的定位尚未在实车上跑过。
+- 录制中断：17:09:01 录制进程以 database is locked 退出，因为排查时用 SQLite 直接读取了正在写入的录包。17:05:33 到约 17:08:59 的数据保留（约 17 MB）。随后重新开始录制，脚本注明须先停止再读取。
+- test_mid360_relocalization 在本次容器中未能运行（small_gicp 未在其中构建），该测试不覆盖本次改动。
+
+## 2026-12-23 导航转向指令为轮速超调留余量
+
+- 问题：12-22 返程右转时轮速反馈 v=0.167、yaw=-0.521，超过 guard 上限 0.5 并锁存。先前“把上限降到 0.42”的建议无效：导航指令已受 0.5 m 转弯半径约束，0.18 m/s 时最多 0.36 rad/s。超出来自实际转弯比指令急，那次折算半径约 0.32 m，超调至少 1.45 倍。当时没有录包，指令值未直接测得。
+- 数据：重算 12-17 的 5 份实车录包。稳态右转的曲率中位数比指令大 10–16%，p95 约 3.2 /m（半径 0.31 m），左转基本准确。指令曲率不超过约 2 /m 时，轮速与最近 1 秒最大指令之比 p99 为 1.24，最大 1.68（1926 个样本，手动驾驶）。
+- 改动：MPPI wz_max 和速度适配器的角速度上限取 guard 上限的 1/1.68（0.5 → 0.298 rad/s）。适配器等比缩小线速度，最急弯保持 0.5 m 半径，速度由 0.18 降到约 0.149 m/s。guard 上限不变。路线停车检查的最大曲率由 1/0.35 收紧为 1/0.30，此前会把实测的 0.32 m 急弯按 0.35 m 估算，扫过区域偏小。
+- 验证：新增单元测试与 tests/test_mppi_yaw_overshoot.py（真实 Humble MPPI、右转直角弯、按 1.68 倍超调）。新限制 5 次均到达，轮速最高 0.437，耗时与旧限制相同（约 15 s）。旧限制在该仿真中也没有越线，因此仿真只证明能正常转弯，没有复现实车故障。仿真中两种限制都会切弯约 0.35 m（空代价地图）。
+- 回归：MPPI 两档、方向保护、启动参数和 ci_unit_tests 通过。test_obstacle_wait_navigation_runtime 曾连续失败 4 次，guard 失去授权，故障原因没有抓到；重启容器后两种场景共 12 次全部通过。该测试不走这次改动的代码，按未查明的偶发失败记录。
+- 部署：12-23 16:59 经用户授权，车端空闲、静止时替换 mppi.py、navigation.launch.py、safety.py（src 与 install 各一份），旧文件备份在车端 ~/ROSCAR-backups/yaw-limit-20261223/，重启 roscar-robot。用车端安装包和私有安全配置计算，guard 上限 0.5、指令上限 0.298、停车检查半径 0.30 m，启动文件可加载。重启后 IDLE，电压 11.93 V，未检测到手柄。
+- 未实车行驶验证，导航模块重启后尚未加载。
+
+## 2026-12-22 导航录包脚本
+
+- 新增 scripts/record_navigation_run.sh（start [分钟] / stop / status）：只订阅，最低优先级，默认 30 分钟、最长 60 分钟自动停止，剩余不足 5 GB 时拒绝，用 SIGINT 正常关闭数据包。录控制、速度、里程计、扫描、TF、路径、代价地图、行为树和日志，不录原始点云。
+- 车端脚本与数据放在 ~/ROSCAR-recordings/，没有改运行目录或服务。静止试录 16.6 s：3.9 MB、3808 条，ros2 bag info 正常。行驶中的录制尚未验证。
+
+## 2026-12-22 障碍高度修复后的实车导航
+
+- 由用户操作，日志事后读取，没有录包。13:21 从上次位置自动定位成功（60 s）；车挪动后，网页指定位姿一次失败（registration_not_confirmed）、一次成功（95 s）。
+- 13:26:46 从 (3.57, 0.06) 出发，13:28:11 到达 (-5.01, -3.08)，约 85 s，途中两次重试。经过了上次卡死的位置。13:29 回读，全局代价地图里静态图以外的障碍为 807 格，修复前为 0。
+- 13:28:29 返程目标 (6.00, -0.02)，13:28:48 guard 锁存 wheel_feedback_outside_clearance_model：轮速反馈 v=0.167 m/s、yaw=-0.521 rad/s，上限 0.5。MPPI 的 wz_max 同为 0.5，guard 对线速度反馈留了余量，对角速度没有。尚未修改。
+- 日志与代价地图快照存本机 artifacts/nav-stuck-20261222/（不入 Git）。
+
+## 2026-12-22 全局代价地图看不到实时障碍，导航贴障碍卡死
+
+- 现场：定位、授权、导航均成功，车从 (3.82, 0.02) 行驶到 (-2.14, -0.52) 后停住。guard 为 ARMED_MANUAL/clear，没有拦车。MPPI 连续报 Optimizer fail to compute path，每约 1.2 s 重试，120 s 后 goal_failed:path_blocked。车左侧 0.25–0.4 m 有地图上没有的实物，边缘点跳到 0.16–0.25 m，碰到 Nav2 车身轮廓（半宽 0.176 m），所有候选轨迹都判为碰撞。
+- 根因：nav2.yaml 的障碍层没有配置高度上下限，Nav2 默认都是 0，只接受 z 恰好为 0 的点。车端实测 map->odom 的 z=0.067 m 且有小倾角，雷达点变换到 map 后全部被丢弃。车端参数回读为 0/0；全局代价地图里静态图以外的障碍为 0 格。规划器因此一直不知道地图外的障碍，不会提前绕开。局部代价地图在 odom 系，z=0，不受影响。
+- 改动：nav2.yaml 两个代价地图的障碍层和 scan 源显式设高度 -2～2 m。雷达点此前已按离地高度切片，不会引入地面。
+- 验证：新增 tests/test_costmap_live_obstacles.py，用真实 planner_server 和车端记录的 TF：默认配置标记 0 格（复现），新配置 200 格，障碍离开后清零。断网容器中 navigation_bringup 92 项、launch 参数、绕行与等待、阿克曼换向、方向保护两种配置通过。
+- 部署：用户授权后，13:18 替换车端 nav2.yaml（源码与 install 两处，sha256 5fffb9be）并重启 roscar-robot.service，旧文件在车端 ~/ROSCAR-backups/costmap-height-20261222/。重启后 IDLE/DISARMED，输出为零，地图选择与上次位置保留。没有启动导航模块，全局代价地图实车标记障碍与绕行尚未验证。电压 10.25 V。
+
+## 2026-12-22 控制通道断线后不重连、显示旧地图
+
+- 现场：车断电充电后重新开机，网页显示旧图，定位不可用。车端选择仍为 indoor_outdoor_both_doors_edited。原因在 Mac 控制台：SSH 控制通道随车断电退出，只启动一次、不重连；没有车端选择时退回 Mac 默认的 map_20261211_181052_final。
+- 改动（仅 Mac 端 link.py、server.py、app.js）：控制通道每 3 秒自动重连；新连接收到首个 ticket 前拒绝发送，避免指令滞留后延迟执行；记住最后的车端选择，未知时不显示地图；启动时车未开机则连上后自动补取车端地图；提示定位不用先开导航。不自动恢复手动接管。
+- 验证：tests/test_nav_console.py 17 项（新增重连与地图回退两项）、ci_unit_tests、git diff --check 通过。真实车端待机未授权时，中断 Mac 侧 SSH 后约 5–6 秒恢复，期间地图保持拼接图，车端只有一个 relay。没有改车端文件、重启车端服务或运动。
+
+## 2026-12-22 记住上次位置，未定位时不授权导航
+
+- 现场：重启后用户未定位直接按 LB+Y。导航模块刚开始加载，负载约 13.7，授权成功后 guard 锁存 request_timestamp，导航同时为 ready=false。速度适配器在授权后没有记录无效请求，推断是请求延迟超过 0.5 s，没有直接测得延迟。runtime 开机时 localization_required=false，允许了这次授权。
+- 改动：已配置地图时，开机和导航模块卸载后 localization_required=true。goal_navigator 在 runtime 确认定位、各输入新鲜时，把位姿写入 ~/.local/state/roscar/last_pose.json（移动 5 cm 或转 2° 才写，附地图文件标识）。未定位时申请 NAVIGATION：有该位置就后台重定位，不授权，成功后再次申请才授权；没有则返回 relocalization_required 并播报。未定位时轮速累计移动 0.3 m、或配准不确认即删除该位置。guard 处于 FAULT/ESTOP 时重定位直接返回 guard_reset_required。跟随后可以直接重定位，会先停车并卸载相机模块。
+- 一并修复：全局重定位的 worker 一直用 robot.env 的 NAV_MAP，没有使用网页选择的地图。车端当前 NAV_MAP 是 map_20261211_181052_final，所选为 indoor_outdoor_both_doors_edited，已在车上核实。此前走廊全局搜索失败的结论受此影响，不能单独归因于走廊相似。
+- 验证：断网 Humble 容器：test_demo_nav_follow_switch --map-actions（新增：无位置拒绝、上次位置不确认后删除、确认后仍不授权、再次申请才授权、移动后忘记）、test_demo_runtime_manager、test_demo_gamepad_runtime、test_nav_estimate_launch、nav_console_ros_check，以及 navigation_bringup 102 项、demo_motion 36 项、roscar_api 13 项通过；本机 ci_unit_tests 通过。均为合成测试。
+- 部署：用户确认后，在车静止、guard FAULT/IDLE 时停服务，替换 runtime_node.py（sha256 前缀 7f3c8f06）、switching.py（892aad31）、goal_navigator.py（c4809d24）、navigation.launch.py（7488b39f）、phases.py（49cdf262）的源码与 install，新增 last_pose.py（c1580eb4）。旧文件备份在 ~/ROSCAR-backups/last-pose-20261222/，新增文件列在其中的 NEW_FILES。重启后服务与 camera guard active，localization_required=true、last_pose=false，解析到的地图为 indoor_outdoor_both_doors_edited，/cmd_vel 单一发布者且输出为零。核对时用户已用手柄接管（ROS_CONTROL）。首次手动定位、位置记录和自动定位尚未实车验证。
+- 边界：断电或手推抬动时轮速无记录，无法察觉车被搬动，只能靠配准和 1.0 m、20° 容差。相似走廊仍可能误配，授权前须看地图核对。
+
+## 2026-12-22 导航停车保护改为检查实际路线
+
+- 现场：窄通道内网页发目标后车不动。Nav2 有路径和速度请求，约 0.03–0.09 m/s，guard 最终输出全为零，原因交替为 requested_direction_blocked、stationary_near_obstacle。原方向保护按配置最高车速和最大转向取矩形，0.20 m/s 时要求前 0.69 m、两侧各 0.51 m；通道内两侧回波离车中心最近约 0.4 m。上限降到 0.10 m/s 时 151 帧仍全部被拦，因此上午的降速配置不能解决窄通道。
+- 10:46:50 另有一次 localization_tf_stale，速度适配器发零时间戳，guard 锁存 request_timestamp。当时负载约 14，正逢本机启动只读采样，采样可能加重了负载。导航时不再运行这类采样。
+- 改动：motion_guard 新增 path_clearance（默认 false，需方向保护和后轴位置），检查车身沿当前请求、轮速反馈、最近 0.5 s 已发指令及转向过渡各弧线到停下为止扫过的区域，四周加 margin_m。扫描、轮速、时效、换向等待、授权与急停逻辑不变。NAV_PATH_CLEARANCE 经 run_demo_guard.sh 传入，仅 lidar profile 生效。
+- 现场 151 帧离线核算（后轴 x=-0.07）：直行与倒车 0.10、0.18 m/s 全部放行；0.10 m/s、0.2 rad/s 左转 135 帧、右转 151 帧；0.18 m/s、0.36 rad/s 左转 0 帧、右转 92 帧。
+- 验证：motion_guard 单测 31 项，含 1500 组随机障碍与独立运动积分核对，放行的均未碰到车身。断网 Humble 容器：方向保护五种组合、手柄越权、扫描恢复、请求调度、导航启动参数、模式切换地图动作通过；本机 ci_unit_tests 通过。均为离线或合成测试。
+- 部署：用户确认后，在车静止、guard FAULT/IDLE 时停服务，替换 motion_guard 的 node.py（sha256 前缀 79fcc0b9）、safety.py（f31f8625）、navigation_guard.launch.py（11362a35）的源码与 install，以及 run_demo_guard.sh（b96c310f）。私有 robot.env 增加 NAV_PATH_CLEARANCE=true，safety_nav_020_20261222.yaml 增加 directional_rear_axle_x_m: -0.07。旧文件和旧配置备份在 ~/ROSCAR-backups/path-clearance-20261222/。先在隔离域 199 用真实配置构造 guard 成功，再启动服务。启动后 IDLE/DISARMED，camera guard，/cmd_vel 单一发布者且为零，网页控制台已连接。lidar guard 要加载导航后才启动，新检查尚未在实车导航中运行。回退：NAV_PATH_CLEARANCE=false 后重启服务。
+- 边界：减速度 0.114 m/s² 是低速滑行估计；车身框 0.34 × 0.22 m 以雷达附近为中心，实测车头在前 0.177 m，前向实际余量约 2.3 cm。从静止起步时不检查车轮上一次停留的转角。
+
+## 2026-12-22 网页授权后找不到发车按钮
+
+- 现场：网页定位成功（94 s，拖动位姿 (4.562, 6.661)，配准结果约 (4.57, 6.29)，位置相差约 0.37 m），LB+Y 授权成功，但选点后没有「确认导航到此点」。原因：Mac 端 server.py 在 /robot/state 的 generation 变化时清空全部栅格，授权本身就会改变 generation；导航地图是锁存话题，只发布一次，之后不再到达，网页退回「车端已选」副本并隐藏按钮，且不提示原因。
+- 修复（仅 Mac 端，车端未改）：导航模块未变且不在建图时，模式切换保留 /map；模块变化时清除。导航就绪而缺 /map 超过 3 s 时退订并重新订阅。选点后不能发车时，预览框显示具体原因。新增两项单测，test_nav_console 15 项通过。重启 Mac 控制台后，网页收到实时 /map，发车条件满足。尚未发送目标，实车导航仍未验证。
+
+## 2026-12-22 导航降速、位姿由车端保存、重定位中断原因可见
+
+- 起因：全项目检查。导航巡航 0.50 m/s、Guard 上限 0.52 m/s、减速度 0.114 m/s²，前进停车包络四周约 2.07 m，室内会被 obstacle_in_stopping_envelope 拦住。人工位姿由网页 relay 进程锁存，重定位要先重启导航模块约 1 分钟，SSH 一断位姿就丢失，worker 会改用全局搜索。runtime 中止重定位时不写日志。
+- 车端私有配置（用户同意）：新增 `safety_nav_020_20261222.yaml`，只把 max_linear / max_reverse 改为 0.20，车身、反应时间和减速度不变；robot.env 改 NAV_SPEED_MPS=0.18、NAV_REVERSE_MPS=0.18、NAV_SAFETY_CONFIG 指向新文件、DEMO_FOXGLOVE=true（用户要求恢复开机启动）。其余键未动，权限 600，备份在 ~/.config/roscar/backups/nav-speed-foxglove-20261222/。计算包络为前 0.69 m、后 0.30 m、两侧各 0.51 m。副作用：lidar guard 下手柄同样限 0.20 m/s。速度配置在下次加载导航时读取，Foxglove 在下次重启服务或开机时启动。
+- 代码：runtime 订阅 /navigation/operator_pose 并保存 10 秒、只用一次，作为参数传给 worker；/robot/state 新增 operator_pose、localization_required、localization_error。relay 和 relocalize_at.sh 等 runtime 报告已收到同一时间戳后才调用 /robot/relocalize，否则报 operator_pose_not_received。每次撤销 ticket 都记录原因，重定位被中断时返回 cancelled_by_*；worker 的失败原因经 stdout 传回 runtime。manager.log 记录开始、耗时和失败原因。网页显示中文原因，定位未成功时标明不能授权导航，并禁用「导航授权」。
+- 验证：本机 ci_unit_tests、check_project 通过，导航单测 97 项（容器）通过。断网 Humble 容器：test_demo_nav_follow_switch --map-actions（新增位姿保存、发送端消失、worker 失败原因、停车中断）、test_demo_runtime_manager、test_nav_estimate_launch、nav_console_ros_check（新增车端未收到位姿、等待时停车）通过；新速度配置通过 MPPI 限速检查，旧 0.50/0.30 搭配新 Guard 会被拒绝。网页三种状态用构造数据在浏览器核对。均为合成测试。
+- 部署：用户确认后，在车 IDLE/DISARMED、轮速为零时停 roscar-robot.service，替换 runtime_node.py（sha256 前缀 581aa29d）、global_relocalize.py（963bb33b）的源码与 install，以及 relay.py（24ec5950）、relocalize_at.sh（6883e1fd），再启动服务。旧文件备份在 ~/ROSCAR-backups/pose-hold-20261222/。启动后服务与 camera guard active，IDLE/DISARMED，/cmd_vel 与 /chassis/cmd_vel 各一个发布者、输出为零，/robot/state 已有新字段，Foxglove bridge 随服务启动（8765）。Mac 控制台重启后显示小车在线、控制已连接。没有加载导航模块，低速配置、重定位新流程和实车导航尚未验证。
+- 检查中另发现、未处理：续建地图的 mapping_resume.py 未部署，车端 cloud_map_recorder.py 与 main 不一致；test_demo_nav_follow_switch 默认场景仍失败（manual_publisher_conflict，旧问题）。
+
 ## 2026-12-21 网页重定位放宽位姿容差、控制台不再中途停车
 
 - 部署等待修复后，用户网页重定位两次。第一次位姿 (4.603, 6.579, -90.2°)：Nav2 就绪后，small_gicp 收敛到实际约 (4.60, 7.00, -88°)，与给定位姿相差 0.42 m，超过 0.35 m，判 registration_not_confirmed。第二次 (4.634, 6.678)：控制台 relay 的 pending 超过 95 s，调用 halt()，向车端发 /robot/stop，runtime 因此中止重定位。halt 不记日志，网页只显示「手动会话已结束」。随后用户 LB+Y 被拒，原因是 relocalization_required。

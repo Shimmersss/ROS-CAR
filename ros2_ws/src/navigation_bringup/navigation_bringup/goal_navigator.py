@@ -10,6 +10,8 @@ report NAVIGATION/ACTIVE for that same epoch: an EXTERNAL epoch armed for gamepa
 (ROS_CONTROL) never accepts or keeps a map goal.
 blocked_wait_s > 0 keeps a goal whose path is blocked: Nav2 aborts are retried every second under the
 same authorization, and the goal is dropped (no fault) after that long without moving 0.1 m.
+With escape_half_x/y_m set (the planner footprint), a car whose footprint touches an obstacle first backs
+off slowly: `escape` in the state asks the velocity adapter for it, the guard checks it like any command.
 """
 import json
 import math
@@ -19,18 +21,25 @@ import rclpy
 from rclpy.action import ActionClient
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
 from rcl_interfaces.msg import ParameterDescriptor
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import PointStamped, PoseStamped, Quaternion
 from nav2_msgs.action import NavigateToPose
-from nav_msgs.msg import Odometry
+from nav2_msgs.srv import ClearEntireCostmap
+from nav_msgs.msg import OccupancyGrid, Odometry
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
+from . import escape, last_pose
 from .geometry import goal_xy_yaw
 from .localization_health import LocalizationHealth
+
+
+CLEAR_MAP = '/global_costmap/clear_entirely_global_costmap'
+RETRY_S = .4
 
 
 def seconds(stamp):
@@ -42,7 +51,9 @@ class GoalNavigator(Node):
         super().__init__('navigation_goal_navigator', **kwargs)
         defaults = dict(accept_clicked_point=False, goal_topic='/navigation/goal_pose', odom_topic='/odom', map_frame='map',
                         odom_frame='odom', base_frame='base_footprint', odom_timeout_s=1.,
+                        last_pose_file='', map_file='', cloud_file='',  # remember the confirmed pose when set
                         localization_health_timeout_s=0., runtime_state_topic='', retry_aborted_goal=False, blocked_wait_s=0.,
+                        escape_half_x_m=0., escape_half_y_m=0., min_turn_radius_m=.4, rear_axle_x_m=0.,
                         # 2026-12-14: 0.3 s cancelled the first real goals while both state topics were
                         # published at 20 Hz; the guard still enforces its own request/authority checks.
                         state_timeout_s=1.)
@@ -53,12 +64,18 @@ class GoalNavigator(Node):
             raise ValueError('odom_timeout_s must be positive and finite')
         if not math.isfinite(self.cfg['blocked_wait_s']) or not 0 <= self.cfg['blocked_wait_s'] <= 600:
             raise ValueError('blocked_wait_s must be within [0, 600] seconds')
+        sizes = [self.cfg[k] for k in ('escape_half_x_m', 'escape_half_y_m')]
+        if any(sizes) and not (all(0 < v <= 1. for v in sizes) and .1 <= self.cfg['min_turn_radius_m'] <= 5.
+                               and abs(self.cfg['rear_axle_x_m']) <= 1. and self.cfg['blocked_wait_s'] > 0):
+            raise ValueError('escape needs both half sizes, a turning radius and blocked_wait_s')
         if not math.isfinite(self.cfg['state_timeout_s']) or not .1 <= self.cfg['state_timeout_s'] <= 2.:
             raise ValueError('state_timeout_s must be within [0.1, 2] seconds')
         self.localization = LocalizationHealth(self, self.cfg['map_frame'],
                                                self.cfg['localization_health_timeout_s'])
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, self)
+        self.hold = self.cfg['blocked_wait_s'] > 0
+        self.clearing = self.create_client(ClearEntireCostmap, CLEAR_MAP) if self.hold else None
         self.client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.pub = self.create_publisher(String, '/navigation/state', 10)
         self.goal_pub = self.create_publisher(PoseStamped, '/navigation/active_goal', 10)
@@ -69,10 +86,15 @@ class GoalNavigator(Node):
         self.retry_at = 0.
         self.blocked_since = self.blocked_xy = None
         self.last_failure = None
+        self.grid = self.grid_subscription = self.backing = None
+        self.grid_at = -math.inf
+        self.stuck, self.stuck_xy, self.escapes, self.escape_xy = 0, None, 0, None
+        self.no_room = False
         self.goal_epoch = None
         self.goal_handle = self.pending = None
         self.canceling = False
         self.active = self.fault = False
+        self.held = self.good_pose = None
         self.reason = 'waiting_for_goal'
         self.distance_remaining = None
         self.click_subscription = self.click_epoch = None
@@ -84,6 +106,12 @@ class GoalNavigator(Node):
             self.create_subscription(String, self.cfg['runtime_state_topic'], self.on_runtime, 1)
         self.create_service(Trigger, '/navigation/cancel_goal', self.cancel_service)
         self.create_timer(.05, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
+        self.saved_pose = None
+        if self.cfg['last_pose_file']:
+            if not self.cfg['runtime_state_topic']:
+                raise ValueError('last_pose_file requires runtime_state_topic')
+            self.map_key = last_pose.map_key(self.cfg['map_file'], self.cfg['cloud_file'])
+            self.create_timer(.5, self.record_pose, clock=Clock(clock_type=ClockType.STEADY_TIME))
 
     def on_odom(self, msg):
         self.odom, self.odom_at = msg, time.monotonic()
@@ -107,6 +135,28 @@ class GoalNavigator(Node):
         self.runtime_at = time.monotonic()
         self.check_goal_authority()
 
+    def record_pose(self):
+        """Keep the pose only while the runtime holds a confirmed localization and every input is fresh."""
+        r = self.runtime
+        if (r is None or time.monotonic()-self.runtime_at > self.cfg['state_timeout_s']
+                or r.get('localization_required') is not False or r.get('mapping') is not False
+                or r.get('module') != 'NAVIGATION' or r.get('phase') not in ('IDLE', 'ACTIVE')):
+            self.saved_pose = None
+            return
+        try:
+            self.check_inputs()
+            t = self.buffer.lookup_transform(self.cfg['map_frame'], self.cfg['base_frame'], Time()).transform
+        except (ValueError, TransformException):
+            return
+        q = t.rotation
+        pose = (t.translation.x, t.translation.y, math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z)))
+        if all(map(math.isfinite, pose)) and last_pose.moved(self.saved_pose, pose):
+            try:
+                last_pose.save(self.cfg['last_pose_file'], self.map_key, pose)
+                self.saved_pose = pose
+            except OSError as exc:
+                self.get_logger().warning(f'Cannot remember the pose: {exc}', throttle_duration_sec=60.)
+
     def runtime_allows(self, epoch):
         topic = self.cfg['runtime_state_topic']
         if not topic:
@@ -126,8 +176,50 @@ class GoalNavigator(Node):
             return g['authority_epoch']
         return None
 
+    def revoked(self):
+        """True when a fresh state says the goal's authorization ended (B, ESTOP, mode change, FAULT).
+
+        Late state messages alone are a gap, not a withdrawal.
+        """
+        now, limit, g, r = time.monotonic(), self.cfg['state_timeout_s'], self.guard, self.runtime
+        if g is not None and now-self.guard_at <= limit and (
+                g.get('authority_state') != 'ARMED_MANUAL' or g.get('command_mode') != 'EXTERNAL'
+                or g.get('authority_epoch') != self.goal_epoch):
+            return True
+        return bool(self.cfg['runtime_state_topic'] and r is not None and now-self.runtime_at <= limit and (
+            r.get('mode') != 'NAVIGATION' or r.get('phase') != 'ACTIVE'
+            or r.get('authority_epoch') != self.goal_epoch))
+
+    def authorized(self):
+        return self.armed_epoch() == self.goal_epoch or (self.hold and not self.revoked())
+
+    def hold_goal(self, cause):
+        """Stand still with the goal kept; tick() continues it, blocked_wait_s bounds the wait."""
+        if self.held is None:
+            self.get_logger().warning('goal held: '+cause)
+        self.held = cause
+        self.mark_blocked()
+        self.reason = 'waiting_for_inputs'
+
+    def continue_goal(self, pose):
+        q = pose.rotation
+        x, y = pose.translation.x, pose.translation.y
+        yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
+        if self.held is not None:
+            if self.good_pose is not None:
+                a, b, c = self.good_pose
+                # The car stood still, so a different position means the match is not the old place.
+                if math.hypot(x-a, y-b) > .5 or abs(math.remainder(yaw-c, 2*math.pi)) > .5:
+                    self.held = None
+                    self.fail('localization_jumped')
+                    return
+            self.get_logger().info('goal continues after: '+self.held)
+            self.held = None
+            self.reason = 'navigating' if self.requested is None else 'waiting_for_clear_path'
+        self.good_pose = x, y, yaw
+
     def check_goal_authority(self):
-        if self.active and self.armed_epoch() != self.goal_epoch:
+        if self.active and not self.authorized():
             self.log_authority_loss()
             self.fail('motion_guard_authority_lost')
 
@@ -171,7 +263,7 @@ class GoalNavigator(Node):
         if not self.client.server_is_ready():
             raise ValueError('nav2_action_unavailable')
 
-        return latest.transform.translation
+        return latest.transform
 
     def sync_click_subscription(self, epoch):
         # Foxglove offers transient-local history. Use a fresh volatile depth-one
@@ -214,7 +306,7 @@ class GoalNavigator(Node):
             if epoch is None:
                 raise ValueError('authorize_motion_guard_external_first' if not self.cfg['runtime_state_topic']
                                  else 'select_navigation_mode_first')
-            origin = self.check_inputs()
+            origin = self.check_inputs().translation
             if q is None:
                 dx, dy = p.x-origin.x, p.y-origin.y
                 if not math.isfinite(dx) or not math.isfinite(dy) or math.hypot(dx, dy) < 1e-6:
@@ -233,7 +325,8 @@ class GoalNavigator(Node):
         goal.pose.orientation = q
         self.goal_epoch = epoch
         self.retries, self.retry_at = 0, 0.
-        self.blocked_since = None
+        self.blocked_since = self.held = self.good_pose = None
+        self.stuck, self.escapes, self.backing, self.no_room = 0, 0, None, False
         self.requested, self.active, self.reason = goal, True, 'goal_received'
         self.cancel()  # A running goal finishes (canceled) before the new one is sent.
 
@@ -288,11 +381,16 @@ class GoalNavigator(Node):
             return  # tick sends the newer goal
         if (self.cfg['blocked_wait_s'] and self.active and not canceled
                 and status == GoalStatus.STATUS_ABORTED and self.current is not None
-                and self.armed_epoch() == self.goal_epoch):
+                and self.authorized()):
             # Zero output (allow_motion=false) until the retry; tick() bounds the total wait.
             self.mark_blocked()
-            self.reason = 'waiting_for_clear_path'
-            self.retry_at = time.monotonic() + 1.
+            self.count_stuck()
+            self.reason = 'no_room_to_back_off' if self.no_room else 'waiting_for_clear_path'
+            # Scan rays are 1 degree apart, so single cells of someone who left can stay marked for
+            # good a few metres away. Drop the live marks; the next scan puts back what is there.
+            if self.clearing is not None and self.clearing.service_is_ready():
+                self.clearing.call_async(ClearEntireCostmap.Request())
+            self.retry_at = time.monotonic() + RETRY_S
             self.requested = self.current
             return
         if (self.cfg['retry_aborted_goal'] and self.active and not canceled
@@ -323,7 +421,7 @@ class GoalNavigator(Node):
         if not self.cfg['blocked_wait_s'] or not self.active:
             self.blocked_since = None
             return
-        if self.guard is not None and self.guard.get('obstacle_waiting') is True:
+        if self.guard is not None and (self.guard.get('obstacle_waiting') is True or self.guard.get('holding')):
             self.mark_blocked()
         if self.blocked_since is None:
             return
@@ -336,6 +434,76 @@ class GoalNavigator(Node):
             self.blocked_since, self.reason = None, 'goal_failed:path_blocked'
             self.cancel()
 
+    def count_stuck(self):
+        """Count aborts in one spot; the second one asks for the costmap and a way out."""
+        if not self.cfg['escape_half_x_m']:
+            return
+        p = self.odom.pose.pose.position
+        if self.stuck and math.hypot(p.x-self.stuck_xy[0], p.y-self.stuck_xy[1]) < .05:
+            self.stuck += 1
+        else:
+            self.stuck, self.stuck_xy, self.no_room = 1, (p.x, p.y), False
+        if self.grid_subscription is None:
+            # Only while stuck: the full map costs CPU at every update.
+            self.grid_subscription = self.create_subscription(
+                OccupancyGrid, '/global_costmap/costmap', self.on_grid,
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+
+    def on_grid(self, msg):
+        self.grid, self.grid_at = msg, time.monotonic()
+
+    def points(self, pose):
+        g, q = self.grid, pose.rotation
+        yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
+        o = g.info.origin.position
+        return escape.blocked_points(g.data, g.info.width, g.info.height, g.info.resolution, o.x, o.y,
+                                     (pose.translation.x, pose.translation.y, yaw))
+
+    def end_escape(self, why):
+        self.get_logger().info('back-off ended: '+why)
+        self.backing, self.stuck, self.no_room = None, min(self.stuck, 1), why != 'done'
+        self.reason = 'no_room_to_back_off' if self.no_room else 'waiting_for_clear_path'
+        self.retry_at = time.monotonic()+RETRY_S  # Stand still before planning again.
+
+    def try_escape(self, pose):
+        """Start a back-off when the planner's footprint touches something. True while one is running."""
+        now = time.monotonic()
+        c, x, y = self.cfg, pose.translation.x, pose.translation.y
+        if self.backing is None:
+            if self.stuck < 2 or now-self.grid_at > 4. or now < self.retry_at:
+                return False
+            if self.escape_xy and math.hypot(x-self.escape_xy[0], y-self.escape_xy[1]) > 1.:
+                self.escapes = 0
+            points, cell = self.points(pose), self.grid.info.resolution
+            if self.escapes >= 5 or not escape.touching(points, c['escape_half_x_m'], c['escape_half_y_m'], cell):
+                return False
+            way = escape.plan(points, c['escape_half_x_m'], c['escape_half_y_m'], cell,
+                              c['min_turn_radius_m'], c['rear_axle_x_m'])
+            if way is None:
+                self.end_escape('no free direction')
+                return True
+            self.escapes, self.escape_xy = self.escapes+1, (x, y)
+            self.backing = dict(way=way, start=(x, y), since=now, moved=0., moved_at=now, grid=self.grid_at)
+            self.reason = 'backing_off'
+            self.get_logger().info('footprint touches an obstacle: moving %+.2f m, curvature %+.1f' % (
+                way[0]*way[2], way[1]))
+        b = self.backing
+        sign, curvature, distance = b['way']
+        done = math.hypot(x-b['start'][0], y-b['start'][1])
+        if done > b['moved']+.01:
+            b['moved'], b['moved_at'] = done, now
+        if done >= distance:
+            self.end_escape('done')
+        elif now-b['moved_at'] > 4. or now-b['since'] > 20.:
+            self.end_escape('held by the guard or not moving')
+        elif self.grid_at != b['grid']:
+            b['grid'] = self.grid_at
+            left = escape.free_distance(self.points(pose), c['escape_half_x_m'], c['escape_half_y_m'],
+                                        self.grid.info.resolution, sign, curvature, c['rear_axle_x_m'])
+            if left is None:
+                self.end_escape('the way out closed')
+        return True
+
     def feedback(self, message):
         value = float(message.feedback.distance_remaining)
         self.distance_remaining = value if math.isfinite(value) else None
@@ -343,16 +511,35 @@ class GoalNavigator(Node):
     def tick(self):
         ready = False
         try:
-            self.check_inputs()
+            pose = self.check_inputs()
             ready = True
         except ValueError as exc:
-            if self.active:
-                self.fail(str(exc))
+            cause = str(exc)
+            if self.active and not self.hold:
+                self.fail(cause)
         self.check_goal_authority()
-        if ready:
+        if self.active and self.hold:
+            if ready and self.armed_epoch() != self.goal_epoch:
+                ready, cause = False, 'authority_state_late'
+            if ready:
+                self.continue_goal(pose)
+            else:
+                self.hold_goal(cause)
+        if ready or self.hold:
             self.check_blocked()
-        if (self.active and ready and self.requested is not None and self.goal_handle is None
-                and self.pending is None and not self.canceling and time.monotonic() >= self.retry_at):
+        waiting = (self.active and ready and self.requested is not None and self.goal_handle is None
+                   and self.pending is None and not self.canceling)
+        if not waiting:
+            self.backing = None
+        elif self.try_escape(pose):
+            waiting = False
+        if self.grid_subscription is not None and (not self.active or (self.odom is not None and math.hypot(
+                self.odom.pose.pose.position.x-self.stuck_xy[0],
+                self.odom.pose.pose.position.y-self.stuck_xy[1]) > .3 and self.backing is None)):
+            self.destroy_subscription(self.grid_subscription)
+            self.grid_subscription = self.grid = None
+            self.grid_at, self.stuck, self.no_room = -math.inf, 0, False
+        if waiting and time.monotonic() >= self.retry_at:
             request = NavigateToPose.Goal()
             request.pose, self.current, self.requested = self.requested, self.requested, None
             self.distance_remaining, self.reason = None, 'navigating'
@@ -367,6 +554,8 @@ class GoalNavigator(Node):
         self.pub.publish(String(data=json.dumps(dict(
             stamp_ns=self.get_clock().now().nanoseconds, task='goal', active=self.active, fault=self.fault,
             ready=ready, armed_epoch=epoch, allow_motion=allow, reason=self.reason,
+            escape=[self.backing['way'][0]*escape.SPEED, self.backing['way'][0]*escape.SPEED*self.backing['way'][1]]
+            if self.backing else None,
             last_failure=self.last_failure, distance_remaining=self.distance_remaining))))
 
     def destroy_node(self):

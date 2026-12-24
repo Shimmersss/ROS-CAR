@@ -29,6 +29,16 @@ C 的光学目标（框中心射线代表点）、地面定位（脚下接地点
 
 默认 PERCEPTION_ONLY，不运动。尺寸、雷达安装和停车模型需要分别确认，再显式 arm 后才允许运动。云台设计见 [云台跟随设计与串口协议](interfaces/云台跟随设计与串口协议.md)：底盘跟随目标位置而不是云台角；pan 角没有可信来源时，不发布相机到车体的 TF。
 
+## 导航
+
+```text
+MID360 → Point-LIO（odom→车体）+ small_gicp（map→odom）
+       → mid360_scan → /scan → 代价地图、motion_guard
+目标点 → Smac Hybrid-A* → 平滑 → MPPI 或 RPP → velocity_adapter → 整车网关 → motion_guard
+```
+
+规划器负责绕行，motion_guard 只按实时扫描、轮速和制动模型独立决定能否走，两者不共用代价地图。车端选用 MPPI，源码默认 RPP。见 [MID360 导航接入](MID360导航接入.md)。
+
 ## 语音
 
 唤醒 → 本地连续 ASR → `voice_command_router` 固定规则 → 模式服务和 `/chassis/cmd_vel` → motion_guard。路由器必须先读回 `ARMED` 状态才会发速度。见 [语音入口与回退](语音入口与回退.md)。

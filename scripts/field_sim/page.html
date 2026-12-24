@@ -1,0 +1,121 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROSCAR 仿真场地</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;font:14px/1.45 system-ui,"PingFang SC",sans-serif;color:#1d2730;background:#c9d1d6}
+#v{position:fixed;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}#v.drag{cursor:grabbing}
+.card{position:fixed;background:#fffffff0;border-radius:12px;box-shadow:0 2px 14px #0f1c2630}
+#top{top:12px;left:12px;right:12px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+.set{display:flex;flex-wrap:wrap;gap:6px}button{font:inherit;padding:5px 12px;border:1px solid #c3ccd2;border-radius:8px;background:#fff;color:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid #17689c;outline-offset:2px}button.on{background:#17689c;color:#fff;border-color:#17689c}#stop{background:#b3372c;color:#fff;border-color:#b3372c}
+#hud{left:12px;bottom:12px;padding:10px 14px;width:min(300px,calc(50% - 18px))}#speed{font-size:30px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}#speed small{font-size:14px;font-weight:400;color:#56656f}
+#say{font-size:15px;font-weight:600;min-height:22px;margin:4px 0}#num{color:#56656f;font-size:12.5px;font-variant-numeric:tabular-nums}
+#mini{right:12px;bottom:12px;padding:6px;width:min(340px,calc(50% - 18px))}#c{display:block;width:100%;border-radius:8px;cursor:crosshair;touch-action:none}#mini p{margin:4px 4px 0;font-size:12px;color:#56656f}
+</style>
+<canvas id="v"></canvas>
+<div class="card" id="top"><div class="set"><button id="arm">开始导航</button><button id="stop">停车</button><button id="reset">复位故障</button></div>
+<div class="set" id="tools"><button data-t="goal" class="on">选目标</button><button data-t="person">放一个人</button><button data-t="place">摆小车</button><button id="clear">人离开</button></div>
+<div class="set"><button data-v="chase" class="on">跟车</button><button data-v="high">俯瞰</button><button id="scan" class="on">雷达点</button><button id="cloud">实测点云</button></div></div>
+<div class="card" id="hud"><div id="speed">0.00 <small>m/s</small></div><div id="say">正在连接…</div><div id="num"></div></div>
+<div class="card" id="mini"><canvas id="c"></canvas><p>点地面或小地图操作；拖动转视角，滚轮缩放。墙和地面颜色为示意。</p></div>
+<script>
+const $=q=>document.querySelector(q),all=q=>document.querySelectorAll(q),c=$('#c'),g=c.getContext('2d'),v=$('#v'),img=new Image();
+let s=null,tool='goal',drag=null,person=0,history=[],showScan=true,showCloud=false;const S=2;
+const words={starting:'导航正在启动',idle:'等待目标',waiting_for_goal:'等待目标',goal_received:'收到目标',navigating:'正在前往目标',goal_reached:'已到达',
+waiting_for_clear_path:'前面被挡住，等待让开',backing_off:'贴得太近，正在后退',no_room_to_back_off:'贴住了，四周没有后退空间',waiting_for_inputs:'等待数据恢复',operator_cancel:'已停车'};
+const guards={clear:'畅通',idle:'未启用',obstacle_in_stopping_envelope:'前方有障碍，刹停',requested_direction_blocked:'这个方向被挡住',direction_change_wait:'等车停稳再换向'};
+const ask=o=>fetch('/ask',{method:'POST',body:JSON.stringify(o)});
+for(const id of['arm','stop','reset','clear'])$('#'+id).onclick=()=>ask({do:id});
+all('[data-t]').forEach(b=>b.onclick=()=>{tool=b.dataset.t;all('[data-t]').forEach(x=>x.classList.toggle('on',x===b))});
+$('#scan').onclick=e=>e.target.classList.toggle('on',showScan=!showScan);$('#cloud').onclick=e=>e.target.classList.toggle('on',showCloud=!showCloud);
+const act=(a,b)=>{const far=b&&Math.hypot(b[0]-a[0],b[1]-a[1])>.2;ask({do:tool,x:a[0],y:a[1],n:person,
+ yaw:far?Math.atan2(b[1]-a[1],b[0]-a[0]):tool==='goal'?Math.atan2(a[1]-s.pose[1],a[0]-s.pose[0]):s.pose[2]});if(tool==='person')person=(person+1)%s.people.length};
+// ---- small map
+const m=()=>s.map,px=(x,y)=>[(x-m().origin[0])/m().resolution*S,(m().height-(y-m().origin[1])/m().resolution)*S];
+const at=e=>{const r=c.getBoundingClientRect(),k=c.width/r.width;return[(e.clientX-r.left)*k/S*m().resolution+m().origin[0],(m().height-(e.clientY-r.top)*k/S)*m().resolution+m().origin[1]]};
+c.onpointerdown=e=>{if(s&&s.pose){drag={a:at(e),b:at(e)};c.setPointerCapture(e.pointerId)}};c.onpointermove=e=>{if(drag)drag.b=at(e)};
+c.onpointerup=()=>{if(drag)act(drag.a,drag.b);drag=null};
+function line(p,color,w){g.beginPath();p.forEach((q,i)=>g[i?'lineTo':'moveTo'](...px(...q)));g.strokeStyle=color;g.lineWidth=w;g.stroke()}
+function small(){if(!s||!s.pose||!img.complete||!img.width)return;c.width=m().width*S;c.height=m().height*S;g.imageSmoothingEnabled=false;g.drawImage(img,0,0,c.width,c.height);
+ line(s.trail||[],'#8fa6b5',3);line(s.plan||[],'#1b87c9',5);const k=S/m().resolution;
+ (s.people||[]).filter(Boolean).forEach(p=>{g.beginPath();g.arc(...px(...p),.25*k,0,7);g.fillStyle='#e0701f';g.fill()});
+ if(s.goal){g.beginPath();g.arc(...px(...s.goal),12,0,7);g.strokeStyle='#15924a';g.lineWidth=6;g.stroke()}
+ const[x,y]=px(...s.pose);g.save();g.translate(x,y);g.rotate(-s.pose[2]);g.fillStyle='#b3372c';g.beginPath();g.moveTo(16,0);g.lineTo(-10,10);g.lineTo(-10,-10);g.fill();g.restore();if(drag)line([drag.a,drag.b],'#15924a',5)}
+// ---- 3D
+const gl=v.getContext('webgl2',{antialias:true});
+const mul=(a,b)=>{const o=new Float32Array(16);for(let i=0;i<4;i++)for(let j=0;j<4;j++)for(let k=0;k<4;k++)o[j*4+i]+=a[k*4+i]*b[j*4+k];return o};
+const sub=(a,b)=>a.map((x,i)=>x-b[i]),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],unit=a=>{const n=Math.hypot(...a);return a.map(x=>x/n)},dot=(a,b)=>a.reduce((t,x,i)=>t+x*b[i],0);
+const look=(e,t)=>{const z=unit(sub(e,t)),x=unit(cross([0,0,1],z)),y=cross(z,x);return new Float32Array([x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,e),-dot(y,e),-dot(z,e),1])};
+const persp=(f,a,n,r)=>{const t=1/Math.tan(f/2);return new Float32Array([t/a,0,0,0,0,t,0,0,0,0,(r+n)/(n-r),-1,0,0,2*r*n/(n-r),0])},ortho=(w,n,r)=>new Float32Array([1/w,0,0,0,0,1/w,0,0,0,0,-2/(r-n),0,0,0,-(r+n)/(r-n),1]);
+const move=(x,y,z)=>new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,x,y,z,1]),turn=(a,axis)=>{const k=Math.cos(a),n=Math.sin(a);return new Float32Array(axis==='z'?[k,n,0,0,-n,k,0,0,0,0,1,0,0,0,0,1]:[k,0,-n,0,0,1,0,0,n,0,k,0,0,0,0,1])};
+const program=(a,b)=>{const p=gl.createProgram();for(const[t,x]of[[gl.VERTEX_SHADER,a],[gl.FRAGMENT_SHADER,b]]){const h=gl.createShader(t);gl.shaderSource(h,'#version 300 es\nprecision highp float;precision highp sampler2DShadow;\n'+x);gl.compileShader(h);if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(h));gl.attachShader(p,h)}
+ gl.bindAttribLocation(p,0,'p');gl.bindAttribLocation(p,1,'c');gl.linkProgram(p);const u={};for(let i=0;i<gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i++){const n=gl.getActiveUniform(p,i).name;u[n]=gl.getUniformLocation(p,n)}return{p,u}};
+let mesh,solid,flat,shade,parts={},vaoMesh,vaoFlat,bufFlat,vaoCloud,cloudCount=0,shadowTex,shadowFb,mapTex,floorVao;const SH=2048,L=unit([.38,-.5,1]);
+async function load(){
+ solid=program(`in vec3 p;in vec4 c;uniform mat4 vp,m,lm;out vec3 w;out vec4 k,l;void main(){vec4 q=m*vec4(p,1.);w=q.xyz;k=c;l=lm*q;gl_Position=vp*q;}`,
+ `in vec3 w;in vec4 k,l;uniform vec3 eye,sun,tint,car;uniform sampler2DShadow sh;uniform sampler2D map;uniform vec4 area;uniform float ground;out vec4 o;
+ float hash(vec2 v){return fract(sin(dot(v,vec2(12.98,78.23)))*43758.5);}
+ void main(){vec3 n=normalize(cross(dFdx(w),dFdy(w)));vec3 e=normalize(eye-w);if(dot(n,e)<0.)n=-n;float kind=floor(k.a*255.+.5);vec3 a=pow(k.rgb,vec3(2.2));float gloss=.25;
+  if(kind==3.)a=tint;
+  if(kind==1.){vec3 d=car-eye;float t=dot(w-eye,d)/dot(d,d);if(w.z>.12&&t<.97&&length(w-eye-d*t)<.28+.3*t)discard;
+   if(w.z<.1)a*=.42;if(n.z>.6)a*=.62;gloss=.05;}
+  float fade=0.;
+  if(ground>.5){n=vec3(0,0,1);vec2 uv=(w.xy-area.xy)/area.zw;float f=texture(map,uv).r;bool inside=all(greaterThan(uv,vec2(0)))&&all(lessThan(uv,vec2(1)));fade=inside?1.-smoothstep(.82,.95,f):1.;
+   vec2 t=w.xy/.6,b=abs(fract(t)-.5);vec2 fw=fwidth(t);float g=max(smoothstep(.5-.006-fw.x,.5,b.x),smoothstep(.5-.006-fw.y,.5,b.y));
+   a=vec3(.46,.45,.42)*(.93+.11*hash(floor(t)))*(1.-.35*g*exp(-length(w-eye)*.07));gloss=.35;}
+  vec3 q=l.xyz/l.w*.5+.5;float lit=1.;if(all(greaterThan(q,vec3(0)))&&all(lessThan(q,vec3(1)))){lit=0.;for(int i=-1;i<2;i++)for(int j=-1;j<2;j++)lit+=texture(sh,vec3(q.xy+vec2(i,j)/2048.*1.3,q.z-.0012));lit/=9.;}
+  float d=max(dot(n,sun),0.)*lit,h=pow(max(dot(n,normalize(sun+e)),0.),48.)*lit*gloss;
+  vec3 r=a*(mix(vec3(.30,.29,.28),vec3(.62,.66,.70),n.z*.5+.5)*.85+d*vec3(1.05,1.,.92))+h;
+  float far=smoothstep(12.,34.,length(w-eye));vec3 sky=vec3(.58,.64,.67);r=mix(r,sky,max(far,fade*.86));o=vec4(pow(r/(r*.22+.92),vec3(1./2.2)),1.);}`);
+ shade=program(`in vec3 p;uniform mat4 vp,m;void main(){gl_Position=vp*m*vec4(p,1.);}`,`void main(){}`);
+ flat=program(`in vec3 p;in vec4 c;uniform mat4 vp;uniform float size;out vec4 k;void main(){k=c;gl_Position=vp*vec4(p,1.);gl_PointSize=clamp(size/gl_Position.w,1.5,12.);}`,`in vec4 k;uniform float round_;uniform vec4 one;out vec4 o;void main(){if(round_>.5&&length(gl_PointCoord-.5)>.5)discard;o=one.a>0.?one:k;}`);
+ const raw=await(await fetch('/web3d.bin')).arrayBuffer(),n=new DataView(raw).getUint32(0,true),head=JSON.parse(new TextDecoder().decode(new Uint8Array(raw,4,n)));
+ head.parts.forEach(p=>parts[p.name]=p);const attr=(stride)=>{gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,3,gl.FLOAT,false,stride,0);if(stride>12){gl.enableVertexAttribArray(1);gl.vertexAttribPointer(1,4,gl.UNSIGNED_BYTE,true,stride,12)}};
+ const make=(data,stride,use)=>{const a=gl.createVertexArray(),b=gl.createBuffer();gl.bindVertexArray(a);gl.bindBuffer(gl.ARRAY_BUFFER,b);if(data)gl.bufferData(gl.ARRAY_BUFFER,data,use||gl.STATIC_DRAW);attr(stride);return[a,b]};
+ [vaoMesh]=make(new Uint8Array(raw,4+n,head.vertices*16),16);cloudCount=head.points;[vaoCloud]=make(new Uint8Array(raw,4+n+head.vertices*16),12);[vaoFlat,bufFlat]=make(null,16);
+ [floorVao]=make(new Float32Array([-60,-60,0,60,-60,0,-60,60,0,60,60,0]),12);
+ shadowTex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,shadowTex);gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT24,SH,SH);for(const[k,x]of[[gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,x);
+ shadowFb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,shadowFb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,shadowTex,0);gl.drawBuffers([gl.NONE]);gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+ img.src='/map.png';await img.decode();mapTex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,mapTex);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);for(const k of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+ mesh=true}
+let view={yaw:0,pitch:.27,dist:2.5,head:null,mode:'chase'},cam=null,roll=0,steer=0,last=0,drawn=0;
+all('[data-v]').forEach(b=>b.onclick=()=>{all('[data-v]').forEach(x=>x.classList.toggle('on',x===b));const high=b.dataset.v==='high';view={...view,yaw:0,pitch:high?1.15:.27,dist:high?7:2.5,mode:b.dataset.v}});
+let hold=null;v.onpointerdown=e=>{hold={x:e.clientX,y:e.clientY,moved:false,yaw:view.yaw,pitch:view.pitch};v.setPointerCapture(e.pointerId)};
+v.onpointermove=e=>{if(!hold)return;const dx=e.clientX-hold.x,dy=e.clientY-hold.y;if(Math.hypot(dx,dy)>5)hold.moved=true;if(hold.moved){v.classList.add('drag');view.yaw=hold.yaw-dx*.006;view.pitch=Math.min(1.5,Math.max(.08,hold.pitch+dy*.005))}};
+v.onpointerup=e=>{if(hold&&!hold.moved&&cam&&s&&s.pose){const r=v.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*2-1,y=1-(e.clientY-r.top)/r.height*2,z=unit(sub(cam.at,cam.eye)),h=unit(cross(z,[0,0,1])),u=cross(h,z),t=Math.tan(cam.f/2),d=z.map((k,i)=>k+h[i]*x*t*cam.a+u[i]*y*t);
+ if(d[2]<-.01){const k=-cam.eye[2]/d[2];act([cam.eye[0]+d[0]*k,cam.eye[1]+d[1]*k])}}hold=null;v.classList.remove('drag')};
+v.onwheel=e=>{e.preventDefault();view.dist=Math.min(22,Math.max(.6,view.dist*Math.exp(e.deltaY*.0012)))};v.addEventListener('wheel',()=>{},{passive:false});
+const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+function now3(t){const T=t-170;let a=history[0],b=a;for(const h of history){if(h.t<=T)a=h;b=h;if(h.t>T)break}const k=b.t>a.t?Math.min(1,Math.max(0,(T-a.t)/(b.t-a.t))):0;if(Math.hypot(b.pose[0]-a.pose[0],b.pose[1]-a.pose[1])>1)return{pose:b.pose,v:b.v,w:b.w};
+ return{pose:[0,1].map(i=>a.pose[i]+(b.pose[i]-a.pose[i])*k).concat(a.pose[2]+wrap(b.pose[2]-a.pose[2])*k),v:a.v+(b.v-a.v)*k,w:a.w+(b.w-a.w)*k}}
+const tints=[[.72,.16,.10],[.10,.30,.55],[.75,.48,.08],[.12,.42,.26]];
+function ribbon(out,p,w,z,col){for(let i=0;i+1<p.length;i++){const[a,b]=[p[i],p[i+1]],d=Math.hypot(b[0]-a[0],b[1]-a[1]);if(d<1e-4||d>1)continue;const nx=-(b[1]-a[1])/d*w,ny=(b[0]-a[0])/d*w;for(const[x,y]of[[a[0]+nx,a[1]+ny],[a[0]-nx,a[1]-ny],[b[0]+nx,b[1]+ny],[b[0]+nx,b[1]+ny],[a[0]-nx,a[1]-ny],[b[0]-nx,b[1]-ny]])out.push([x,y,z,col])}}
+function send(list){const f=new ArrayBuffer(list.length*16),d=new Float32Array(f),u=new Uint8Array(f);list.forEach((q,i)=>{d.set(q.slice(0,3),i*4);u.set(q[3],i*16+12)});gl.bindVertexArray(vaoFlat);gl.bindBuffer(gl.ARRAY_BUFFER,bufFlat);gl.bufferData(gl.ARRAY_BUFFER,f,gl.STREAM_DRAW)}
+function frame(t){requestAnimationFrame(frame);if(t-last<30||!mesh||!s||!s.pose||!history.length)return;const dt=Math.min(.2,(t-last)/1000);last=t;
+ const q=now3(performance.now()),[x,y,yaw]=q.pose;roll+=q.v*dt/.033181;const want=Math.abs(q.v)>.03?Math.max(-.6,Math.min(.6,Math.atan(q.w*.1438/q.v))):steer;steer+=(want-steer)*Math.min(1,dt*8);
+ if(view.head===null)view.head=yaw;view.head+=wrap(yaw-view.head)*Math.min(1,dt*(view.mode==='high'?0:1.4));
+ const dpr=Math.min(devicePixelRatio||1,1.5),W=Math.round(v.clientWidth*dpr),H=Math.round(v.clientHeight*dpr);if(v.width!==W||v.height!==H){v.width=W;v.height=H}
+ const lift=view.mode==='high'?.12:.6,target=[x,y,lift],h=view.head+view.yaw,eye=[x-Math.cos(h)*Math.cos(view.pitch)*view.dist,y-Math.sin(h)*Math.cos(view.pitch)*view.dist,lift+Math.sin(view.pitch)*view.dist],a=W/H,f=a<1?1.05:.85;cam={eye,at:target,f,a};
+ const vp=mul(persp(f,a,.05,80),look(eye,target)),R=Math.min(9,Math.max(3,view.dist*1.4)),lm=mul(ortho(R,.1,24),look([x+L[0]*12,y+L[1]*12,L[2]*12],[x,y,0]));
+ const base=mul(move(x+Math.cos(yaw)*-.000343,y+Math.sin(yaw)*-.000343,.0173),turn(yaw,'z')),items=[];
+ for(const[n,p]of Object.entries(parts)){if(n==='human'||n==='walls')continue;let mm=base;const up=p.parent&&p.parent!=='body'?parts[p.parent]:null;if(up)mm=mul(mul(mm,move(...up.pivot)),turn(steer,'z'));mm=mul(mm,move(...p.pivot));if(n==='left_link'||n==='right_link')mm=mul(mm,turn(steer,'z'));if(/^(lb|rb|lf|rf)_/.test(n))mm=mul(mm,turn(roll,'y'));items.push([p,mm,[0,0,0]])}
+ (s.people||[]).forEach((p,i)=>{if(p)items.push([parts.human,mul(move(p[0],p[1],0),turn(Math.atan2(y-p[1],x-p[0]),'z')),tints[i%4]])});
+ const one=move(0,0,0);items.push([parts.walls,one,[0,0,0]]);
+ gl.enable(gl.DEPTH_TEST);gl.disable(gl.BLEND);gl.bindFramebuffer(gl.FRAMEBUFFER,shadowFb);gl.viewport(0,0,SH,SH);gl.clear(gl.DEPTH_BUFFER_BIT);gl.useProgram(shade.p);gl.uniformMatrix4fv(shade.u.vp,false,lm);gl.bindVertexArray(vaoMesh);
+ for(const[p,mm]of items)if(p!==parts.walls){gl.uniformMatrix4fv(shade.u.m,false,mm);gl.drawArrays(gl.TRIANGLES,p.first,p.count)}
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,W,H);gl.clearColor(.79,.83,.85,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ const u=solid.u;gl.useProgram(solid.p);gl.uniformMatrix4fv(u.vp,false,vp);gl.uniformMatrix4fv(u.lm,false,lm);gl.uniform3fv(u.eye,eye);gl.uniform3fv(u.sun,L);gl.uniform3fv(u.car,[x,y,.12]);gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,shadowTex);gl.uniform1i(u.sh,0);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,mapTex);gl.uniform1i(u.map,1);const M=s.map;gl.uniform4f(u.area,M.origin[0],M.origin[1],M.width*M.resolution,M.height*M.resolution);
+ gl.uniform1f(u.ground,1);gl.uniformMatrix4fv(u.m,false,one);gl.bindVertexArray(floorVao);gl.vertexAttrib4f(1,.7,.7,.7,1);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);gl.uniform1f(u.ground,0);
+ gl.bindVertexArray(vaoMesh);for(const[p,mm,tint]of items){gl.uniformMatrix4fv(u.m,false,mm);gl.uniform3fv(u.tint,tint);gl.drawArrays(gl.TRIANGLES,p.first,p.count)}
+ gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.useProgram(flat.p);gl.uniformMatrix4fv(flat.u.vp,false,vp);gl.uniform1f(flat.u.round_,0);gl.uniform4f(flat.u.one,0,0,0,0);
+ const list=[];ribbon(list,(s.trail||[]).slice(-900),.012,.004,[70,92,108,130]);ribbon(list,s.plan||[],.022,.007,[20,130,215,215]);
+ if(s.goal){const r=.16+.02*Math.sin(t/300),ring=[];for(let i=0;i<=32;i++)ring.push([s.goal[0]+Math.cos(i*Math.PI/16)*r,s.goal[1]+Math.sin(i*Math.PI/16)*r]);ribbon(list,ring,.02,.009,[20,160,80,235])}
+ const tri=list.length;if(showScan&&s.seen){const[X,Y,A]=s.seen.pose;s.seen.ranges.forEach((r,i)=>{if(r!==null){const b=A-Math.PI+i*Math.PI/180;list.push([X+r*Math.cos(b),Y+r*Math.sin(b),.2,[226,40,40,220]])}})}
+ if(list.length){send(list);gl.drawArrays(gl.TRIANGLES,0,tri);gl.uniform1f(flat.u.round_,1);gl.uniform1f(flat.u.size,H*.022);gl.drawArrays(gl.POINTS,tri,list.length-tri)}
+ if(showCloud){gl.uniform1f(flat.u.round_,1);gl.uniform1f(flat.u.size,H*.012);gl.uniform4f(flat.u.one,.05,.42,.62,.55);gl.bindVertexArray(vaoCloud);gl.drawArrays(gl.POINTS,0,cloudCount)}
+ drawn++}
+async function tick(){try{s=await(await fetch('/state')).json();if(s.pose){history.push({t:performance.now(),pose:s.pose,v:s.v,w:s.w});if(history.length>12)history.shift();const armed=s.mode&&s.mode[1]==='ACTIVE',r=s.reason||'',k=s.guard&&s.guard[1];
+ $('#say').textContent=s.note?'没成功：'+s.note:s.fault?'故障：'+s.fault:armed?words[r]||r:'未授权，点「开始导航」';$('#arm').classList.toggle('on',!!armed);
+ $('#speed').firstChild.nodeValue=(Math.abs(s.v)<.005?0:s.v).toFixed(2)+' ';$('#num').innerHTML=`停车保护：${guards[k]||k}<br>碰到东西 ${s.contacts} 次 · 位置 ${s.pose[0].toFixed(2)}, ${s.pose[1].toFixed(2)} · 仿真 ${s.rate} 倍速`}}
+ catch(e){$('#say').textContent='仿真没有运行'}small();setTimeout(tick,80)}
+if(gl){load().catch(e=>{$('#say').textContent='三维画面加载失败：'+e.message;console.error(e)});requestAnimationFrame(frame)}else $('#num').textContent='这个浏览器不支持三维画面';
+tick();
+</script></html>

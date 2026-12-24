@@ -27,9 +27,9 @@ MOVE_TTL = .2
 class VelocityAdapter(Node):
     def __init__(self,**kwargs):
         super().__init__('nav_velocity_adapter',**kwargs)
-        for key,value in dict(mppi_forward=0.,half_x=0.,half_y=0.,preview_decel=.114,
-                              nav_gears=False,command_loss_s=MOVE_TTL,base_frame='base_footprint',output_topic='/control/cmd_vel_request',
-                              min_turn_radius_m=0.,max_angular_rps=.5,max_reverse_mps=0.).items():
+        for key,value in dict(mppi_forward=0.,half_x=0.,half_y=0.,preview_decel=.114,preview_reaction_s=.35,
+                              nav_gears=False,hold_on_gap=False,command_loss_s=MOVE_TTL,base_frame='base_footprint',output_topic='/control/cmd_vel_request',
+                              min_turn_radius_m=0.,max_angular_rps=.5,max_reverse_mps=0.,rear_axle_x_m=0.).items():
             self.declare_parameter(key,value,ParameterDescriptor(read_only=True))
         # /navigation/cmd_vel_request: the navigation runtime forwards it to /chassis/cmd_vel
         # only in NAVIGATION mode (the gamepad shares that guard input in ROS_CONTROL).
@@ -43,16 +43,25 @@ class VelocityAdapter(Node):
         self.loss_s = self.get_parameter('command_loss_s').value
         if not MOVE_TTL <= self.loss_s <= .5:
             raise ValueError('command_loss_s must be within [0.2, 0.5]')
+        # Any gap sends fresh zeros and motion continues with the next new command. Only a fault
+        # reported by the navigator still invalidates the request (user 2026-12-23).
+        self.hold = self.get_parameter('hold_on_gap').value
         self.gears = self.get_parameter('nav_gears').value
         self.forward = self.get_parameter('mppi_forward').value
         self.preview = None
         if self.forward:
+            from .maneuver import FLOOR, Maneuver
             from .mppi import Preview
             if not (0 < self.forward <= .5 and 0 < self.max_reverse_mps <= .3
                     and all(0 < self.get_parameter(k).value <= 1. for k in ('half_x','half_y','preview_decel'))
+                    and 0 < self.get_parameter('preview_reaction_s').value <= 3.
+                    and abs(self.get_parameter('rear_axle_x_m').value) < self.get_parameter('half_x').value
                     and self.get_parameter('output_topic').value == '/navigation/cmd_vel_request'):
                 raise ValueError('Invalid MPPI adapter configuration')
             self.preview = Preview(self)
+            radius = self.get_parameter('min_turn_radius_m').value
+            self.floor, self.maneuver = FLOOR, Maneuver(radius) if radius else None
+            self.pace = 0.  # speed the wheels may still have, falling slower than the command
             self.solver = None
             self.sent = -math.inf
         if self.gears or self.preview:
@@ -138,11 +147,34 @@ class VelocityAdapter(Node):
             self.limit_pub.publish(limit)
             self.solver, self.sent = solver, now
         if not fwd or not rev or self.allowed_since is None or self.gap_failed:
+            if self.maneuver:
+                self.maneuver.reset()
             return 0., 0.
+        pose, path, end = self.preview.view
+        left = (self.status or {}).get('distance_remaining')
+        if type(left) not in (int, float) or not left > .5:
+            end = None  # Beside the goal only the position counts, its heading is not chased.
+        track = self.maneuver and self.maneuver.step(pose, path, v, now, end)
+        if track:
+            # The caps below still apply; scale() slows a sharp turn without widening it.
+            gear, bend = track
+            v = gear*max(self.floor, rev if gear < 0 else fwd)
+            w = v*bend
         cap = rev if v < 0 else fwd
+        if v:
+            cap = min(cap, self.preview.arc_limit(v, w))
         prior = max(0., -previous if v < 0 else previous)
         cap = min(cap, max(.08 if v < 0 else .10, prior + .38*min(.1, max(0., dt))))
-        return scale(v, w, cap, self.get_parameter('max_angular_rps').value)
+        turn = self.get_parameter('max_angular_rps').value
+        v, w = scale(v, w, cap, turn)
+        # The steering answers faster than the speed: at the old speed the full new bend would turn
+        # the wheels past the guard's yaw limit. Open the bend as the car slows down.
+        pace = max(abs(v), self.pace)
+        self.pace = pace-.12*min(.1, max(0., dt))
+        if v:
+            limit = turn*abs(v)/pace
+            w = max(-limit, min(limit, w))
+        return v, w
 
     def moving(self):
         return self.command is not None and (self.command.twist.linear.x != 0. or
@@ -150,7 +182,7 @@ class VelocityAdapter(Node):
 
     def on_command(self,msg):
         # A late callback must not hide a full outage between two timer ticks.
-        if (self.loss_s > MOVE_TTL and self.motion_seen and self.moving()
+        if (not self.hold and self.loss_s > MOVE_TTL and self.motion_seen and self.moving()
                 and time.monotonic()-self.command_at >= self.loss_s):
             self.gap_failed = True
         try:
@@ -195,8 +227,13 @@ class VelocityAdapter(Node):
             epoch = value.get('armed_epoch')
             if (value.get('task') != 'goal' or value.get('active') is not True
                     or value.get('ready') is not True or type(epoch) is not int or epoch < 0
-                    or (self.allowed_since is not None and self.status.get('armed_epoch') != epoch)):
-                self.gap_failed = True
+                    or (self.allowed_since is not None and self.status is not None
+                        and self.status.get('armed_epoch') != epoch)):
+                if self.hold:
+                    self.command = self.allowed_since = None
+                    self.motion_seen = False
+                else:
+                    self.gap_failed = True
         if self.gears:
             epoch = value.get('armed_epoch')
             if value.get('task') != 'goal' or type(epoch) is not int or epoch < 0:
@@ -218,13 +255,26 @@ class VelocityAdapter(Node):
         elif self.allowed_since is None:
             self.allowed_since=time.monotonic();self.command=None
 
+    def back_off(self, status):
+        """Slow move off an obstacle asked for by the goal navigator; the guard checks it like any command."""
+        ask = status.get('escape')
+        epoch = status.get('armed_epoch')
+        if (not self.hold or not self.max_reverse_mps or status.get('active') is not True
+                or status.get('ready') is not True or type(epoch) is not int or epoch < 0
+                or not isinstance(ask, list) or len(ask) != 2
+                or not all(type(v) in (int, float) and math.isfinite(v) for v in ask)
+                or not 0 < abs(ask[0]) <= min(.08, self.max_reverse_mps)+1e-9):
+            return 0., 0.
+        return ackermann_limit(float(ask[0]), float(ask[1]), self.get_parameter('min_turn_radius_m').value,
+                               self.get_parameter('max_angular_rps').value)
+
     def tick(self):
         now=time.monotonic()
         result=TwistStamped();result.header.frame_id=self.get_parameter('base_frame').value
         status=self.status
         healthy=(status is not None and now-self.status_at<=.3
                  and self.count_publishers('/navigation/state')==1)
-        if self.loss_s > MOVE_TTL and self.allowed_since is not None:
+        if not self.hold and self.loss_s > MOVE_TTL and self.allowed_since is not None:
             if (not healthy or status.get('fault', False)
                     or not 0 <= self.get_clock().now().nanoseconds-status['stamp_ns'] <= 300_000_000
                     or (self.motion_seen and self.moving() and now-self.command_at >= self.loss_s)):
@@ -232,6 +282,7 @@ class VelocityAdapter(Node):
         if healthy and not self.gap_failed and not status.get('fault',False):
             if not status['allow_motion']:
                 result.header.stamp=self.get_clock().now().to_msg()
+                result.twist.linear.x,result.twist.angular.z=self.back_off(status)
             elif (self.command is not None and now-self.command_at<=MOVE_TTL
                   and self.count_publishers('/navigation/cmd_vel_raw')==1):
                 result=copy.deepcopy(self.command)  # Never refresh an old command's stamp.
@@ -247,6 +298,8 @@ class VelocityAdapter(Node):
                 result.header.stamp=self.get_clock().now().to_msg()
             elif not self.motion_seen and self.allowed_since is not None and now-self.allowed_since<2.:
                 result.header.stamp=self.get_clock().now().to_msg()  # Initial planning grace, zero only.
+        if self.hold and not (status and status.get('fault')) and result.header.stamp.sec == 0:
+            result.header.stamp = self.get_clock().now().to_msg()  # Zero speed, fresh stamp.
         # Missing/fault status or expired command -> zero with unknown stamp: guard latches FAULT.
         self.pub.publish(result)
         # Diagnose only after sending the stop. Do not flood the executor on a latched fault.

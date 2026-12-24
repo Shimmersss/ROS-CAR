@@ -188,3 +188,10 @@ def test_restart_suppresses_only_planned_guard_loss(monkeypatch):
 
     monkeypatch.setattr(phases.subprocess, 'run', timeout)
     assert _runtime(phases.RuntimeTransitions(), error) == warning
+
+
+def test_navigation_without_a_position_says_what_to_do():
+    from roscar_api.phases import RuntimeTransitions
+    state = dict(generation=1, mode='IDLE', phase='IDLE', detail='relocalization_required')
+    assert RuntimeTransitions().update(state) == '还没有定位，请先在网页上指定位置'
+    assert '失败' in RuntimeTransitions().update(dict(state, detail='relocalization_failed:x'))
