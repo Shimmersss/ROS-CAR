@@ -36,5 +36,5 @@ echo "== recording tools"
 "$PY" tests/test_demo_entrypoints.py || status=1
 "$PY" tests/test_entry_paths.py || status=1
 "$PY" tests/test_sync_to_jetson.py || status=1
-"$PY" -m pytest -q -p no:cacheprovider tests/test_robot_cpu_layout.py tests/test_edit_map.py tests/test_navigation_calibration.py tests/test_webots_navigation.py tests/test_nav_console.py tests/test_field_sim.py || status=1
+"$PY" -m pytest -q -p no:cacheprovider tests/test_robot_cpu_layout.py tests/test_edit_map.py tests/test_navigation_calibration.py tests/test_webots_navigation.py tests/test_nav_console.py tests/test_field_sim.py tests/test_fit_stopping_distance.py || status=1
 exit $status

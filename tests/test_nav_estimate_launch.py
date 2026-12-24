@@ -102,6 +102,12 @@ with TemporaryDirectory() as tmp:
     planned = nav2_config(waiting)['global_costmap']['global_costmap']['ros__parameters']['footprint']
     assert str(corner) in planned, (corner, planned)
     assert all(.1 < v < .5 for v in corner) and options['min_turn_radius_m'] >= .5
+    # MPPI alone may use the planner's margin: it fails at once when no sample is free. Never less than the body.
+    tight = nav2_config(evaluate(**dict(mppi, path_clearance='true', resume_on_clear='true', blocked_wait_s='120.0')))
+    outlines = [yaml.safe_load(tight[k][k]['ros__parameters']['footprint'])[0] for k in ('local_costmap', 'global_costmap')]
+    body = yaml.safe_load(Path(mppi['safety_config']).read_text())['/**']['ros__parameters']
+    for i, key in enumerate(('length_m', 'width_m')):
+        assert body[key]/2 < outlines[0][i] < body[key]/2+.02 < outlines[1][i], outlines
     # Wheel feedback overshoots the command in sharp turns; both limits leave room below the guard's.
     ceiling = yaml.safe_load((share/'config/safety_urdf.yaml').read_text())['/**']['ros__parameters']['max_angular_rps']
     assert plugin['wz_max']*1.68 <= ceiling + 1e-9

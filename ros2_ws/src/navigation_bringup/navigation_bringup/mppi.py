@@ -49,7 +49,9 @@ def configure(root, nav, safety, forward, reverse, radius, *, motion_enabled=Tru
     # A three-point turn stops at every direction change; 4 s counted those as "no progress" and
     # replanned five times in one turn (2026-12-23).
     controller['progress_checker'].update(required_movement_radius=.06, movement_time_allowance=5.)
-    nav['local_costmap']['local_costmap']['ros__parameters']['update_frequency'] = 10.
+    # The adapter stops when this map is older than 0.75 s. At 2 Hz it came every 0.6 s, and with frames
+    # arriving late the car drove 13 m in pulses of 0.3 s (one simulator start, 2026-12-24).
+    nav['local_costmap']['local_costmap']['ros__parameters'].update(update_frequency=10., publish_frequency=5.)
     # Someone stepping into the path is seen by the 2 Hz path check, not a second later.
     nav['global_costmap']['global_costmap']['ros__parameters']['update_frequency'] = 2.
 

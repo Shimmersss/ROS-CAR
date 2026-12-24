@@ -19,6 +19,7 @@ from navigation_bringup.speed_gears import SPEEDS, check_profile
 from navigation_bringup.guard_profile import guard_parameters, read_safety
 
 LIO_ODOM='/navigation/lio_odom'
+LOCAL_MARGIN_M=.01
 
 
 def start(context):
@@ -106,6 +107,11 @@ def start(context):
         c['inflation_layer']['inflation_radius']=radius+.15
         if use_rectangle:
             c['footprint']=str([[x,y],[x,-y],[-x,-y],[-x,y]])
+        if dynamic and key=='local_costmap' and get('path_clearance')=='true':
+            # MPPI gives up at once when all its samples touch, also when only the margin does: 8 stops in
+            # one drive with 5 to 10 cm still free (car, 2026-12-24). The planner and the guard keep the margin.
+            lx,ly=(safety[key]/2+LOCAL_MARGIN_M for key in ('length_m','width_m'))
+            c['footprint']=str([[lx,ly],[lx,-ly],[-lx,-ly],[-lx,ly]])
         if resume_on_clear:
             # A +inf MID360 bin (nothing within range) also erases an obstacle that has left;
             # otherwise a person seen against a long corridor stays in the costmap for good.

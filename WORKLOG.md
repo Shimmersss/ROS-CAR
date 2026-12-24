@@ -1,3 +1,22 @@
+## 2026-12-24 README 加入实车画面
+
+- 新增 `docs/media/`：两段 12-24 跟拍短视频（原视频第三段的 18–33.5 秒和 52–62 秒）及其动图、一张小车截图、一张 12-17 的网页控制台截图。去掉声音和元数据，裁掉画面顶部的墙牌，避开有人脸的片段；只调亮和压缩，未加速。
+- 第一段与录包核对：车减速到 0，后退最快约 0.15 m/s，再绕行；导航状态一直是自主行驶，没有手柄消息。
+- README 的导航状态和车端速度更新到 12-24。
+
+## 2026-12-24 窄处顿挫、手柄断开重连、停车距离分析（未部署）
+
+- 上一批改动已随 PR #45 合并到 main（`abf4a27`），本批在分支 `codex/nav-narrow-gamepad-brake-1224`。
+- 窄处顿挫：MPPI 的局部轮廓由车身每侧加 5 cm 改为 1 cm，规划和 guard 不变；控制失败后在任务内重新规划再继续，最多 2 次。说明和对比见 `docs/MID360导航接入.md`。
+- 过程中的问题：重试最初沿用旧路线，起步场景白等 5 × 5 秒（60 秒，旧代码 34 秒），调头在终点旁 10 cm 处挪动到超时；改为先重新规划后恢复到与旧代码相当。
+- 窄门成功率没有提高（新旧各 5 次都到达 3 次），到达时用时和换向减少。曾怀疑是终点朝向导致规划失败，离线换 12 个朝向都能规划，未做该改动。
+- 手柄：`gamepad.launch.py` 在读手柄的进程退出 2 秒后重建进程和其中两个组件，关机时不重建。原先 `respawn` 在 Humble 只会拉起空进程。新增 `tests/test_gamepad_input_restart.py`（崩溃信号和强杀各一次，2.1 秒后恢复）。测试镜像没有 `joy` 包，恢复的证据是同进程的限频组件；真实接收器拔插未测。
+- 停车距离：新增 `scripts/fit_stopping_distance.py`，从 10 个录包找到 53 次停稳。0.50 m/s 附近滑行约 26 cm，算上最坏延迟需要约 76 cm，现在预留 109 cm。建议值 1.55 秒 / 1.00 m/s²，因高速样本只有 2 次，没有改任何参数，待实车补测。
+- 更正文档：`docs/demo/README.md` 中车端导航速度仍写 0.18，改为 12-24 起的 0.50 / 0.30。
+- 仿真中另见一次：某次启动的仿真里，局部代价地图帧晚到，适配器按 0.75 秒过期归零，`long` 场景 89 秒内一直一顿一顿（正常 32 秒）。重开后未再出现，根因未查清。实车录包里没有这种归零，但有一帧晚到 0.43 秒。MPPI 模式下把该地图的发布由 2 Hz 提到 5 Hz，留出余量。
+- 仿真验证：含 5 Hz 改动的最终代码在标准地图跑 10 个场景各 1 次，全部到达、无碰撞；`rock`、`uturn`、`side` 和窄门的新旧对比是在 5 Hz 改动之前跑的。
+- 测试：ci_unit_tests、check_project、test_demo_entrypoints；Humble 容器中导航单测、gamepad_input_restart、demo_gamepad、nav_gamepad、joy_rate_limiter、nav_estimate_launch、ackermann_maneuvers、navigation_bridges、costmap_live_obstacles、mppi_yaw_overshoot、gears_rpp 3 种、navigation_gears 2 种、directional_clearance 4 种、obstacle_wait 4 种、nav_follow_switch 2 种、runtime_manager 通过。本次未跑 `test_navigation_stack`（上一条已记录它不稳定）。未在 Jetson 或实车运行。
+
 ## 2026-12-24 跟拍视频分析（只分析，未改代码）
 
 - 三段 Osmo Action 5 Pro 视频的 720p 预览版在 `artifacts/nav-run-20261223/video-20261224/`（不入库，已与相机卡逐字节核对），原片只在相机卡里。
