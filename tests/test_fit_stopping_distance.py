@@ -30,3 +30,21 @@ def test_incomplete_stops_do_not_count():
     wheel, cmd = drive(.5)
     gap = (wheel[:, 0] < 2.1) | (wheel[:, 0] > 2.5)
     assert stops(wheel[gap], cmd) == []  # wheel data missing while rolling
+
+
+def test_wheel_data_missing_while_confirming_the_stop():
+    """The wheels stand from 2.70 s; one zero followed by silence proves nothing."""
+    wheel, cmd = drive(.5)
+    t = wheel[:, 0]
+    assert stops(wheel[(t < 2.72) | (t > 3.1)], cmd) == []  # one zero, then silence for longer than the window
+    assert stops(wheel[(t < 2.72) | (t > 2.88)], cmd) == []  # silence inside the window
+    assert len(stops(wheel[(t < 2.97) | (t > 3.4)], cmd)) == 1  # already confirmed: a later gap does not matter
+
+
+def test_false_zero_before_a_gap_does_not_shorten_the_stop():
+    wheel, cmd = drive(.5)
+    t = wheel[:, 0]
+    wheel[np.argmin(np.abs(t-2.3)), 1] = 0.  # still rolling at 0.4 m/s
+    assert stops(wheel[(t < 2.32) | (t > 2.55)], cmd) == []
+    (_, _, rolled, _), = stops(wheel, cmd)  # no gap: the real stop is found, not the false zero
+    assert rolled > .19

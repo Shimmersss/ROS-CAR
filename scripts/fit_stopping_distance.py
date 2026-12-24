@@ -45,10 +45,15 @@ def stops(wheel, cmd):
         if not len(before) or len(roll) < 3:
             continue
         standing = np.abs(roll[:, 1]) < .01
-        # Standing for 0.2 s without a gap in the wheel data.
-        stop = next((k for k in np.flatnonzero(standing)
-                     if standing[k:][roll[k:, 0] <= roll[k, 0]+.2].all() and roll[-1, 0] >= roll[k, 0]+.2), None)
-        if stop is None or np.max(np.diff(roll[:stop+1, 0]), initial=0.) > .15 or roll[0, 0]-t0 > .15:
+        # Standing from sample k through the first sample at least 0.2 s later. The wheel data must be gapless up
+        # to that sample: a single zero before a gap is no proof, and would make the stop look shorter.
+        stop = None
+        for k in np.flatnonzero(standing):
+            sure = np.searchsorted(roll[:, 0], roll[k, 0]+.2-1e-6)
+            if sure < len(roll) and standing[k:sure+1].all():
+                stop = k
+                break
+        if stop is None or np.max(np.diff(roll[:sure+1, 0])) > .15 or roll[0, 0]-t0 > .15:
             continue
         t = np.r_[t0, roll[:stop+1, 0]]
         v = np.abs(np.r_[before[-1, 1], roll[:stop+1, 1]])
