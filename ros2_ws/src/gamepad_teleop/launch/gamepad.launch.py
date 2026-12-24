@@ -2,7 +2,7 @@
 from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction, TimerAction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import ComposableNodeContainer, Node
@@ -22,6 +22,37 @@ def teleop(context):
                  output='screen', parameters=[LaunchConfiguration('config'), overrides])]
 
 
+def joy_input(context):
+    """Reader of the device, started again 2 s after it ends.
+
+    joy_node crashes inside SDL when the receiver is unplugged (car, 2026-12-23) and the gamepad was dead until
+    the whole robot restarted. respawn=True restarts only the empty container in Humble, not its components.
+    A returned gamepad moves nothing: gamepad_teleop wants LB and a neutral throttle again."""
+    def again(event, context):
+        if context.is_shutdown:
+            return None
+        return [LogInfo(msg='Gamepad input ended; starting it again in 2 s'),
+                TimerAction(period=2., actions=[OpaqueFunction(function=joy_input)])]
+
+    # Keep the kHz raw path in-process. Only real device events can refresh
+    # Joy. The limiter preserves timestamps, button edges and the 5% deadzone.
+    return [ComposableNodeContainer(
+        name='gamepad_input', namespace='', package='rclcpp_components',
+        executable='component_container', output='screen', on_exit=again,
+        composable_node_descriptions=[
+            ComposableNode(
+                package='joy_rate_limiter', plugin='JoyRateLimiter', name='joy_rate_limiter',
+                parameters=[{'max_rate_hz': 50.0, 'axis_deadzone': 0.05}],
+                extra_arguments=[{'use_intra_process_comms': True}]),
+            ComposableNode(
+                package='joy', plugin='joy::Joy', name='joy_node',
+                remappings=[('joy', 'joy_raw')],
+                parameters=[{'device_id': LaunchConfiguration('device_id'), 'deadzone': 0.0,
+                             'coalesce_interval_ms': 8, 'autorepeat_rate': 0.0}],
+                extra_arguments=[{'use_intra_process_comms': True}]),
+        ])]
+
+
 def generate_launch_description():
     config = str(Path(get_package_share_directory('gamepad_teleop')) / 'config/gamepad.yaml')
     return LaunchDescription([
@@ -39,23 +70,6 @@ def generate_launch_description():
         DeclareLaunchArgument('follow_mode', default_value='FOLLOW', choices=['FOLLOW', 'NAVIGATION']),
         DeclareLaunchArgument('nav_gears', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('high_gear_enabled', default_value='false', choices=['true', 'false']),
-        # Keep the kHz raw path in-process. Only real device events can refresh
-        # Joy. The limiter preserves timestamps, button edges and the 5% deadzone.
-        ComposableNodeContainer(
-            name='gamepad_input', namespace='', package='rclcpp_components',
-            executable='component_container', output='screen',
-            condition=IfCondition(LaunchConfiguration('with_joy_driver')),
-            composable_node_descriptions=[
-                ComposableNode(
-                    package='joy_rate_limiter', plugin='JoyRateLimiter', name='joy_rate_limiter',
-                    parameters=[{'max_rate_hz': 50.0, 'axis_deadzone': 0.05}],
-                    extra_arguments=[{'use_intra_process_comms': True}]),
-                ComposableNode(
-                    package='joy', plugin='joy::Joy', name='joy_node',
-                    remappings=[('joy', 'joy_raw')],
-                    parameters=[{'device_id': LaunchConfiguration('device_id'), 'deadzone': 0.0,
-                                 'coalesce_interval_ms': 8, 'autorepeat_rate': 0.0}],
-                    extra_arguments=[{'use_intra_process_comms': True}]),
-            ]),
+        OpaqueFunction(function=joy_input, condition=IfCondition(LaunchConfiguration('with_joy_driver'))),
         OpaqueFunction(function=teleop),
     ])
