@@ -4,10 +4,16 @@ import math
 MAX_SPEED = .50
 CRUISE_MIN = .10
 ACCEL = .38
-LATERAL_ACCEL = .16
+LATERAL_ACCEL = .25  # 0.50 m/s on a 1 m radius; tighter turns are limited by the yaw rate
 
 
-def speed_profile(pose, goal, plan, clearance, decel, speed):
+def approach_speed(gap, decel, reaction):
+    """Fastest speed whose reaction and braking distance fits in the gap."""
+    lag = reaction*decel
+    return math.sqrt(lag**2+2*decel*max(0., gap))-lag
+
+
+def speed_profile(pose, goal, plan, clearance, decel, speed, reaction=.35):
     """Return (remaining arc, speed) samples and the first limiting constraint."""
     if (not pose or not goal or len(plan) < 2 or math.isnan(clearance)
             or not all(map(math.isfinite, (*pose, *goal, speed, decel))) or decel <= 0):
@@ -62,9 +68,9 @@ def speed_profile(pose, goal, plan, clearance, decel, speed):
             limits[i], reasons[i] = bound, reasons[i+1]
     # Retain a response allowance for the front scan and goal pose uncertainty.
     for i, s in enumerate(arc[:-1]):
-        for gap, label in ((clearance-.15, 'obstacle'), (math.dist(pose[:2], goal)-.12, 'goal')):
-            lag = .35*decel
-            bound = max(CRUISE_MIN, math.sqrt(lag**2+2*decel*max(0., gap-s))-lag)
+        for gap, label, delay in ((clearance-.08, 'obstacle', reaction),
+                                  (math.dist(pose[:2], goal)-.12, 'goal', .35)):
+            bound = max(CRUISE_MIN, approach_speed(gap-s, decel, delay))
             if bound < limits[i]:
                 limits[i], reasons[i] = bound, label
     # Forward pass from the last delivered request constrains acceleration.

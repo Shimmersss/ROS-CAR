@@ -44,7 +44,8 @@ class Plan:
     steps: tuple
 
 
-def plan(current_module, target_mode, *, stop=False, current_guard=None, restart_navigation=False, new_map=False):
+def plan(current_module, target_mode, *, stop=False, current_guard=None, restart_navigation=False, new_map=False,
+         load_navigation=False):
     """Steps from the running module to target_mode.
 
     current_module: the module now running (None when none). stop=True plans a plain stop:
@@ -55,6 +56,9 @@ def plan(current_module, target_mode, *, stop=False, current_guard=None, restart
     """
     if target_mode not in MODES:
         raise ValueError('unknown_mode')
+    if load_navigation:  # idle with navigation loaded: start it when missing, keep a running one
+        if target_mode != 'IDLE' or stop or restart_navigation or current_guard == 'mapping':
+            raise ValueError('load_requires_idle')
     if current_module is not None and current_module not in set(MODULE_FOR_MODE.values()):
         raise ValueError('unknown_module')
     if stop and target_mode != 'IDLE':
@@ -62,8 +66,10 @@ def plan(current_module, target_mode, *, stop=False, current_guard=None, restart
     if new_map and not restart_navigation:
         raise ValueError('new_map_requires_navigation_restart')
     if restart_navigation:
-        if target_mode != 'IDLE' or stop or current_module not in (None, 'NAVIGATION'):
+        if target_mode != 'IDLE' or stop or current_module not in (None, 'NAVIGATION', 'PERCEPTION'):
             raise ValueError('restart_requires_idle_or_navigation')
+        module = 'NAVIGATION'
+    elif load_navigation:
         module = 'NAVIGATION'
     elif target_mode == 'ROS_CONTROL':
         module = current_module if current_module in TAKEOVER_KEEPS else None

@@ -71,6 +71,12 @@ const reasons = {
   goal_received: '已接收目标',
   waiting_for_goal: '等待选点',
   waiting_for_clear_path: '路径被阻挡，等待重规划',
+  backing_off: '车身贴近障碍，正在慢慢退开',
+  no_room_to_back_off: '车身贴近障碍但退不开，请清开周围或手动挪车',
+  waiting_for_inputs: '数据晚到，恢复后自动继续',
+  lio_pose_jump: '雷达定位跑偏',
+  lio_nonplanar_pose: '雷达定位的高度或倾角异常',
+  localization_jumped: '定位位置跳变，请重新定位',
   navigating: '正在导航',
   goal_retry: '重新规划中',
   goal_failed: '目标执行失败',
@@ -80,6 +86,30 @@ const reasons = {
   scan_stale: '雷达数据过期',
   stale_scan: '雷达数据过期',
   localization_lost: '定位丢失',
+  relocalization_ok: '定位成功，等待导航授权',
+  relocalization_required: '尚未定位成功，请先重新定位',
+  relocalizing_from_last_pose: '正在从上次的位置自动定位，请保持静止。成功后核对车位，再授权一次',
+  guard_reset_required: '请先复位故障或急停（LB+A）',
+  not_in_navigation: '当前模式不能定位，请先停车',
+  relocalization_in_progress: '正在重新定位，请稍候',
+  operator_pose_not_received: '车端未收到指定位置，未开始定位，请重试',
+  registration_not_confirmed: '点云配准没有确认该位置，请核对位置和朝向',
+  navigation_not_ready: '导航模块启动超时，请重试',
+  localization_inputs_missing: '缺少雷达或里程计数据',
+  global_search_timeout: '定位超时',
+  global_match_failed: '定位程序异常退出，请查看车端日志',
+  ambiguous_global_match: '有多处相似位置，请用「定位」指定位置',
+  weak_global_match: '与地图匹配不足，请用「定位」指定位置',
+  vehicle_or_authority_changed: '定位期间车辆移动或状态改变',
+  stationary_disarmed_required: '车辆未保持静止且未授权',
+  not_stationary: '车辆未保持静止且未授权',
+  module_exited: '导航模块已退出',
+  cancelled_by_stop_request: '被停车指令中断',
+  cancelled_by_estop: '被急停中断',
+  cancelled_by_voice_stop: '被语音停车中断',
+  cancelled_by_control_stopped: '被运动保护停车中断',
+  cancelled_by_module_exited: '导航模块已退出，定位中断',
+  cancelled_by_guard_lost_or_conflict: '运动保护异常，定位中断',
   ok: '正常',
   ready: '就绪',
 };
@@ -136,7 +166,7 @@ function status() {
     auth = g.authority_state;
   const armed = auth?.startsWith('ARMED'),
     fault = ['FAULT', 'ESTOP'].includes(auth) || n.fault;
-  const reason = g.obstacle_waiting || ['FAULT', 'ESTOP'].includes(auth) ? g.reason : n.reason || g.reason;
+  const reason = g.obstacle_waiting || g.holding || ['FAULT', 'ESTOP'].includes(auth) ? g.reason : n.reason || g.reason;
   const authText =
     { DISARMED: '未授权', ESTOP: '急停锁存', FAULT: '故障锁存' }[auth] ||
     (armed ? '已授权' : auth || '状态未知');
@@ -169,13 +199,31 @@ function status() {
     title = '遇障停车等待';
     body = translate(g.reason) + ' · ' + g.reason;
     tone = 'warn';
+  } else if (armed && (g.holding || n.reason === 'waiting_for_inputs')) {
+    title = '暂停，等数据恢复';
+    body = '恢复后自动继续，不用复位' + (g.holding ? ' · ' + g.holding : '');
+    tone = 'warn';
   } else if (r.phase === 'ERROR') {
     title = '模块异常';
     body = r.detail || '查看整车状态';
     tone = 'danger';
+  } else if (state.writable && !state.linked) {
+    title = '控制通道未连接 · 正在重连';
+    body = '现在不能定位、授权或选点。' + (map ? '' : '还不知道车端选了哪张地图，暂不显示。');
+    tone = 'warn';
+  } else if (r.phase === 'RELOCALIZING') {
+    title = '正在重新定位';
+    body = '请保持车辆静止，约需 1–2 分钟。期间停车会中断定位。';
+    tone = 'warn';
+  } else if (r.localization_required && !r.mapping && (r.localization_error || r.module === 'NAVIGATION')) {
+    title = '尚未定位成功 · 不能授权导航';
+    body = r.localization_error ? '上次定位失败：' + translate(r.localization_error) : '请先定位。';
+    if (r.last_pose) body += ' 点「导航授权」会从上次的位置自动定位。';
+    tone = 'warn';
   } else if (idle) {
     title = '车辆待机';
-    body = '导航模块未启动，地图仅供选点预览。';
+    body = !r.localization_required ? '导航模块未启动，地图仅供选点预览。' : r.last_pose ?
+      '尚未定位。点「导航授权」或按 LB+Y，会从上次的位置自动定位。' : '尚未定位。请用「定位」指定车的位置，不用先开导航。';
   } else if (warning) {
     ({ title, body, tone } = warning);
   } else if (r.mapping) {
@@ -184,7 +232,8 @@ function status() {
       '实时栅格 ' + map.w + ' × ' + map.h + ' · ' + (d['/scan']?.length || 0) + ' 个雷达点';
   } else if (lio?.ok === false) {
     title = '定位数据不可用';
-    body = translate(lio.reason);
+    body = translate(lio.reason) + (!lio.fault ? '' : r.auto_relocalize && r.last_pose && r.mode !== 'ROS_CONTROL' ?
+      '。车停稳后会自动重新定位，之后需要再授权。' : '。请停车后重新定位。');
     tone = 'warn';
   } else if (state.relative) {
     title = '相对定位 · 未匹配全局地图';
@@ -261,6 +310,8 @@ function status() {
         ? authText
         : g.obstacle_waiting
           ? '障碍等待'
+          : g.holding
+          ? '等数据恢复'
           : armed
             ? '已授权'
             : auth === 'DISARMED'
@@ -688,7 +739,7 @@ function pickInfo() {
           ? '该位置为障碍物'
           : obstacle
             ? '实时障碍占用'
-            : '空闲栅格 · 尚未验证路径',
+            : window.navigateBlock?.() || '空闲栅格 · 尚未验证路径',
   );
   $('savebar').hidden = measure || cell < 0 || cell >= 65 || obstacle;
   $('go').hidden = $('savebar').hidden || !window.canNavigate?.();
@@ -1062,7 +1113,8 @@ async function poll() {
         num(state.car[1]) +
         ' m  ·  ' +
         Math.round((state.car[2] * 180) / Math.PI) +
-        '°',
+        '°' +
+        (state.car_delay > 1.2 ? '  ·  延迟 ' + state.car_delay + ' 秒' : ''),
     );
   else text('frame', 'map');
   samples.push([Date.now(), ...lines.map(([k]) => state.data[k]?.[0])]);

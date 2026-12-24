@@ -120,6 +120,31 @@ def test_loaded_idle_odom_never_overlays_map(feed):
     assert "/scan" not in feed.snapshot()["data"]
 
 
+def test_late_tf_never_blinks_a_ready_car(feed):
+    t = time.monotonic()
+
+    def at(age, ready):
+        feed.put("/robot/state", Obj(data='{"phase":"IDLE","module":"NAVIGATION"}'), t)
+        feed.put("/navigation/state", Obj(data=json.dumps(dict(ready=ready))), t)
+        feed.edges["odom"] = ("map", (1, 0, 0), t - age)
+        feed.edges["base_footprint"] = ("odom", (2, 1, 0), t)
+        return feed.snapshot()
+
+    assert at(0.1, True)["car"] == (3, 1, 0) and at(0.1, True)["car_delay"] < 1
+    late = at(3, True)
+    assert late["car"] == (3, 1, 0) and late["car_delay"] >= 3  # drawn, with its delay
+    assert at(3, False)["car"] is None  # the car itself is unsure
+    assert at(7, True)["car"] is None
+    feed.values["/navigation/state"] = (t - 2, dict(ready=True))
+    feed.edges["odom"] = ("map", (1, 0, 0), t - 3)
+    assert feed.snapshot()["car"] is None  # its last word is old
+    # The position from before a relocalization is not shown as the new one.
+    assert at(0.1, True)["car"]
+    feed.put("/robot/state", Obj(data='{"phase":"RELOCALIZING","module":"NAVIGATION"}'), t)
+    feed.put("/robot/state", Obj(data='{"phase":"IDLE","module":"NAVIGATION"}'), t)
+    assert feed.snapshot()["car"] is None
+
+
 def test_live_grid_survives_until_fetched(feed):
     t = time.monotonic()
     feed.put("/robot/state", Obj(data='{"phase":"IDLE","module":"NAVIGATION"}'), t)
@@ -288,3 +313,135 @@ def test_operator_pose_only_on_the_selected_navigation_map(feed):
     feed.values["/robot/state"] = (t, dict(mode="IDLE", module="NAVIGATION", mapping=True))
     with pytest.raises(ValueError):
         check_pose(feed, dict(q, grid="latest"), "chosen")
+
+
+def test_latched_navigation_map_survives_authorization_only(feed):
+    def robot(**values):
+        feed.put("/robot/state", Obj(data=json.dumps(dict(dict(module="NAVIGATION", mapping=False), **values))), 1)
+
+    robot(generation=3, mode="IDLE")
+    feed.grids["/map"] = feed.grids["/global_costmap/costmap"] = (1, "7", {})
+    robot(generation=4, mode="NAVIGATION")  # LB+Y
+    assert list(feed.grids) == ["/map"]
+    robot(generation=4, mode="IDLE", module=None)  # reload: another map may be selected
+    assert not feed.grids
+    feed.grids["/map"] = (1, "8", {})
+    robot(generation=5, module="NAVIGATION", mapping=True)
+    assert not feed.grids
+
+
+def test_missed_map_is_requested_again(feed, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("nav_console.server.time", Obj(monotonic=lambda: clock[0], time_ns=time.time_ns))
+    kinds = {k: dict(id=i, topic=k, encoding="cdr", schemaName=TOPICS[k])
+             for i, k in enumerate(("/robot/state", "/navigation/state", "/map"), 10)}
+
+    def state(sub, topic, **values):
+        raw = TYPES.serialize_cdr(TYPES.types[TOPICS[topic]](data=json.dumps(values)), TOPICS[topic])
+        return struct.pack("<BIQ", 1, sub, 0) + bytes(raw)
+
+    robot = state(1, "/robot/state", module="NAVIGATION", mapping=False, generation=1)
+    nav = state(2, "/navigation/state", ready=True)
+    packets = iter([json.dumps(dict(op="advertise", channels=list(kinds.values()))), robot, nav, nav, nav, b""])
+
+    def recv():
+        clock[0] += 1.6
+        feed.last_view = clock[0]
+        return next(packets)
+
+    feed.last_view = clock[0]
+    sent = []
+    feed.listen(Obj(settimeout=lambda t: None, recv=recv, send=lambda m: sent.append(json.loads(m))))
+    assert [m["op"] for m in sent] == ["subscribe", "subscribe", "unsubscribe", "subscribe"], sent
+    assert sent[1]["subscriptions"] == [dict(id=3, channelId=12)] and sent[2]["subscriptionIds"] == [3]
+    assert sent[3]["subscriptions"] == [dict(id=4, channelId=12)]
+
+
+def until(check, limit=8.0):
+    end = time.monotonic() + limit
+    while not check():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.02)
+
+
+def test_control_link_reconnects_and_never_sends_late(tmp_path, monkeypatch):
+    from nav_console import link as module
+
+    monkeypatch.setattr(module, "RETRY_S", 0.3)
+    count, seen, hold = tmp_path / "count", tmp_path / "seen", tmp_path / "hold"
+    relay = tmp_path / "relay.py"
+    # First connection drops after a few tickets, as when the car is switched off.
+    relay.write_text(
+        "import json,os,sys,threading,time\n"
+        f"count,seen,hold={str(count)!r},{str(seen)!r},{str(hold)!r}\n"
+        "n=int(open(count).read()) if os.path.exists(count) else 0\n"
+        "open(count,'w').write(str(n+1))\n"
+        "def read():\n"
+        "    for line in sys.stdin:\n"
+        "        open(seen,'a').write(line)\n"
+        "        print(json.dumps(dict(ack=json.loads(line)['id'],ok=True)),flush=True)\n"
+        "while n and os.path.exists(hold): time.sleep(.02)\n"
+        "threading.Thread(target=read,daemon=True).start()\n"
+        "for i in range(10 if n==0 else 10**6):\n"
+        "    print(json.dumps(dict(ticket=str(i),selected='yard')),flush=True); time.sleep(.04)\n"
+    )
+    hold.touch()
+    real = module.subprocess.Popen
+    started = []
+
+    def fake(command, **kw):
+        assert command[0] == "ssh"
+        started.append(real([sys.executable, str(relay)], **kw))
+        return started[-1]
+
+    monkeypatch.setattr(module.subprocess, "Popen", fake)
+    link = module.Link("ws://192.168.2.172:8765", 182, False)
+    try:
+        until(lambda: link.status().get("ticket"))
+        assert link.linked() and link.selected == "yard"
+        until(lambda: len(started) == 2)
+        # Reconnecting: the choice is remembered, but nothing may wait in the new pipe.
+        assert not link.linked() and link.status() == {} and link.selected == "yard"
+        for action in ("goal", "stop", "estop"):
+            with pytest.raises(ValueError):
+                link.send(dict(action=action, client="page-0001"))
+        hold.unlink()
+        until(lambda: link.status().get("ticket"))
+        assert link.send(dict(action="stop", client="page-0001"))["ok"]
+        assert [json.loads(x)["action"] for x in seen.read_text().splitlines()] == ["stop"]
+    finally:
+        monkeypatch.setattr(module, "RETRY_S", 3600)
+        for p in started:
+            p.kill()
+
+
+def test_old_default_map_never_stands_in_for_the_cars_choice(feed):
+    import http.client
+    import threading
+    from nav_console.server import Handler, ThreadingHTTPServer, map_key
+
+    feed.saved = dict(source="old")
+    feed.remote = {map_key("yard"): ({}, {}, b"", True)}
+
+    def shown(link):
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as httpd:
+            httpd.feed, httpd.link = feed, link
+            worker = threading.Thread(target=httpd.serve_forever, daemon=True)
+            worker.start()
+            try:
+                conn = http.client.HTTPConnection(*httpd.server_address, timeout=2)
+                conn.request("GET", "/state")
+                state = json.loads(conn.getresponse().read())
+                conn.close()
+                return state["grids"].get("/map"), state["linked"]
+            finally:
+                httpd.shutdown()
+                worker.join()
+
+    def link(selected, up):
+        return Obj(status=lambda: {}, linked=lambda: up, selected=selected)
+
+    assert shown(None) == ("saved", False)  # read-only page keeps its local copy
+    assert shown(link(None, False)) == (None, False)
+    assert shown(link("yard", False)) == (map_key("yard"), False)
+    assert shown(link("missing", True)) == (None, True)

@@ -47,7 +47,9 @@ bt_navigator:
     odom_topic: /odom
     bt_loop_duration: 25
     default_server_timeout: 20
-    wait_for_service_timeout: 1000
+    # The Python path smoother starts late on a busy computer. After 1 s bt_navigator gave up for good
+    # and Nav2 rejected every goal until a restart (simulation, 2026-12-24).
+    wait_for_service_timeout: 20000
     plugin_lib_names:
     - nav2_compute_path_to_pose_action_bt_node
     - nav2_compute_path_through_poses_action_bt_node
@@ -172,8 +174,15 @@ local_costmap:
       obstacle_layer:
         plugin: nav2_costmap_2d::ObstacleLayer
         enabled: true
+        # Nav2 defaults every height limit of a source to 0.0: only points at exactly z = 0 pass.
+        # The planar scan leaves z = 0 once map->odom carries the 3D registration (z, tilt), and the
+        # global costmap then drops every live obstacle. The scan is already cut by height.
+        min_obstacle_height: -2.0
+        max_obstacle_height: 2.0
         observation_sources: scan
         scan:
+          min_obstacle_height: -2.0
+          max_obstacle_height: 2.0
           topic: /scan
           data_type: LaserScan
           clearing: true
@@ -199,8 +208,15 @@ global_costmap:
       obstacle_layer:
         plugin: nav2_costmap_2d::ObstacleLayer
         enabled: true
+        # Nav2 defaults every height limit of a source to 0.0: only points at exactly z = 0 pass.
+        # The planar scan leaves z = 0 once map->odom carries the 3D registration (z, tilt), and the
+        # global costmap then drops every live obstacle. The scan is already cut by height.
+        min_obstacle_height: -2.0
+        max_obstacle_height: 2.0
         observation_sources: scan
         scan:
+          min_obstacle_height: -2.0
+          max_obstacle_height: 2.0
           topic: /scan
           data_type: LaserScan
           clearing: true
@@ -247,7 +263,8 @@ planner_server:
       non_straight_penalty: 1.2
       cost_penalty: 2.0
       retrospective_penalty: 0.015
-      lookup_table_size: 20.0
+      # Computed at every start: 20 m took 40-60 s on the Jetson. Routes on the car's map stay the same length.
+      lookup_table_size: 5.0
       cache_obstacle_heuristic: false
       smooth_path: true
       smoother:

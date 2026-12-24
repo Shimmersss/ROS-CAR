@@ -11,8 +11,14 @@ if [[ -n "${DEMO_MOTION_FASTDDS_PROFILE:-}" ]]; then
   [[ -r "$DEMO_MOTION_FASTDDS_PROFILE" ]] || { echo 'Cannot read DEMO_MOTION_FASTDDS_PROFILE' >&2; exit 2; }
   export FASTRTPS_DEFAULT_PROFILES_FILE="$DEMO_MOTION_FASTDDS_PROFILE"
 fi
+# Late or missing data stops the car but keeps the authorization, and motion continues when the data
+# is back. ESTOP, B and a second /cmd_vel publisher still need an explicit action; user 2026-12-23.
+auto_resume="${DEMO_AUTO_RESUME:-true}"
+[[ "$auto_resume" == true || "$auto_resume" == false ]] || {
+  echo 'DEMO_AUTO_RESUME must be true/false' >&2; exit 2; }
 mapping_zero_handoff=false
 mapping_high_gear=false
+path_clearance=false
 if [[ "$1" == mapping ]]; then
   mapping_zero_handoff=true
   mapping_high_gear="${DEMO_GAMEPAD_HIGH_GEAR:-false}"
@@ -26,6 +32,12 @@ if [[ "$1" == lidar ]]; then
   mapping_zero_handoff="${NAV_ZERO_HANDOFF:-true}"
   [[ "$mapping_zero_handoff" == true || "$mapping_zero_handoff" == false ]] || {
     echo 'NAV_ZERO_HANDOFF must be true/false' >&2; exit 2; }
+  # Check the body along the path it will really take, not a box for the maximum speed and
+  # steering (that box needs a 1 m wide corridor even at 0.20 m/s); user 2026-12-22. The safety
+  # profile must give directional_rear_axle_x_m, otherwise the guard refuses to start.
+  path_clearance="${NAV_PATH_CLEARANCE:-false}"
+  [[ "$path_clearance" == true || "$path_clearance" == false ]] || {
+    echo 'NAV_PATH_CLEARANCE must be true/false' >&2; exit 2; }
 fi
 if [[ "$1" == lidar || "$1" == mapping ]]; then
   # Gamepad takeover is not stopped by the lidar: commands the runtime forwards from the gamepad
@@ -50,6 +62,8 @@ if [[ "$1" == lidar || "$1" == mapping ]]; then
     resume_on_clear:="$resume_on_clear" \
     mapping_zero_handoff:="$mapping_zero_handoff" \
     manual_override:="$manual_override" \
+    auto_resume:="$auto_resume" \
+    path_clearance:="$path_clearance" \
     mapping_high_gear:="$mapping_high_gear" \
     ignore_near_returns:="$ignore_near_returns" \
     ignore_scan_age:="$ignore_scan_age" \
@@ -63,7 +77,7 @@ if [[ "${DEMO_GAMEPAD_HIGH_GEAR:-false}" == true ]]; then
   manual_reverse=0.30
 fi
 exec ros2 launch motion_guard follow.launch.py \
-  follow_request_topic:=/demo/follow_request motion_enabled:="$MOTION_ENABLED" auto_arm:=false target_auto_recover:="$MOTION_ENABLED" \
+  follow_request_topic:=/demo/follow_request motion_enabled:="$MOTION_ENABLED" auto_arm:=false auto_resume:="$auto_resume" target_auto_recover:="$MOTION_ENABLED" \
   expected_source:=yolo target_frame:=camera_color_optical_frame radar_required:=false \
   pause_on_fall:=true fall_resume_s:=3.0 target_grace_s:=0.6 emergency_kws_required:=false \
   geometry_confirmed:="${FOLLOW_GEOMETRY_CONFIRMED:-false}" mount_calibrated:="${FOLLOW_MOUNT_CALIBRATED:-false}" \

@@ -17,7 +17,9 @@ docker run --rm -e ROS_LOCALHOST_ONLY=1 -e ROS_DOMAIN_ID=214 \
     ROS_DOMAIN_ID=188 python3 /workspace/tests/test_gamepad_scan_recovery.py
     ROS_DOMAIN_ID=189 python3 /workspace/tests/test_guard_manual_override.py
     ROS_DOMAIN_ID=230 python3 /workspace/tests/test_nav_gamepad_runtime.py
-    ROS_DOMAIN_ID=183 python3 /workspace/tests/test_navigation_gears_runtime.py
+    gcc -fPIC -shared -o /tmp/nav_test_clock.so /workspace/tests/nav_test_clock.c
+    LD_PRELOAD=/tmp/nav_test_clock.so ROS_DOMAIN_ID=183 python3 /workspace/tests/test_navigation_gears_runtime.py
+    LD_PRELOAD=/tmp/nav_test_clock.so ROS_DOMAIN_ID=183 python3 /workspace/tests/test_navigation_gears_runtime.py --hold
     ROS_DOMAIN_ID=187 python3 /workspace/tests/test_gamepad_save_map_runtime.py
     ROS_DOMAIN_ID=186 python3 /workspace/tests/test_joy_rate_limiter_runtime.py
     ROS_DOMAIN_ID=231 python3 /workspace/tests/test_demo_nav_follow_switch.py

@@ -33,7 +33,7 @@ SERVICES = dict(
     cancel="/navigation/cancel_goal",
     recover="/control/recover_scan_fault",
 )
-# Same topic as navigation_bringup.global_relocalize.OPERATOR_POSE_TOPIC (latched, map frame).
+# Same topic as demo_motion.runtime_node.OPERATOR_POSE_TOPIC (latched, map frame).
 OPERATOR_POSE = "/navigation/operator_pose"
 MODES = dict(manual="ROS_CONTROL", follow="FOLLOW", navigate="NAVIGATION", idle="IDLE")
 now = time.monotonic
@@ -75,6 +75,8 @@ class Relay(Node):
         self.owner = None
         self.wait_manual = None
         self.pending = None
+        self.pose = None
+        self.pose_wait = None
         self.driving = False
         self.high = False
         self.tickets = {}
@@ -197,7 +199,7 @@ class Relay(Node):
         # up to 100 s; never stop it from here while the runtime is still working.
         if self.pending and t - self.pending[1] > 180:
             self.pending = None
-            self.halt()
+            self.halt("车端 180 秒内没有返回结果，已停车")
         self.tickets = {k: v for k, v in self.tickets.items() if t - v < 0.65}
         k = secrets.token_hex(12)
         self.tickets[k] = t
@@ -361,13 +363,13 @@ class Relay(Node):
             req = LoadMap.Request(map_url=q["name"])
         else:
             req = SetRuntimeMode.Request(mode=MODES[a]) if a in MODES else Trigger.Request()
-        if a == "locate":
-            self.drop_pose()
+        token = (q["id"], now())
+        self.pending = token
+        self.tickets.clear()
+        self.drop_pose()
         if a == "locateAt":
-            # Latched only for this one relocalization: the search node of the restarted module
-            # reads it, and the publisher is destroyed when the call returns, so a later global
-            # relocalization never reuses an old operator pose.
-            self.drop_pose()
+            # The runtime holds the pose from here on, so losing this SSH session cannot turn the
+            # request into a global search. It is called only after it reports this exact stamp.
             self.pose = self.create_publisher(
                 PoseStamped, OPERATOR_POSE, QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
             )
@@ -377,13 +379,13 @@ class Relay(Node):
             m.pose.position.x, m.pose.position.y = float(q["x"]), float(q["y"])
             m.pose.orientation.z, m.pose.orientation.w = math.sin(q["yaw"] / 2), math.cos(q["yaw"] / 2)
             self.pose.publish(m)
-        token = (q["id"], now())
-        self.pending = token
-        self.tickets.clear()
+            stamp = m.header.stamp.sec * 10**9 + m.header.stamp.nanosec
+            self.pose_wait = (stamp, now() + 3.0, token, lambda: self.dispatch(a, q, c, req, token))
+            return
+        self.dispatch(a, q, c, req, token)
 
+    def dispatch(self, a, q, c, req, token):
         def done(f):
-            if a == "locateAt":
-                self.drop_pose()
             if self.pending != token:
                 return
             self.pending = None
@@ -414,9 +416,24 @@ class Relay(Node):
         c.call_async(req).add_done_callback(done)
 
     def drop_pose(self):
-        if getattr(self, "pose", None) is not None:
+        self.pose_wait = None
+        if self.pose is not None:
             self.destroy_publisher(self.pose)
             self.pose = None
+
+    def confirm_pose(self):
+        if self.pose_wait is None:
+            return
+        stamp, deadline, token, start = self.pose_wait
+        if self.pending != token:  # stopped meanwhile
+            self.drop_pose()
+        elif self.fresh("robot").get("operator_pose") == stamp:
+            start()
+            self.drop_pose()
+        elif now() > deadline:
+            self.drop_pose()
+            self.pending = None
+            emit(result=token[0], ok=False, detail="operator_pose_not_received")
 
     def bind(self):
         if not self.manual or not getattr(self, "wait_manual", None):
@@ -453,6 +470,7 @@ def main():
         while rclpy.ok():
             rclpy.spin_once(n, timeout_sec=0.008)
             n.bind()
+            n.confirm_pose()
             if inbox.empty():
                 continue
             q = inbox.get()

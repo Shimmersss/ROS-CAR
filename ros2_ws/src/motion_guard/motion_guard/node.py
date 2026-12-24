@@ -8,6 +8,9 @@ Follow-only options for an unattended follow entry (all default off):
   command decays to zero; a longer gap is a FAULT. Zero output when radar_required.
 - target_auto_recover: a FAULT caused only by the target re-arms once every check passes again.
 ESTOP, emergency-channel and every other fault stay latched and need the explicit reset.
+- auto_resume: late or missing input data (safety.DATA_STOPS) holds zero and keeps the authorization;
+  motion continues once every check passes again. ESTOP, STOP, a zero-stamped request (its source
+  reports a fault), a second /cmd_vel publisher and configuration errors are unchanged.
 - resume_on_clear (EXTERNAL with the lidar only): an obstacle in the stopping envelope holds zero
   under the same authorization and motion resumes on the next valid clear check, instead of
   latching FAULT. Stale scans, feedback, requests and every other failure still latch.
@@ -15,7 +18,11 @@ ESTOP, emergency-channel and every other fault stay latched and need the explici
   operator's gamepad, forwarded by the demo runtime. It skips every scan check (publisher, age,
   clearance) so the operator keeps full control beside obstacles. Authorization, ESTOP, task
   hold, request age, speed limits, the publisher checks and the chassis watchdog still apply.
+- path_clearance (needs directional_clearance): check the body swept along the arcs the vehicle can
+  really follow until it stops (this request, wheel feedback, commands the driver may still hold)
+  instead of a box for the maximum speed and steering. Needs directional_rear_axle_x_m, the pivot.
 """
+from collections import deque
 import json
 import math
 import os
@@ -45,7 +52,8 @@ from roscar_interfaces.srv import SetControlMode, AuthorizeMotion
 from execution_mode_interfaces.srv import TaskHold
 from astra_body_adapter.follow_control import observation_is_fresh
 from astra_body_adapter.fall_pause import FallPause
-from .safety import SOFT_STOPS, obstacle_pause, STATIONARY_LINEAR_MPS, STATIONARY_YAW_RPS, SafetyConfig, clearance
+from .safety import SOFT_STOPS, data_pause, obstacle_pause, STATIONARY_LINEAR_MPS, STATIONARY_YAW_RPS, SafetyConfig, clearance
+from .safety import DRIVER_HOLD_S, PathMotion
 from .authority import MotionAuthority, AuthorityError
 from .task_hold import StationaryLease
 
@@ -70,8 +78,8 @@ class MotionGuard(Node):
                         directional_clearance=False, directional_min_turn_radius_m=0., directional_rear_axle_x_m=0.,
                         radar_required=False, ignore_near_returns=False, ignore_scan_age=False,
                         ignore_scan_timeout=False, resume_on_clear=False, mapping_zero_handoff=False,
-                        manual_override=False,
-                        auto_arm=False, target_grace_s=0., target_auto_recover=False,
+                        manual_override=False, path_clearance=False,
+                        auto_resume=False, auto_arm=False, target_grace_s=0., target_auto_recover=False,
                         pause_on_fall=False, fall_resume_s=3., fall_alarm_timeout_s=.5,
                         emergency_kws_required=True,
                         external_max_linear_mps=0., external_max_reverse_mps=0.,
@@ -100,6 +108,10 @@ class MotionGuard(Node):
             raise ValueError('directional_min_turn_radius_m must be finite and nonnegative')
         if not math.isfinite(axle) or (radius > 0. and abs(axle) >= self.safety.length_m/2):
             raise ValueError('directional_rear_axle_x_m must locate the measured rear axle inside the body')
+        if self.cfg['path_clearance'] and (not self.cfg['directional_clearance'] or not math.isfinite(axle)
+                                           or not 0. < abs(axle) < self.safety.length_m/2):
+            raise ValueError('path_clearance requires directional_clearance and the measured rear axle')
+        self.emitted = deque(maxlen=64)  # (monotonic time, v, w) of nonzero final commands
         self.directional_geometry = dict(min_turn_radius_m=radius, rear_axle_x_m=axle)
         if self.cfg['expected_source'] not in ('astra','yolo','red_object'):
             raise ValueError('Select a real supported target source')
@@ -329,7 +341,10 @@ class MotionGuard(Node):
                 self.request = None
                 self.received.pop('request', None)
                 self.last_cmd, self.last_ok_at = (0., 0.), -math.inf
-                if self.latch_fault('request_timestamp'):
+                if self.cfg['auto_resume'] and stamp > 0.:
+                    if self.authority.armed:
+                        self.publish(0., 0.)  # Late data: tick() holds zero until a good request.
+                elif self.latch_fault('request_timestamp'):
                     self.reason = 'request_timestamp'
                     self.publish(0., 0.)
                 return
@@ -378,8 +393,12 @@ class MotionGuard(Node):
         if invalid or (outside and not mapping):
             raise ValueError('wheel_feedback_outside_clearance_model')
         speeds = {1:safety.max_linear_mps, -1:safety.max_reverse_mps}
+        # With path_clearance the wheels decide when the old direction has ended: the driver may still
+        # execute the last command for DRIVER_HOLD_S, after that only measured motion counts. Waiting
+        # for the worst stop from maximum speed held every direction change for 3-5 s.
         directions = {sign for sign, stamp in self.last_direction_at.items()
-                      if now-stamp <= safety.reaction_s+speeds[sign]/safety.deceleration_mps2}
+                      if now-stamp <= (DRIVER_HOLD_S if self.cfg['path_clearance']
+                                       else safety.reaction_s+speeds[sign]/safety.deceleration_mps2)}
         if abs(v) > STATIONARY_LINEAR_MPS:
             directions.add(1 if v>0. else -1)
         elif abs(w) > STATIONARY_YAW_RPS:
@@ -454,7 +473,7 @@ class MotionGuard(Node):
             return True,'ready_without_radar',t.linear.x,t.angular.z
         if self.scan.header.frame_id != self.cfg['scan_frame']:
             return False,'unexpected_scan_frame',0.,0.
-        directions = None
+        directions = path = None
         if self.cfg['directional_clearance'] and self.command_mode == 'EXTERNAL':
             radius = self.directional_geometry['min_turn_radius_m']
             if radius and abs(t.angular.z)*radius > abs(t.linear.x)+1.e-9:
@@ -463,6 +482,12 @@ class MotionGuard(Node):
                 directions = self.braking_directions(safety, now_ros)
             except ValueError as exc:
                 return False,str(exc),0.,0.
+            if self.cfg['path_clearance']:
+                moving = self.wheel_odom.twist.twist
+                since = time.monotonic()-DRIVER_HOLD_S
+                path = PathMotion.build(t.linear.x, t.angular.z, (moving.linear.x, moving.angular.z),
+                                        [(a, b) for at, a, b in tuple(self.emitted) if at >= since],
+                                        self.cfg['directional_rear_axle_x_m'])
         try:
             tr=self.buffer.lookup_transform(self.cfg['base_frame'],self.cfg['scan_frame'],
                                              Time.from_msg(self.scan.header.stamp)).transform
@@ -475,7 +500,7 @@ class MotionGuard(Node):
             clear,reason=clearance(self.scan,(xyz.x,xyz.y,yaw),t.linear.x,t.angular.z,safety,
                                    active_directions=directions, **self.directional_geometry,
                                    mapping_zero_handoff=self.cfg['mapping_zero_handoff'],
-                                   ignore_near_returns=self.cfg['ignore_near_returns'])
+                                   ignore_near_returns=self.cfg['ignore_near_returns'], path=path)
             return clear,reason,t.linear.x,t.angular.z
         except TransformException:
             return False,'tf_unavailable_at_scan_time',0.,0.
@@ -529,6 +554,7 @@ class MotionGuard(Node):
         msg=Twist(); msg.linear.x=float(v); msg.angular.z=float(w); self.pub.publish(msg)
         if self.cfg['directional_clearance'] and v:
             self.last_direction_at[1 if v>0. else -1] = time.monotonic()
+            self.emitted.append((time.monotonic(), float(v), float(w)))
 
     def on_task_hold(self, request, response):
         now = time.monotonic()
@@ -604,7 +630,8 @@ class MotionGuard(Node):
             reason = 'target_grace:'+reason
         waiting = obstacle_pause(self.cfg['resume_on_clear'],
                                  self.authority.armed and self.command_mode == 'EXTERNAL', ready, reason)
-        if not waiting and not in_grace and not ready and reason not in SOFT_STOPS:
+        holding = not in_grace and data_pause(self.cfg['auto_resume'], self.authority.armed, ready, reason)
+        if not waiting and not holding and not in_grace and not ready and reason not in SOFT_STOPS:
             self.latch_fault(reason)
         if self.authority.armed and ready:
             self.last_ok_at, self.last_cmd = now, (v, w)
@@ -615,7 +642,7 @@ class MotionGuard(Node):
             mode=self.mode, authority_state=self.authority.state,
             authority_epoch=self.authority.epoch, command_mode=self.command_mode,
             ready=ready, reason=reason, last_fault=self.last_fault, fall_paused=fall_blocked,
-            obstacle_waiting=waiting,
+            obstacle_waiting=waiting, holding=reason if holding else '',
             motion_enabled=self.cfg['motion_enabled'], emergency_healthy=self.emergency_healthy(),
             target_recovery_pending=(follow and self.cfg['target_auto_recover']
                                      and self.authority.state == 'FAULT'

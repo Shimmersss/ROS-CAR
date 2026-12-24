@@ -14,6 +14,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from motion_guard.safety import SafetyConfig, directional_bounds
 from navigation_bringup import mid360_launch
+from navigation_bringup import last_pose
 from navigation_bringup.speed_gears import SPEEDS, check_profile
 from navigation_bringup.guard_profile import guard_parameters, read_safety
 
@@ -95,6 +96,10 @@ def start(context):
         # Nav2 uses the stationary padded body. The guard checks the live directional
         # stopping envelope from scan and wheel feedback independently of the costmaps.
         _,x,y=directional_bounds(footprint,0,0.)
+        if get('path_clearance')=='true':
+            # The guard then checks the padded body itself. The wider box closed 0.6 m passages to a
+            # 0.2 m car that the guard lets through (simulation, 2026-12-24).
+            x,y=(safety[key]/2+safety['margin_m']+safety['sampling_margin_m'] for key in ('length_m','width_m'))
         radius=math.hypot(x,y)
     for key in ('local_costmap','global_costmap'):
         c=nav[key][key]['ros__parameters'];c['robot_radius']=radius
@@ -141,7 +146,9 @@ def start(context):
             f.update(allow_reversing=True,min_lookahead_dist=.26,lookahead_time=1.5)
         controller['goal_checker']['xy_goal_tolerance']=tolerance
         planner.update(motion_model_for_search='REEDS_SHEPP', tolerance=min(.05,tolerance),
-                       change_penalty=.15,cost_penalty=3.,smooth_path=False)
+                       # Below 5 a tight turn became a chain of 9 cm legs with a direction change after each.
+                       # They are shorter than the controller's cusp tolerance (car, 2026-12-24).
+                       change_penalty=5.,cost_penalty=3.,smooth_path=False)
     nav['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']=str(root/'behavior_trees'/tree)
     nav['bt_navigator']['ros__parameters']['default_nav_through_poses_bt_xml']=str(root/'behavior_trees/through_poses.xml')
     if mid360:
@@ -233,8 +240,12 @@ def start(context):
     if maneuvers:
         adapter['max_reverse_mps']=float(safety['max_reverse_mps'])
     if dynamic:
-        adapter.update(mppi_forward=nav_speed, max_reverse_mps=reverse, half_x=float(x), half_y=float(y),
-                       preview_decel=min(.114, float(safety['deceleration_mps2'])))
+        from navigation_bringup.mppi import yaw_limit
+        # scale() slows down with the yaw rate, so a sharp turn keeps its radius.
+        adapter.update(max_angular_rps=yaw_limit(safety), mppi_forward=nav_speed, max_reverse_mps=reverse, half_x=float(x), half_y=float(y),
+                       # Slow down before the guard's own stopping distance reaches an obstacle.
+                       preview_decel=float(safety['deceleration_mps2']), preview_reaction_s=float(safety['reaction_s']),
+                       rear_axle_x_m=float(safety.get('directional_rear_axle_x_m') or 0.))
     localization={'localization_health_timeout_s':1.25} if mid360 and mode=='localization' else {}
     if task=='goal':
         # Goal navigation needs no camera: motion_guard EXTERNAL mode (explicit set_mode +
@@ -247,8 +258,15 @@ def start(context):
         if gateway and mid360 and mode == 'localization':
             # Only the zero-output interval may use the guard's larger request budget.
             adapter['command_loss_s'] = max(.2, min(.5, float(safety.get('request_timeout_s', .2))))
+        adapter['hold_on_gap'] = blocked_wait > 0
         runtime_gate={'runtime_state_topic':'/robot/state'} if gateway else {}
         goal_options={'retry_aborted_goal':True} if maneuvers else {}
+        if gateway and mid360 and mode == 'localization':
+            goal_options.update(last_pose_file=str(last_pose.default_path()), map_file=get('map'),
+                                cloud_file=get('cloud_map'))
+        if maneuvers and use_rectangle and directional and blocked_wait > 0:
+            goal_options.update(escape_half_x_m=float(x), escape_half_y_m=float(y), min_turn_radius_m=turn_radius,
+                                rear_axle_x_m=float(safety.get('directional_rear_axle_x_m') or 0.))
         goal_options.update(blocked_wait_s=blocked_wait,
                             accept_clicked_point=gateway and mid360 and mode=='localization')
         nodes.extend([
@@ -269,6 +287,7 @@ def start(context):
                                 emergency_kws_required=get('emergency_kws_required')=='true',
                                 directional_clearance=directional,
                                 resume_on_clear=resume_on_clear)
+        if task=='goal' and blocked_wait>0: params.append({'auto_resume': True})
         nodes.append(Node(package='motion_guard',executable='guard',parameters=params,output='screen'))
     elif get('runtime_gateway')=='true':
         # The demo owns this launch as one module. Surface loss of any resident process
@@ -297,6 +316,8 @@ def generate_launch_description():
           DeclareLaunchArgument('min_turn_radius_m',default_value='0.4'),
           DeclareLaunchArgument('ackermann_maneuvers',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('directional_clearance',default_value='false',choices=['true','false']),
+          # Must match the guard's path_clearance: plan with the body outline that check uses.
+          DeclareLaunchArgument('path_clearance',default_value='false',choices=['true','false']),
           # task:=goal: pause (not FAULT) for an obstacle, resume after this many clear seconds; 0 = off.
           DeclareLaunchArgument('resume_on_clear',default_value='false', choices=['true','false']),
           # task:=goal: keep retrying a goal Nav2 gave up on for this long without progress; 0 = off.

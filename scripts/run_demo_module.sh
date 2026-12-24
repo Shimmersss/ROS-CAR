@@ -30,6 +30,7 @@ case "${1:-}" in
           "min_turn_radius_m:=${NAV_MIN_TURN_RADIUS_M:-0.4}"
           "ackermann_maneuvers:=$maneuvers"
           "directional_clearance:=${NAV_DIRECTIONAL_CLEARANCE:-false}"
+          "path_clearance:=${NAV_PATH_CLEARANCE:-false}"
           "goal_xy_tolerance_m:=${NAV_GOAL_XY_TOLERANCE_M:-0.08}"
           "check_progress:=${NAV_CHECK_PROGRESS:-true}"
           "rectangular_footprint:=${NAV_RECTANGULAR_FOOTPRINT:-true}")

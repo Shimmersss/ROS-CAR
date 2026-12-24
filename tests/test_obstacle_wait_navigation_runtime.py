@@ -49,9 +49,11 @@ def cast(x, y, angle, segments):
 
 
 class Car(Node):
-    def __init__(self):
+    def __init__(self, wall=False):
         super().__init__('obstacle_wait_fixture')
         self.x = self.y = self.yaw = self.v = self.w = 0.
+        if wall:  # nose slanted at the left wall
+            self.y, self.yaw = .92, .45
         self.command_at = self.last = time.monotonic()
         self.command = (0., 0.)
         self.segments = WALLS+DOOR+PEOPLE
@@ -76,9 +78,11 @@ class Car(Node):
         grid.info.origin.orientation.w = 1.
         def cell(col, row):
             x, y = -2.5+(col+.5)*.05, -1.5+(row+.5)*.05
-            return 0 if -2. < x < END and abs(y) < WALL else 100
+            # The recorded map wall was a cell closer than the scan showed.
+            return 0 if -2. < x < END and abs(y) < WALL-(.05 if wall else 0.) else 100
         grid.data = [cell(c, r) for r in range(60) for c in range(340)]
         self.map_pub.publish(grid)
+        self.lost = set()  # inputs that stopped arriving
         self.create_timer(.025, self.feed)
         self.create_timer(.1, self.scan)
 
@@ -114,13 +118,16 @@ class Car(Node):
         t = self.transform('odom', 'base_footprint')
         t.transform.translation.x, t.transform.translation.y = self.x, self.y
         t.transform.rotation.z, t.transform.rotation.w = math.sin(self.yaw/2), math.cos(self.yaw/2)
-        self.tf.sendTransform(t)
+        if 'pose' not in self.lost:
+            self.tf.sendTransform(t)
         o = Odometry(header=t.header, child_frame_id='base_footprint')
         o.pose.pose.position.x, o.pose.pose.position.y = self.x, self.y
         o.pose.pose.orientation = t.transform.rotation
         o.twist.twist.linear.x, o.twist.twist.angular.z = self.v, self.w
-        self.odom_pub.publish(o)
-        self.wheel_pub.publish(o)
+        if 'pose' not in self.lost:
+            self.odom_pub.publish(o)
+        if 'wheels' not in self.lost:
+            self.wheel_pub.publish(o)
         for (ax, ay), (bx, by) in self.segments:  # URDF body never touches anything
             # All segments are axis aligned. Clip against the oriented body on
             # the segment and body axes (separating axis theorem).
@@ -139,13 +146,16 @@ class Car(Node):
         s.range_min, s.range_max = .1, 10.
         ranges = [cast(self.x, self.y, self.yaw+s.angle_min+i*s.angle_increment, self.segments) for i in range(360)]
         s.ranges = [r if r <= 10. else math.inf for r in ranges]
-        self.scan_pub.publish(s)
+        if 'scan' not in self.lost:
+            self.scan_pub.publish(s)
 
 
 def main():
-    detour = "--detour" in sys.argv
+    gaps = "--data-gaps" in sys.argv
+    wall = "--wall" in sys.argv
+    detour = "--detour" in sys.argv or gaps or wall
     share = Path(get_package_share_directory('navigation_bringup'))
-    with TemporaryDirectory() as temp, open('/tmp/obstacle-wait-test-detour.log' if detour else '/tmp/obstacle-wait-test.log', 'w') as log:
+    with TemporaryDirectory() as temp, open('/tmp/obstacle-wait-test-wall.log' if wall else '/tmp/obstacle-wait-test-gaps.log' if gaps else '/tmp/obstacle-wait-test-detour.log' if detour else '/tmp/obstacle-wait-test.log', 'w') as log:
         launch = Path(temp)/'fixture.launch.py'
         launch.write_text('''from pathlib import Path
 import runpy
@@ -153,23 +163,28 @@ from ament_index_python.packages import get_package_share_directory
 nav = runpy.run_path(str(Path(get_package_share_directory('navigation_bringup'))/'launch/navigation.launch.py'))
 nav['mid360_launch'].point_lio_node = lambda *_: None
 nav['mid360_launch'].processing_nodes = lambda _cfg, **_options: []
+names = nav['generate_launch_description'].__globals__
+if PATH_CLEARANCE:  # as on the car: the guard checks the arc being driven
+    guard = names['guard_parameters']
+    names['guard_parameters'] = lambda *a, **k: guard(*a, **k)+[{
+        'path_clearance': True, 'directional_rear_axle_x_m': -.07}]
 def generate_launch_description():
     start = nav['start']
     nav['generate_launch_description'].__globals__['start'] = lambda context: [
         a for a in start(context) if a is not None]
     return nav['generate_launch_description']()
-''')
+'''.replace('PATH_CLEARANCE', str(wall)))
         env = dict(os.environ, XDG_STATE_HOME=temp)
         proc = subprocess.Popen(['ros2', 'launch', str(launch), 'task:=goal', 'mode:=external',
                                  'start_lidar_driver:=false', 'directional_clearance:=true', 'motion_enabled:=true',
                                  'emergency_kws_required:=false', 'rectangular_footprint:=true',
                                  'nav_speed_mps:=0.10', 'resume_on_clear:=true', 'blocked_wait_s:=120.0',
-                                 'check_progress:=true',
+                                 'check_progress:=true', f'ackermann_maneuvers:={str(wall).lower()}',
                                  f'mid360_config:={share}/config/mid360_estimate.yaml',
                                  f'safety_config:={share}/config/safety_urdf.yaml'],
                                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env)
         rclpy.init()
-        node = Car()
+        node = Car(wall)
         if detour:
             node.segments = WALLS
 
@@ -217,6 +232,37 @@ def generate_launch_description():
             node.segments = WALLS if detour else WALLS+DOOR
             run(2.)
             node.goal_pub.publish(goal)
+            if wall:
+                wait(lambda: node.nav['reason'] == 'backing_off', 30, 'start backing off')
+                wait(lambda: node.nav['reason'] != 'backing_off', 15, 'finish backing off')
+                moved = math.hypot(node.x, node.y-.92)
+                assert .04 < moved < .3 and node.y < .92, (node.x, node.y)
+                print(f'PASS backed {moved:.2f} m off the wall without a new goal', flush=True)
+                wait(lambda: node.nav['reason'] == 'goal_reached', 75, 'reach the goal')
+                armed()
+                assert abs(node.x-5.) < .4 and node.control['authority_epoch'] == epoch
+                print(f'PASS goal reached at x={node.x:.2f} with one goal and one authorization', flush=True)
+                return
+            if gaps:
+                for lost in ('scan', 'pose', 'wheels'):
+                    start = node.x
+                    wait(lambda: node.x > start+.3 and node.v > .05, 30, 'drive before losing '+lost)
+                    node.lost.add(lost)
+                    wait(lambda: node.v == 0. and node.command == (0., 0.), 3., 'stop without '+lost)
+                    held = node.x
+                    run(3.)
+                    armed()
+                    assert node.x == held and node.nav['active'] and not node.nav['fault'], node.nav
+                    assert node.control['holding'] or node.nav['reason'] == 'waiting_for_inputs', (node.control, node.nav)
+                    node.lost.clear()
+                    back = time.monotonic()
+                    wait(lambda: node.x > held+.05, 15, 'continue after '+lost)
+                    print(f'PASS {lost} lost: stopped, then drove on {time.monotonic()-back:.1f} s after it returned', flush=True)
+                wait(lambda: node.nav['reason'] == 'goal_reached', 60, 'reach the goal')
+                armed()
+                assert abs(node.x-5.) < .4 and node.control['authority_epoch'] == epoch
+                print(f'PASS goal reached at x={node.x:.2f} with one goal and one authorization', flush=True)
+                return
             if detour:
                 wait(lambda: node.x > .3, 20, 'start straight')
                 assert abs(node.y) < .1

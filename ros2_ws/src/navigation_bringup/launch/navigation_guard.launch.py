@@ -26,7 +26,9 @@ def start(context):
                               resume_on_clear=get('resume_on_clear') == 'true')
     params.append({
         'mapping_zero_handoff': get('mapping_zero_handoff') == 'true',
+        'auto_resume': get('auto_resume') == 'true',
         'manual_override': get('manual_override') == 'true',
+        'path_clearance': get('path_clearance') == 'true',
         'ignore_near_returns': get('ignore_near_returns') == 'true',
         'ignore_scan_age': get('ignore_scan_age') == 'true',
         'ignore_scan_timeout': get('ignore_scan_timeout') == 'true',
@@ -42,7 +44,9 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('safety_config'),
         DeclareLaunchArgument('mapping_zero_handoff', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('auto_resume', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('manual_override', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('path_clearance', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('mapping_high_gear', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('motion_enabled', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('emergency_kws_required', default_value='true', choices=['true', 'false']),

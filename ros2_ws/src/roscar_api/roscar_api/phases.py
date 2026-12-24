@@ -184,6 +184,8 @@ class RuntimeTransitions:
             return '正在重新定位，请保持小车静止'
         if phase == 'IDLE' and detail.startswith('relocalization_') and not estop:
             self.active = None
+            if detail == 'relocalization_required':
+                return '还没有定位，请先在网页上指定位置'
             return ('定位成功，等待导航授权' if detail == 'relocalization_ok'
                     else '定位失败，请检查地图和小车位置')
         if phase == 'STARTING':

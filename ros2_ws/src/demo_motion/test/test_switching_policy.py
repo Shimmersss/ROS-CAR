@@ -89,6 +89,8 @@ def test_fresh_navigation_stack_without_motion():
     assert p.source == 'none' and p.guard == 'lidar'
     assert plan(None, 'IDLE', restart_navigation=True).steps == (
         'zero_and_stop', 'stop_guard', 'start_guard:lidar', 'start_module:NAVIGATION')
+    assert plan('PERCEPTION', 'IDLE', restart_navigation=True).steps == (
+        'zero_and_stop', 'stop_module', 'stop_guard', 'start_guard:lidar', 'start_module:NAVIGATION')
     for target in ('NAVIGATION', 'ROS_CONTROL', 'FOLLOW'):
         with pytest.raises(ValueError):
             plan('NAVIGATION', target, restart_navigation=True)
@@ -106,3 +108,15 @@ def test_mapping_profile_remains_for_takeover_but_not_localization():
         'zero_and_stop', 'stop_module', 'stop_guard', 'start_guard:lidar', 'start_module:NAVIGATION')
     with pytest.raises(ValueError):
         plan(None, 'ROS_CONTROL', new_map=True)
+
+
+def test_loading_navigation_keeps_a_running_module():
+    assert plan('NAVIGATION', 'IDLE', load_navigation=True).steps == ('zero_and_stop',)
+    p = plan(None, 'IDLE', load_navigation=True)
+    assert p.source == 'none' and p.steps == (
+        'zero_and_stop', 'stop_guard', 'start_guard:lidar', 'start_module:NAVIGATION')
+    for bad in (dict(target_mode='NAVIGATION'), dict(target_mode='IDLE', stop=True),
+                dict(target_mode='IDLE', restart_navigation=True),
+                dict(target_mode='IDLE', current_guard='mapping')):
+        with pytest.raises(ValueError):
+            plan('NAVIGATION', load_navigation=True, **bad)

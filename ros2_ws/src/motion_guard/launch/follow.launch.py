@@ -16,6 +16,7 @@ def start(context):
     target_frame=LaunchConfiguration('target_frame').perform(context) or c['target_frame']
     pause=LaunchConfiguration('pause_on_fall').perform(context)=='true'
     auto=LaunchConfiguration('auto_arm').perform(context)=='true'
+    auto_resume=LaunchConfiguration('auto_resume').perform(context)=='true'
     recover=LaunchConfiguration('target_auto_recover').perform(context)=='true'
     linear=float(LaunchConfiguration('max_linear_mps').perform(context) or c['max_linear_mps'])
     return [Node(package='astra_body_adapter',executable='person_follower',output='screen',
@@ -41,6 +42,7 @@ def start(context):
                     'command_mode':'FOLLOW' if auto or recover else 'IDLE',
                     'target_grace_s':float(LaunchConfiguration('target_grace_s').perform(context)),
                     'target_auto_recover':recover,
+                    'auto_resume':auto_resume,
                     'emergency_kws_required':LaunchConfiguration('emergency_kws_required').perform(context)=='true',
                     'geometry_confirmed':LaunchConfiguration('geometry_confirmed').perform(context)=='true',
                     'mount_calibrated':LaunchConfiguration('mount_calibrated').perform(context)=='true',
@@ -61,6 +63,7 @@ def generate_launch_description():
         # Brief target-gap tolerance in FOLLOW (0 = off); see motion_guard/node.py.
         DeclareLaunchArgument('target_grace_s',default_value='0.0'),
         # Re-arm after a target-only FAULT once the target is valid again (Route A behaviour).
+        DeclareLaunchArgument('auto_resume',default_value='false',choices=['true','false']),
         DeclareLaunchArgument('target_auto_recover',default_value='false',choices=['true','false']),
         # Voice emergency-KWS heartbeat; false only when the operator explicitly runs without voice.
         DeclareLaunchArgument('emergency_kws_required',default_value='true',choices=['true','false']),

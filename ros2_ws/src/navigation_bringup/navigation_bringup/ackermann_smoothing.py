@@ -7,6 +7,7 @@ import numpy as np
 
 KNOT_SPACING = .085
 MAX_CORRIDOR_OFFSET = .12
+END_RADIUS_RATIO = 1.6  # the last arc leaves steering in reserve to correct a sideways miss
 
 
 class FootprintGrid:
@@ -125,6 +126,43 @@ def smooth_segment(segment, gear, grid, min_turn_radius, deadline):
             headings[[0, -1]] = start_end
             return np.column_stack((points, headings)), float(np.max(np.abs(curvature)))
     return None
+
+
+def relax_end(route, grid, min_turn_radius):
+    """Drive straight into the goal instead of turning to its heading, which arrival does not check.
+
+    The planner ends in a full-lock turn to that heading. A car that misses sideways there cannot correct
+    it and rocks beside the goal (simulation, 2026-12-24). Unchanged when no gentle, clear arc fits."""
+    if len(route) < 5 or not np.isfinite(route).all():
+        return route
+    steps = np.diff(route[:, :2], axis=0)
+    ahead = np.cos(route[:-1, 2])*steps[:, 0] + np.sin(route[:-1, 2])*steps[:, 1]
+    first = 0 if (ahead >= 0).all() else int(np.flatnonzero(ahead < 0)[-1]) + 1
+    left = np.r_[np.cumsum(np.hypot(*steps.T)[::-1])[::-1], 0.]
+    turn = [abs(math.remainder(yaw-route[-1, 2], math.tau)) for yaw in route[first:][left[first:] <= .5, 2]]
+    if len(turn) < 3 or max(turn) < .2:
+        return route
+    for back in (.4, .6, .8, 1., 1.3, 1.6, 2.):
+        start = int(np.flatnonzero(left >= min(back, left[first]))[-1])
+        x, y, yaw = route[start]
+        dx, dy = route[-1, :2] - (x, y)
+        along, side = dx*math.cos(yaw)+dy*math.sin(yaw), dy*math.cos(yaw)-dx*math.sin(yaw)
+        bend = 2*side/max(along**2+side**2, 1e-9)
+        if along > .1 and abs(bend) <= 1/(END_RADIUS_RATIO*min_turn_radius):
+            total = 2*math.atan2(side, along)  # heading change of the arc
+            length = total/bend if abs(bend) > 1e-6 else along
+            s = np.linspace(0., length, max(3, math.ceil(length/.025)+1))
+            turned = bend*s
+            forward, across = s*np.sinc(turned/math.pi), s*np.sinc(turned/(2*math.pi))*np.sin(turned/2)
+            points = np.column_stack((x+forward*math.cos(yaw)-across*math.sin(yaw),
+                                      y+forward*math.sin(yaw)+across*math.cos(yaw)))
+            points[-1] = route[-1, :2]  # exactly the goal
+            if grid.swept_clear(points, yaw+turned, min_turn_radius):
+                keep = np.r_[1:len(s)-1:3, len(s)-1]
+                return np.vstack((route[:start+1], np.column_stack((points, yaw+turned))[keep]))
+        if left[first] <= back:
+            break
+    return route
 
 
 def smooth_path(route, grid, min_turn_radius, duration):

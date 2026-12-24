@@ -177,7 +177,8 @@ try:
         time.sleep(2.4)
         assert len(vel) > moving + 20 and all(t.linear.x * throttle > 0 for t in vel[moving:])
         pad_state['on'] = False
-        until(lambda: manager.phase == 'IDLE' and producers() == 0, 2.)
+        until(lambda: vel[-1].linear.x == 0., 1.)
+        until(lambda: manager.phase == 'IDLE' and producers() == 0, 7.)
         assert not guard.authority.armed and vel[-1].linear.x == 0.
         stopped = len(vel)
         pad_state['on'] = True
@@ -190,8 +191,22 @@ try:
     assert pad.logic.gear == 0 and guard.safety.max_linear_mps == .2
     press(LB, linear=1.)
     until(lambda: vel[-1].linear.x > 0)
+    pad_state['on'] = False  # a short gap: zero, then the held LB and stick drive on
+    until(lambda: vel[-1].linear.x == 0., 1.)
+    time.sleep(.2)
+    assert (manager.mode, manager.phase) == ('ROS_CONTROL', 'ACTIVE') and vel[-1].linear.x == 0.
+    pad_state['on'] = True
+    until(lambda: vel[-1].linear.x > 0, 1.)
+    pad_state['on'] = False  # longer than 1 s: needs a neutral throttle first
+    until(lambda: vel[-1].linear.x == 0., 1.)
+    time.sleep(1.)
+    pad_state['on'] = True; time.sleep(.3)
+    assert manager.phase == 'ACTIVE' and vel[-1].linear.x == 0.
+    press(LB); press(LB, linear=1.)
+    until(lambda: vel[-1].linear.x > 0, 1.)
     pad_state['on'] = False  # unplugged: /joy stops
-    until(lambda: manager.phase == 'IDLE' and producers() == 0, 3.)
+    until(lambda: vel[-1].linear.x == 0., 1.)
+    until(lambda: manager.phase == 'IDLE' and producers() == 0, 7.)
     assert vel[-1].linear.x == 0.
     pad_state['on'] = True; press()
 

@@ -51,6 +51,9 @@ TOPICS = {
 }
 
 
+TF_FRESH_S = 1.2
+
+
 def yaw(q):
     return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 
@@ -141,6 +144,20 @@ class Feed:
             self.bad = set()
             self.scan_frame = None
 
+    def tf_limit(self, now):
+        """Longest transform age to draw with.
+
+        The car calls itself ready only while its own map pose is under 0.5 s old. /tf can reach this
+        page seconds late on a busy Jetson, so a ready car keeps its last position instead of blinking.
+        """
+        stamp, nav = self.values.get("/navigation/state", (-100, {}))
+        return 6.0 if nav.get("ready") is True and now - stamp < 1.5 else TF_FRESH_S
+
+    def car_delay(self, now):
+        ages = [now - self.edges[k][2] for k in ("base_footprint", "odom")
+                if k in self.edges and self.edges[k][2] is not None]
+        return max(ages, default=0)
+
     def transform(self, frame, now, target="map"):
         result = (0, 0, 0)
         seen = set()
@@ -155,7 +172,7 @@ class Feed:
                 return None
             seen.add(frame)
             parent, offset, stamp = self.edges[frame]
-            if stamp is not None and now - stamp > 1.2:
+            if stamp is not None and now - stamp > self.tf_limit(now):
                 return None
             result = compose(offset, result)
             frame = parent
@@ -178,12 +195,28 @@ class Feed:
                 raise ValueError("Invalid state")
             if topic == "/robot/state":
                 prev = self.values.get(topic, (0, {}))[1]
+                if prev.get("phase") == "RELOCALIZING" != value.get("phase"):
+                    # Never show the position from before the relocalization as its result.
+                    self.edges = {k: e for k, e in self.edges.items() if e[2] is None}
+                # The saved navigation map is latched and sent once. Authorizing or stopping bumps
+                # the generation but keeps the module, so its map stays valid.
+                kept = (
+                    self.grids.get("/map")
+                    if prev.get("module") == value.get("module") == "NAVIGATION"
+                    and not prev.get("mapping")
+                    and not value.get("mapping")
+                    else None
+                )
+                if prev.get("module") != value.get("module"):
+                    self.grids.pop("/map", None)
                 if prev.get("generation") != value.get("generation") or prev.get("mapping") != value.get(
                     "mapping"
                 ):
                     self.trail.clear()
                     self.relative_trail.clear()
                     self.grids.clear()
+                    if kept:
+                        self.grids["/map"] = kept
                     if prev.get("mapping") != value.get("mapping"):
                         self.edges.pop("odom", None)
                     self.edges = {k: v for k, v in self.edges.items() if v[2] is None}
@@ -325,6 +358,7 @@ class Feed:
                 data=data,
                 grids=grids,
                 car=car,
+                car_delay=round(self.car_delay(now), 1) if car else 0,
                 relative=relative,
                 relativeTrail=list(self.relative_trail),
                 relativeScan=data.pop("/scan", None) if relative else None,
@@ -357,10 +391,27 @@ class Feed:
     def listen(self, ws):
         channels, subscribed, last = {}, {}, {}
         next_id = 0
+        map_since = 0
         ws.settimeout(5)
         while time.monotonic() - self.last_view < 5:
             # Avoid a volatile subscription before the map server starts.
             robot = self.values.get("/robot/state", (0, {}))[1]
+            nav = self.values.get("/navigation/state", (0, {}))[1]
+            now = time.monotonic()
+            # A subscription made before the map server is volatile and can miss the only
+            # publication. Subscribe again once navigation is up so the bridge asks for the latch.
+            if (
+                robot.get("module") == "NAVIGATION"
+                and not robot.get("mapping")
+                and nav.get("ready")
+                and "/map" not in self.grids
+                and now - map_since > 3
+            ):
+                stale = [i for i, k in subscribed.items() if k == "/map"]
+                if stale:
+                    ws.send(json.dumps(dict(op="unsubscribe", subscriptionIds=stale)))
+                    for i in stale:
+                        del subscribed[i]
             pending = []
             for cid, topic in channels.items():
                 if topic in subscribed.values():
@@ -371,6 +422,8 @@ class Feed:
                     continue
                 next_id += 1
                 subscribed[next_id] = topic
+                if topic == "/map":
+                    map_since = now
                 pending.append(dict(id=next_id, channelId=cid))
             if pending:
                 ws.send(json.dumps(dict(op="subscribe", subscriptions=pending)))
@@ -409,6 +462,36 @@ class Feed:
             except Exception:
                 with self.lock:
                     self.bad.add(topic)
+
+
+CATALOG_ERRORS = (subprocess.SubprocessError, OSError, ValueError, TypeError, KeyError)
+
+
+def map_key(name):
+    return "jetson-" + hashlib.sha256(name.encode()).hexdigest()[:16]
+
+
+def vehicle_catalog(url):
+    return {
+        map_key(name): (decode_map(cfg, raw, name), cfg, raw, pcd)
+        for name, cfg, raw, pcd in read_vehicle(url)
+    }
+
+
+def keep_catalog(server):
+    """Fetch the car's maps when its selected one is missing, e.g. the car was off at start."""
+    while True:
+        time.sleep(5)
+        feed, link = server.feed, server.link
+        if not link.linked() or not link.selected or map_key(link.selected) in feed.remote:
+            continue
+        if feed.catalog_lock.acquire(False):
+            try:
+                feed.remote = vehicle_catalog(feed.url)
+            except CATALOG_ERRORS:
+                pass
+            finally:
+                feed.catalog_lock.release()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -466,9 +549,12 @@ class Handler(BaseHTTPRequestHandler):
             result = feed.snapshot(control.get("scanMount"))
             result["control"] = control
             result["writable"] = bool(self.server.link)
-            chosen = result["control"].get("selected")
-            if chosen and result["grids"].get("/map") == "saved":
-                key = "jetson-" + hashlib.sha256(chosen.encode()).hexdigest()[:16]
+            link = self.server.link
+            result["linked"] = bool(link and link.linked())
+            # The local default map is only for the read-only page. With a control link, show the
+            # car's own choice or nothing: never an old map that looks like the current one.
+            if link and result["grids"].get("/map") == "saved":
+                key = map_key(link.selected) if link.selected else None
                 if key in feed.remote:
                     result["grids"]["/map"] = key
                 else:
@@ -486,12 +572,8 @@ class Handler(BaseHTTPRequestHandler):
                     error = "正在同步"
                 else:
                     try:
-                        loaded = {}
-                        for name, cfg, raw, pcd in read_vehicle(feed.url):
-                            key = "jetson-" + hashlib.sha256(name.encode()).hexdigest()[:16]
-                            loaded[key] = (decode_map(cfg, raw, name), cfg, raw, pcd)
-                        feed.remote = loaded
-                    except (subprocess.SubprocessError, OSError, ValueError, TypeError, KeyError):
+                        feed.remote = vehicle_catalog(feed.url)
+                    except CATALOG_ERRORS:
                         error = "车端读取失败，显示已有副本"
                     finally:
                         feed.catalog_lock.release()
@@ -592,11 +674,11 @@ if __name__ == "__main__":
     server.feed = Feed(args.bridge, args.map)
     if args.vehicle_maps:
         try:
-            for name, cfg, raw, pcd in read_vehicle(args.bridge):
-                key = "jetson-" + hashlib.sha256(name.encode()).hexdigest()[:16]
-                server.feed.remote[key] = (decode_map(cfg, raw, name), cfg, raw, pcd)
-        except (subprocess.SubprocessError, OSError, ValueError, TypeError, KeyError):
-            print("车端地图读取失败，可在地图管理中刷新", flush=True)
+            server.feed.remote = vehicle_catalog(args.bridge)
+        except CATALOG_ERRORS:
+            print("车端地图读取失败，车连上后自动重试", flush=True)
+        if server.link:
+            threading.Thread(target=keep_catalog, args=(server,), daemon=True).start()
     threading.Thread(target=server.feed.serve, daemon=True).start()
     print(f"http://127.0.0.1:{args.port}", flush=True)
     server.serve_forever()

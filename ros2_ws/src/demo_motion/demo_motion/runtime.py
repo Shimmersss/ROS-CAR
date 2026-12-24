@@ -41,6 +41,20 @@ def manual_command(values, age, frame, max_linear=.2, max_angular=.5, radius=.4,
     return v, max(-bound, min(bound, values[5]))
 
 
+MOVED_M = .05
+
+
+def disturbed(before, after, control):
+    """True when the vehicle really moved or was authorized while a map was prepared.
+
+    before/after: (count of moving wheel messages, wheel position). Late messages are not motion:
+    loading navigation delays them for more than a second, and the localization worker itself needs
+    fresh inputs to confirm a pose. The position catches a move whose messages were lost.
+    """
+    return (before[0] != after[0] or math.dist(before[1], after[1]) > MOVED_M
+            or control.get('authority_state') != 'DISARMED' or control.get('command_mode') != 'IDLE')
+
+
 class UnitOwner:
     """All nested setsid children stay in one cgroup; stop waits for its removal.
 

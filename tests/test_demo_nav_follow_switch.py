@@ -9,14 +9,16 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ament_index_python.packages import get_package_share_directory
-from geometry_msgs.msg import TransformStamped, Twist, TwistStamped
+from geometry_msgs.msg import PoseStamped, TransformStamped, Twist, TwistStamped
 from rclpy.clock import Clock, ClockType
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import Joy, LaserScan
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
@@ -27,8 +29,9 @@ import rclpy
 import yaml
 
 from demo_interfaces.srv import SetRuntimeMode
-from demo_motion.runtime_node import NAV_REQUEST, RuntimeManager
+from demo_motion.runtime_node import NAV_REQUEST, OPERATOR_POSE_TOPIC, RuntimeManager
 from gamepad_teleop.node import GamepadTeleop
+from navigation_bringup import last_pose
 from navigation_bringup.guard_profile import guard_parameters
 from person_interfaces.msg import FallAlarm, OwnerState, TargetState
 from person_interfaces.srv import ClaimOwner
@@ -108,6 +111,7 @@ class Modules:
         self.claims = self.cancels = 0
         self.nav_velocity = 0.
         self.nav_commands = []
+        self.lio_fault = ''
         steady = Clock(clock_type=ClockType.STEADY_TIME)
         self.timer = probe.create_timer(.04, self.publish, clock=steady)
         self.static = StaticTransformBroadcaster(probe)
@@ -138,6 +142,8 @@ class Modules:
                     self.publishers['cloud'] = self.node.create_publisher(PointCloud2, '/navigation/lio_cloud', 1)
                     self.services.append(self.node.create_service(Trigger, '/navigation/save_map', self.cancel))
                 self.publishers['scan'] = self.node.create_publisher(LaserScan, '/scan', 10)
+                self.publishers['lio'] = self.node.create_publisher(String, '/navigation/lio_state', 10)
+                self.lio_fault = ''  # a new Point-LIO process
                 self.publishers['navigation'] = self.node.create_publisher(TwistStamped, NAV_REQUEST, 10)
                 self.services.append(self.node.create_service(Trigger, '/navigation/cancel_goal', self.cancel))
             else:
@@ -199,6 +205,8 @@ class Modules:
                                  angle_increment=math.pi/180, ranges=[math.inf]*360)
                 scan.header.stamp, scan.header.frame_id = stamp, 'mid360_scan'
                 self.publishers['scan'].publish(scan)
+                self.publishers['lio'].publish(String(data=json.dumps(dict(
+                    ok=not self.lio_fault, fault=self.lio_fault))))
                 cmd = TwistStamped()
                 cmd.header.frame_id, cmd.header.stamp = 'base_link', stamp
                 cmd.twist.linear.x = self.nav_velocity
@@ -312,11 +320,14 @@ class Scenario:
 
     def map_actions(self):
         wheel = self.probe.create_publisher(Odometry, '/odom', 1)
+        self.wheel_speed, self.wheel_silent = 0., False
 
         def feedback():
             m = Odometry()
             m.header.stamp = self.probe.get_clock().now().to_msg()
-            wheel.publish(m)
+            m.twist.twist.linear.x = self.wheel_speed
+            if not self.wheel_silent:
+                wheel.publish(m)
 
         self.probe.create_timer(.05, feedback)
         self.state('IDLE', None, 'camera', 'none')
@@ -337,7 +348,11 @@ class Scenario:
         self.mode('NAVIGATION', success=False)
         hold(-1.)
         assert self.modules.starts == ['MAPPING']
-        with patch.dict(os.environ, NAV_MAP='grid.yaml', NAV_CLOUD_MAP='map.pcd'):
+        folder = tempfile.mkdtemp()
+        grid, cloud = Path(folder)/'grid.yaml', Path(folder)/'map.pcd'
+        grid.write_text('grid')
+        cloud.write_text('cloud')
+        with patch.dict(os.environ, NAV_MAP=str(grid), NAV_CLOUD_MAP=str(cloud), XDG_STATE_HOME=folder):
             with patch.object(self.runtime, 'run_localization', side_effect=RuntimeError('ambiguous')):
                 hold(1.)
                 self.until(lambda: 'ambiguous' in self.robot.get('detail', ''))
@@ -346,7 +361,12 @@ class Scenario:
                 hold(1.)
                 self.until(lambda: self.robot.get('detail') == 'relocalization_ok')
                 search.assert_called_once()
-        assert self.modules.starts == ['MAPPING', 'NAVIGATION', 'NAVIGATION']
+            # The second attempt used the module that the first one had loaded.
+            assert self.modules.starts == ['MAPPING', 'NAVIGATION']
+            self.operator_pose()
+            self.loaded_module(grid)
+            self.remembered_pose(str(grid), str(cloud))
+            self.lost_lio(str(grid), str(cloud))
         self.state('IDLE', 'NAVIGATION', 'lidar', 'none')
         assert not self.robot['mapping']
         assert all(v.linear.x == v.angular.z == 0. for v in self.velocities)
@@ -354,6 +374,283 @@ class Scenario:
         self.mode('IDLE')
         self.state('IDLE', None, 'camera', 'none')
         print('PASS mapping, repeated gesture, failed and successful relocalization stayed disarmed')
+
+    def send_pose(self, frame='map'):
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        publisher = self.probe.create_publisher(PoseStamped, OPERATOR_POSE_TOPIC, latched)
+        m = PoseStamped()
+        m.header.frame_id, m.header.stamp = frame, self.probe.get_clock().now().to_msg()
+        m.pose.position.x, m.pose.position.y = 1.5, -2.
+        m.pose.orientation.z, m.pose.orientation.w = math.sin(.25), math.cos(.25)
+        publisher.publish(m)
+        return publisher, m.header.stamp.sec*10**9+m.header.stamp.nanosec
+
+    def worker(self, code):
+        """Replace the localization process; keep every other process of the test real."""
+        self.arguments = []
+
+        def popen(args, **kwargs):
+            self.arguments.append(args)
+            self.worker_env = kwargs['env']
+            self.child = subprocess.Popen([sys.executable, '-c', code], **kwargs)
+            return self.child
+        return patch('demo_motion.runtime_node.subprocess', SimpleNamespace(Popen=popen, PIPE=subprocess.PIPE))
+
+    def operator_pose(self):
+        relocalize = lambda: self.call('/robot/relocalize', Trigger, Trigger.Request())
+        # A pose the runtime could not accept must not become a global search.
+        publisher, _ = self.send_pose(frame='odom')
+        self.until(lambda: self.runtime.count_publishers(OPERATOR_POSE_TOPIC) == 1)
+        starts = len(self.modules.starts)
+        result = relocalize()
+        assert not result.success and result.message == 'operator_pose_not_received', result
+        assert len(self.modules.starts) == starts
+        self.probe.destroy_publisher(publisher)
+        self.until(lambda: self.runtime.count_publishers(OPERATOR_POSE_TOPIC) == 0)
+        # The sender disappears before the request: the runtime still hands the pose to the worker.
+        publisher, stamp = self.send_pose()
+        self.until(lambda: self.robot.get('operator_pose') == stamp)
+        self.probe.destroy_publisher(publisher)
+        self.until(lambda: self.runtime.count_publishers(OPERATOR_POSE_TOPIC) == 0)
+        with self.worker('print("registration_not_confirmed"); raise SystemExit(1)'):
+            result = relocalize()
+        assert not result.success and result.message == 'registration_not_confirmed', result
+        assert [round(float(v), 6) for v in self.arguments[0][4:]] == [1.5, -2., .5], self.arguments
+        self.until(lambda: self.robot.get('localization_error') == 'registration_not_confirmed'
+                   and self.robot['localization_required'] and self.robot['operator_pose'] is None)
+        self.mode('NAVIGATION', success=False)
+        # A stop names itself as the reason, and the consumed pose is not reused.
+        with self.worker('import time; time.sleep(60)'):
+            client = self.probe.create_client(Trigger, '/robot/relocalize')
+            pending = client.call_async(Trigger.Request())
+            self.until(lambda: self.arguments, timeout=30.)
+            assert self.call('/robot/stop', Trigger, Trigger.Request()).success
+            self.until(pending.done, timeout=30.)
+        assert pending.result().message == 'cancelled_by_stop_request', pending.result()
+        assert len(self.arguments[0]) == 4 and self.child.poll() is not None, self.arguments
+        self.until(lambda: self.robot.get('localization_error') == 'cancelled_by_stop_request')
+        with self.worker(''):
+            assert relocalize().success
+        self.until(lambda: self.robot.get('detail') == 'relocalization_ok'
+                   and not self.robot['localization_required'] and not self.robot['localization_error'])
+        # Loading navigation on the Jetson delayed wheel messages by 1.7 s: that is not motion.
+        def during_localization(code, act):
+            with self.worker(code):
+                pending = self.probe.create_client(Trigger, '/robot/relocalize').call_async(Trigger.Request())
+                self.until(lambda: self.arguments, timeout=30.)
+                act()
+                self.until(pending.done, timeout=30.)
+            self.wheel_speed, self.wheel_silent = 0., False
+            self.until(self.runtime.stationary_disarmed)
+            return pending.result()
+
+        def silence():
+            self.wheel_silent = True
+            time.sleep(1.7)
+            assert not self.runtime.stationary_disarmed()  # the old check failed here
+            self.wheel_silent = False
+
+        result = during_localization('import time; time.sleep(3)', silence)
+        assert result.success, result
+        result = during_localization('import time; time.sleep(60)', lambda: setattr(self, 'wheel_speed', .05))
+        assert not result.success and result.message == 'stationary_disarmed_required', result
+        with self.worker(''):
+            assert relocalize().success
+        self.until(lambda: not self.robot['localization_required'])
+        print('PASS held operator pose, reported worker failure, named interruption, late wheels and real motion')
+
+    def loaded_module(self, grid):
+        """Reuse a loaded navigation module, restart it only when that can help, preload it after boot."""
+        starts = lambda: len(self.modules.starts)
+        relocalize = lambda: self.call('/robot/relocalize', Trigger, Trigger.Request())
+        guards, before = len(self.guard.starts), starts()
+        with self.worker(''):
+            assert relocalize().success
+        assert starts() == before and len(self.guard.starts) == guards
+        assert float(self.worker_env['NAV_READY_TIMEOUT_S']) <= 75.
+        self.runtime.module_started -= 1000.  # long since running: a short wait is enough
+        with self.worker('import os; raise SystemExit(os.environ["NAV_READY_TIMEOUT_S"] != "15.0")'):
+            assert relocalize().success
+        assert starts() == before
+        # Not confirmed on the loaded module (carried vehicle): one restart, then success.
+        flag = Path(tempfile.mkdtemp())/'tried'
+        code = (f'import pathlib; p = pathlib.Path({str(flag)!r})\n'
+                'if not p.exists(): p.touch(); print("registration_not_confirmed"); raise SystemExit(1)')
+        with self.worker(code):
+            result = relocalize()
+        assert result.success and starts() == before+1 and len(self.arguments) == 2, result
+        # A second failure is final, and a restart is not tried for a reason it cannot cure.
+        with self.worker('print("registration_not_confirmed"); raise SystemExit(1)'):
+            result = relocalize()
+        assert not result.success and starts() == before+2 and len(self.arguments) == 2, result
+        with self.worker('print("ambiguous_global_match"); raise SystemExit(1)'):
+            result = relocalize()
+        assert not result.success and starts() == before+2 and len(self.arguments) == 1, result
+        # Another or edited map is loaded by a restart.
+        grid.write_text('edited grid')
+        with self.worker(''):
+            assert relocalize().success
+        assert starts() == before+3
+        # Preload: idle, disarmed, no position, no camera guard left.
+        self.mode('IDLE')
+        self.state('IDLE', None, 'camera', 'none')
+        before = starts()
+        self.runtime.preload(self.runtime.sequence)  # off by default
+        assert starts() == before
+        self.runtime.preload_navigation = True
+        self.runtime.preload(self.runtime.sequence-1)  # a request came first
+        assert starts() == before
+        self.runtime.preload(self.runtime.sequence)
+        self.state('IDLE', 'NAVIGATION', 'lidar', 'none')
+        assert starts() == before+1 and self.robot['localization_required'] and not self.robot['detail']
+        assert self.runtime.control['authority_state'] == 'DISARMED'
+        self.mode('NAVIGATION', success=False)
+        with self.worker(''):
+            assert relocalize().success
+        assert starts() == before+1
+        # A gamepad takeover interrupts a preload at once.
+        self.mode('IDLE')
+        self.state('IDLE', None, 'camera', 'none')
+        self.guard.release_start.clear()
+        self.guard.in_gap.clear()
+        self.guard.delay_lidar_start = True
+        loading = threading.Thread(target=self.runtime.preload, args=(self.runtime.sequence,))
+        loading.start()
+        self.until(self.guard.in_gap.is_set)
+        client = self.probe.create_client(SetRuntimeMode, '/robot/set_mode')
+        pending = client.call_async(SetRuntimeMode.Request(mode='ROS_CONTROL'))
+        time.sleep(.3)
+        self.guard.release_start.set()
+        self.guard.delay_lidar_start = False
+        self.until(pending.done, timeout=30.)
+        loading.join(10.)
+        assert pending.result().success and not loading.is_alive(), pending.result()
+        assert self.robot['mode'] == 'ROS_CONTROL' or self.runtime.mode == 'ROS_CONTROL'
+        self.mode('IDLE')
+        self.state('IDLE', None, 'camera', 'none')
+        self.runtime.preload_navigation = False
+        with self.worker(''):
+            assert relocalize().success
+        self.until(lambda: self.robot.get('detail') == 'relocalization_ok')
+        print('PASS loaded navigation is reused, restarted once when that helps, and preloaded disarmed')
+
+    def remembered_pose(self, grid, cloud):
+        path, key = last_pose.default_path(), last_pose.map_key(grid, cloud)
+        self.mode('IDLE')  # unloads the module, so the position is unknown again
+        self.until(lambda: self.robot['localization_required'] and not self.robot['last_pose'])
+        starts = len(self.modules.starts)
+
+        def navigate():
+            return self.call('/robot/set_mode', SetRuntimeMode, SetRuntimeMode.Request(mode='NAVIGATION'))
+
+        result = navigate()
+        assert not result.success and result.detail == 'relocalization_required', result
+        assert len(self.modules.starts) == starts
+        self.until(lambda: '还没有定位，请先在网页上指定位置' in self.spoken)
+        # It moved after the pose was written: the pose is not confirmed, dropped, and not retried.
+        last_pose.save(path, key, (1., 2., .5))
+        self.until(lambda: self.robot['last_pose'])
+        with self.worker('print("registration_not_confirmed"); raise SystemExit(1)'):
+            result = navigate()
+            assert not result.success and result.detail == 'relocalizing_from_last_pose', result
+            self.until(lambda: self.robot['localization_error'] == 'registration_not_confirmed', timeout=30.)
+        assert [float(v) for v in self.arguments[0][4:]] == [1., 2., .5], self.arguments
+        assert (self.worker_env['NAV_MAP'], self.worker_env['NAV_CLOUD_MAP']) == (grid, cloud)
+        self.until(lambda: not self.robot['last_pose'])
+        assert not path.exists() and navigate().detail == 'relocalization_required'
+        # Confirmed: still disarmed, and only the next request authorizes.
+        last_pose.save(path, key, (1., 2., .5))
+        with self.worker(''):
+            assert navigate().detail == 'relocalizing_from_last_pose'
+            self.until(lambda: self.robot['detail'] == 'relocalization_ok', timeout=30.)
+        self.state('IDLE', 'NAVIGATION', 'lidar', 'none')
+        self.mode('NAVIGATION')
+        self.state('NAVIGATION', 'NAVIGATION', 'lidar', 'navigation')
+        self.mode('IDLE')
+        # Driving without a localization forgets the pose, short of that it is kept.
+        self.until(lambda: self.robot['last_pose'])
+        self.runtime.travel = .2
+        time.sleep(1.5)
+        assert path.exists() and self.robot['last_pose']
+        self.runtime.travel = .4
+        self.until(lambda: not self.robot['last_pose'])
+        assert not path.exists()
+        with self.worker(''):
+            assert self.call('/robot/relocalize', Trigger, Trigger.Request()).success
+        print('PASS remembered pose: confirmed only, never authorizes, dropped after moving')
+
+    def lost_lio(self, grid, cloud):
+        path, key = last_pose.default_path(), last_pose.map_key(grid, cloud)
+        starts = lambda: len(self.modules.starts)
+        jump = lambda: setattr(self.modules, 'lio_fault', 'lio_pose_jump')
+
+        def localized():
+            last_pose.save(path, key, (1., 2., .5))
+            self.until(lambda: self.robot['last_pose'] and not self.robot['localization_required'])
+
+        def recovered(before):
+            self.until(lambda: starts() == before+1 and self.robot['detail'] == 'relocalization_ok', timeout=30.)
+            self.state('IDLE', 'NAVIGATION', 'lidar', 'none')
+            assert self.runtime.control['authority_state'] == 'DISARMED'
+            assert len(self.arguments) == 1  # no attempt on the lost process first
+            assert [float(v) for v in self.arguments[0][4:]] == [1., 2., .5], self.arguments
+
+        # Off by default: the operator's own request restarts the lost process at once.
+        localized()
+        jump()
+        before = starts()
+        time.sleep(3.5)
+        assert starts() == before and not self.robot['auto_relocalize']
+        with self.worker(''):
+            assert self.call('/robot/relocalize', Trigger, Trigger.Request()).success
+        assert starts() == before+1 and len(self.arguments) == 1
+        self.runtime.auto_relocalize = True
+        # Never while rolling or driven by hand; once it stands, recovery ends disarmed.
+        localized()
+        self.mode('ROS_CONTROL')
+        before = starts()
+        with self.worker(''):
+            jump()
+            time.sleep(3.5)
+            assert starts() == before and self.robot['mode'] == 'ROS_CONTROL'
+            self.wheel_speed = .05
+            self.mode('NAVIGATION')
+            time.sleep(3.5)
+            assert starts() == before and self.robot['mode'] == 'NAVIGATION'
+            self.runtime.travel = 0.
+            self.wheel_speed = 0.
+            recovered(before)
+        # A latched ESTOP is respected; recovery waits for the operator's reset.
+        localized()
+        before = starts()
+        with self.worker(''):
+            assert self.call('/robot/estop', Trigger, Trigger.Request()).success
+            jump()
+            time.sleep(3.5)
+            assert starts() == before and self.runtime.control['authority_state'] == 'ESTOP'
+            assert self.call('/control/reset_estop', Trigger, Trigger.Request()).success
+            recovered(before)
+        # A failure is reported and not repeated.
+        localized()
+        before = starts()
+        with self.worker('print("ambiguous_global_match"); raise SystemExit(1)'):
+            jump()
+            self.until(lambda: self.robot['localization_error'] == 'ambiguous_global_match', timeout=30.)
+            jump()
+            time.sleep(3.5)
+            assert starts() == before+1 and len(self.arguments) == 1 and self.robot['localization_required']
+        with self.worker(''):
+            assert self.call('/robot/relocalize', Trigger, Trigger.Request()).success
+        # Three runs within the period: the fourth loss is left to the operator.
+        localized()
+        before = starts()
+        jump()
+        time.sleep(3.5)
+        assert starts() == before and not self.robot['auto_relocalize'], self.robot
+        with self.worker(''):
+            assert self.call('/robot/relocalize', Trigger, Trigger.Request()).success
+        self.runtime.auto_relocalize = False
+        print('PASS lost Point-LIO: restarted and localized only when still, disarmed, bounded, off by default')
 
     def sequence(self):
         self.state('IDLE', None, 'camera', 'none')
@@ -508,8 +805,10 @@ def main():
                     if '--map-actions' in sys.argv:
                         scenario.map_actions()
                     else:
-                        scenario.sequence()
-                        scenario.failures()
+                        # Without a map the navigation module would be a mapping session.
+                        with patch.dict(os.environ, NAV_MAP='/nonexistent.yaml'):
+                            scenario.sequence()
+                            scenario.failures()
                 finally:
                     scenario.close()
         finally:

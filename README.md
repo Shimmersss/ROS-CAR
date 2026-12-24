@@ -6,22 +6,44 @@ ROSCAR 是一台室内小车，能跟随人、检测跌倒、建图导航和拍�
 
 **接手项目先读[项目交接文档](docs/项目交接文档.md)**，核对部署版本、控制链、已知故障和复验顺序。
 
-## 当前状态（2026-12-19）
+## 当前状态（2026-12-23）
 
 | 模块 | 状态 |
 |---|---|
-| 整车 | 开机 IDLE/DISARMED，语音、底盘、Foxglove 和唯一 guard 常驻。跟随、导航、ROS 控制及拍照任务按需切换。当前板端已验证导航启动、无线出图及手柄接管，视觉跟随与导航双向切换仍待联验 |
-| 手柄 | LB+START 接管，保持 LB 按下，接管成功后从空挡推前后杆行驶，松 LB 归零，B 停车。12-17 已部署实体手柄三档与回弹过滤，LB+RB 循环切换前进 0.10 / 0.30 / 0.50 m/s。见[实测记录](docs/demo/导航标定记录.md) |
+| 整车 | 开机 IDLE/DISARMED，语音、底盘、Foxglove 和唯一 guard 常驻。跟随、导航、ROS 控制及拍照任务按需切换。已配置地图时，开机后台预热导航，不授权。当前板端已验证导航启动、无线出图及手柄接管，视觉跟随与导航双向切换仍待联验 |
+| 手柄 | LB+START 接管，保持 LB 按下，接管成功后从空挡推前后杆行驶，松 LB 归零，B 停车。12-17 已部署实体手柄三档与回弹过滤，LB+RB 循环切换前进 0.10 / 0.30 / 0.50 m/s。车端加载导航后，手柄同样限 0.20 m/s。见[实测记录](docs/demo/导航标定记录.md) |
 | 跌倒检测 | 已在 Mac 上用车载机位重拍并人工标注 20 次跌倒和 19 个反例动作，离线复评并调整规则；10-19 用户现场确认跌倒效果，但未做系统化的真人跌倒验收。见 [整体逻辑](docs/跌倒检测整体逻辑.md)、[评估记录](docs/跌倒检测评估记录.md) |
 | 定位、三维姿态、ReID | 软件已实现，安装外参、重力和地面确认开关默认关闭；整车用 ReID 找回主人，身份锁定关闭 |
 | 人体检测与跟踪 | Jetson 上 YOLO26s/ByteTrack 有真人在线检测；RGB-D 配准、外参和绝对测距精度待验收 |
 | 语音 | 共享录音 + Qwen3-ASR / Silero VAD + 固定规则 + Matcha 中文女声（Vocos）；8 秒续聊、显式授权；舌苔流程和文字播报接口保留，讯飞仅识别回退；整车关闭语音急停，不启动独立 KWS |
 | 底盘、运动保护 | 底盘串口在 Jetson 收发里程计；`motion_guard` 是唯一 `/cmd_vel` 出口，开机不授权，急停锁存跨 guard 替换保留 |
-| MID360 建图与导航 | Point-LIO 提供里程计，small_gicp 配准已有点云地图，Nav2 执行目标点导航。支持 Foxglove 单击选点、手柄全局重定位、新建图和保存。车端已有地图选用 MPPI，制动模型未确认，导航授权受阻。建图手动三档已部署，近障自动停车关闭，无线失联与高速制动待复验 |
+| MID360 建图与导航 | 已有地图目标点导航可在实车运行：12-22、12-23 有录包或日志记录的行驶共到达 5 个目标，途中出现过保护锁存、找不到路和贴墙停住。支持网页与 Foxglove 选点、手柄全局重定位、新建图和保存。障碍等待和数据中断后自动继续已部署；贴墙自动退开、掉头进展判定放宽只在仿真通过，未部署。制动模型仍是估计值，定位精度、停车距离和高速制动未验收。建图时近障自动停车关闭，需操作者停车 |
 | 拍照推理 | 车端 `/inspect/*` 与 5060 网关（PCB、安全帽、舌诊）有真实拍照调用记录；面诊只采集原图，模型未接入；内容准确率未验收 |
 | 云台 | 设计与串口协议草案、桥接软件（仅仿真），无硬件 |
 
 感知和语音两部分沿用 10-12 的基线记录，逐次证据见 [WORKLOG](WORKLOG.md)。
+
+## 导航技术路线
+
+先用 MID360 建图，再在已有地图上按目标点导航。
+
+```text
+MID360 点云 + IMU
+  ├─ Point-LIO → odom→车体；small_gicp 配准已存点云 → map→odom
+  └─ mid360_scan → /scan → 代价地图、motion_guard
+目标点 → Smac Hybrid-A* → 路径平滑 → MPPI → velocity_adapter
+       → 整车网关 → motion_guard → /cmd_vel → 底盘
+```
+
+| 环节 | 做法 |
+|---|---|
+| 建图 | Point-LIO 提供位姿，SLAM Toolbox 只画栅格，扫描匹配和回环关闭。同时保存 2D 栅格和 3D 点云 |
+| 定位 | 初值来自人工指定、上次位置或全局搜索，再由 small_gicp 持续配准。配准不合格或过期就停车 |
+| 全局规划 | Smac Hybrid-A*，满足阿克曼最小转弯半径。车端允许倒车和多点掉头，路径失效时重新规划 |
+| 局部控制 | 车端用 MPPI（20 Hz）。代码默认是 Regulated Pure Pursuit，设 `NAV_CONTROLLER=mppi` 切换 |
+| 避障与停车 | /scan 实时更新代价地图。motion_guard 按车身将扫过的区域和制动距离独立检查，被挡时停车等待，畅通后继续，120 秒无进展放弃目标 |
+
+车端 12-22 起前进、倒车上限均为 0.18 m/s，guard 上限 0.20 m/s。旧 N10P + AMCL 路线保留为 `lidar:=n10p`。参数、限制与部署见 [MID360 导航接入](docs/MID360导航接入.md)。
 
 ## 快速入口
 
@@ -81,7 +103,7 @@ PYTHON=.venv/bin/python scripts/ci_unit_tests.sh
 
 已构建的 Humble 环境运行 `bash scripts/test_flow_regressions.sh`，验证主人 10 秒生命周期、播报、运动/识别/定位/晚到语音五项回归及公共接口、舌苔整合。模式切换、手柄和 guard 替换的回归用 `bash scripts/test_demo_container.sh`，导航用 `bash scripts/test_navigation_container.sh`。全部使用隔离 ROS 域和合成输入，不启动真实硬件。
 
-同步到 Jetson 默认只预览差异，核对后追加 `--apply`；不传厂商包、权重、录像和构建产物，也不做远端删除。开机服务使用 `/home/wheeltec/ROSCAR-current`（现指向 `ROSCAR-switch-20261203`，旧版 `ROSCAR-demo-20261016` 保留用于回退），不要直接覆盖。验证时同步到新的隔离目录；Wi-Fi 地址由 DHCP 分配，连接前先核对：
+同步到 Jetson 默认只预览差异，核对后追加 `--apply`；不传厂商包、权重、录像和构建产物，也不做远端删除。开机服务使用 `/home/wheeltec/ROSCAR-current`（最近记录指向 `ROSCAR-main-20261214`，之后有逐文件更新；底包和驱动仍引用 `ROSCAR-demo-20261016`，不能删除），不要直接覆盖。验证时同步到新的隔离目录；Wi-Fi 地址由 DHCP 分配，连接前先核对：
 
 ```bash
 python3 scripts/sync_to_jetson.py --host wheeltec@192.168.2.172 --dest /home/wheeltec/ROSCAR-<隔离目录名>
@@ -101,6 +123,7 @@ ros2_ws/src/
   demo_interfaces/       按需模式、相对运动等服务定义
   demo_motion/           按需运行时管理、模式切换、速度门面与相对运动
   gamepad_teleop/        手柄接管（/joy → /robot/cmd_vel，经唯一 guard）
+  joy_rate_limiter/      手柄输入限频与死区处理（/joy_raw → /joy）
   gimbal_interfaces/     云台消息
   gimbal_bridge/         云台串口桥接（仅仿真验证）
   execution_mode_interfaces/ execution_mode_manager/ tongue_mode/
@@ -141,6 +164,7 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 **整车、跟随与导航**（入口 [docs/demo/](docs/demo/README.md)）
 - [Web 导航控制台](docs/demo/README.md#web-导航控制台) · 地图管理、实时车位、规划路径、停车原因与网页手柄，默认仅本机只读
 - [导航标定记录](docs/demo/导航标定记录.md) · 尺量、五次录包、三档停车明细、转弯半径和待复核项
+- [仿真场地](docs/MID360导航接入.md#mac-上的仿真场地当前地图车端导航程序) · 当前地图加车端导航程序，在 Mac 上试跑，入口 `scripts/run_field_sim.sh`
 - [导航实机调试计划](docs/demo/导航实机调试计划.md) · 已有地图定位、[离线标定](docs/demo/导航实机调试计划.md#只读采集与离线标定)与 [Webots 绕障对照](docs/demo/导航实机调试计划.md#webots-本机绕障对照) · [MPPI 实时仿真](docs/demo/导航实机调试计划.md#mppi-实时仿真) · [横穿与四腿椅结果](docs/demo/导航实机调试计划.md#2026-12-18-仿真结果)
 - [导航/跟随双切换设计](docs/demo/导航跟随双切换设计.md) · [MID360 导航接入](docs/MID360导航接入.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md)
 - [内存性能优化与进度](docs/demo/内存性能优化与进度.md) · [相对运动 ROS 接口](docs/demo/相对运动ROS接口.md)

@@ -1,0 +1,26 @@
+# Simulation only. Same numbers as the car's private saved-map profile on 2026-12-23
+# (checked against its recorded footprint and stopping envelope). Not a measurement.
+/**:
+  ros__parameters:
+    motion_enabled: false
+    geometry_confirmed: true
+    stopping_model_confirmed: true
+    mount_calibrated: true
+    expected_source: astra
+    target_frame: astra_depth_optical_frame
+    base_frame: base_link
+    scan_frame: laser
+    length_m: 0.34
+    width_m: 0.22
+    margin_m: 0.03
+    max_linear_mps: 0.20
+    max_reverse_mps: 0.20
+    max_angular_rps: 0.50
+    reaction_s: 1.05
+    deceleration_mps2: 0.114
+    scan_timeout_s: 0.5
+    request_timeout_s: 0.2
+    target_timeout_s: 0.5
+    sampling_margin_m: 0.02
+    allow_infinite_clear: true
+    directional_rear_axle_x_m: -0.07
