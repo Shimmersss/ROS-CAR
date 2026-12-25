@@ -250,20 +250,19 @@ ros2_ws/src/
   deepseek_ros2/         DeepSeek 文本桥（历史源码，不作为运动回退）
   voice_command_router/  语音控制路由
   astra_body_adapter/    跟随控制函数与早期骨架适配（后者已停用）
-  bodyreader_msg/        厂商骨架消息（已停用）
   red_object_tracker/    红色目标跟踪（已停用）
-  chassis_vendor/ radar_vendor/ mid360_vendor/ wheeltec_mic*/ tts_make_ros2/
-                         迁入的厂商包，COLCON_IGNORE，独立脚本构建
+  chassis_vendor/ radar_vendor/ mid360_vendor/
+                         有许可的第三方包，COLCON_IGNORE，独立脚本构建
 scripts/   启动、构建、同步、录制/标注/评估
 tests/     本机测试
 foxglove/  布局与连接说明
-models/    权重来源与哈希；仅 models/inference/ 的三个推理模型经 Git LFS 入库
+models/    权重来源与哈希；仅 PCB、安全帽两个推理权重经 Git LFS 入库
 services/  5060 推理网关（独立于 ROS）
 data/      录像与外部数据集（不入库）
 docs/      方案、接口、计划；docs/archive/ 为历史文档
 ```
 
-厂商原包 `JP6.2_wheeltec_ros2_src_20260903/` 和 `淘宝信息/` 只在本地保留，不进 Git，也不参与构建。
+厂商原包 `JP6.2_wheeltec_ros2_src_20260903/` 和 `淘宝信息/` 只在本地保留，不进 Git。底盘驱动的原厂源码没有再分发许可，`scripts/build_chassis.sh` 会从本机原厂包取用（可用 `WHEELTEC_SRC` 指定位置），校验哈希后打上 `deploy/patches/wheeltec_robot.patch` 再编译。
 
 </details>
 
@@ -346,7 +345,7 @@ ROSCAR 自有的代码、文档和图片采用 [PolyForm Noncommercial 1.0.0](LI
 
 - 人体检测依赖 Ultralytics YOLO，为 AGPL-3.0 / Enterprise 双许可。
 - Point-LIO 目录内含 GPL-2.0 代码。
-- WHEELTEC 部分源码和科大讯飞的库没有再分发许可，本项目不授予这些文件的任何权利。
+- WHEELTEC 的底盘驱动、科大讯飞的库和舌诊模型没有再分发许可，不在仓库内，需要自行取得。
 
 ## 致谢
 

@@ -26,7 +26,7 @@
 - 目标：室内人体跟随小车（含跌倒检测）。主控 Orin Nano Super 8GB：Ubuntu 22.04.5 aarch64、JetPack 6.2 / CUDA 12.6、ROS 2 Humble；Mac 上用 Foxglove 与 SSH 调试。
 - SSH：Wi-Fi `wheeltec@192.168.2.172`（2026-11-30 起，DHCP 可能变化；Mac 别名 `roscar-wifi` 仍指旧 192.168.1.240）、网线 `wheeltec@192.168.100.2`（`roscar-ethernet`；网口现接 MID360，需交换机），端口 22。Foxglove `ws://192.168.2.172:8765`。密码、代理订阅 URL、节点和登录凭据、讯飞/DeepSeek 凭据不得写入项目文件或日志；语音凭据只存板上权限 0600 的私有文件。小车上的 Codex CLI 与 Clash Verge 配置见 `deploy/README.md`。
 - 相机：C 使用 Gemini Pro（序列号 AY2755200PW）；早期 Astra 实物为 ORBBEC ASTRA S（2bc5:0402），两者标定不能混用。底盘 OLED 显示 `Akm`，车型键按 `mini_akm`，不要用源码默认 `mini_mec`。底盘商品型号仍待核对。
-- 代码：主动工作区 `ros2_ws/src/`，构建只扫描此处。厂商原包 `JP6.2_wheeltec_ros2_src_20260903/` 保持原样并排除 Git 和同步。迁入的厂商包（chassis_vendor、radar_vendor、wheeltec_mic、wheeltec_mic_aiui、tts_make_ros2）保留 `COLCON_IGNORE`，由独立脚本构建；`SOURCE_MANIFEST.json` 保留原始哈希，本地补丁记 `local_modifications`。
+- 代码：主动工作区 `ros2_ws/src/`，构建只扫描此处。厂商原包 `JP6.2_wheeltec_ros2_src_20260903/` 保持原样并排除 Git 和同步。迁入的第三方包（chassis_vendor、radar_vendor、mid360_vendor）保留 `COLCON_IGNORE`，由独立脚本构建；`SOURCE_MANIFEST.json` 保留原始哈希，本地补丁记 `local_modifications`。轮趣底盘驱动、讯飞语音包和舌诊交付包没有再分发许可，用户 2026-12-25 要求移出仓库，不得重新入库；底盘驱动改动写入 `deploy/patches/wheeltec_robot.patch` 并更新清单哈希，由 `scripts/prepare_chassis_source.py` 从本机原厂包（`WHEELTEC_SRC`）取源码后应用。
 - Jetson 已有整机目录 `/home/wheeltec/ROSCAR-current`（实时服务状态须现场核对，语音舌苔试运行副本见下文），离线语音依赖在 `/home/wheeltec/ROSCAR-offline`。Mac 同步脚本默认 dry-run、按白名单，不传厂商包、权重、录像、构建产物或代理配置，不执行远端删除。旧 A 的 `roscar-route-a.service` 若在运行会占用相机，启动其他相机入口前先停止。
 - 只有显式 `route:=demo` 输出 `is_simulated=true` 的模拟数据；demo、容器编译、CI 单测、合成测试和离线录像回放都不能描述为实机识别或实车验收。感知验收中不得混入跟随或底盘控制节点。
 - 流程图位于 `docs/diagrams/`，必须区分“已有源码/库”“待开发/接入”“待实机验证”；修改 SVG 后如需分享合并图，同步重新导出 PNG。
@@ -161,4 +161,4 @@
 
 - 2026-10-16 用户已授权常驻部署和恢复语音：车端 `roscar-capture-inference.service` enabled/active，复用 `/home/wheeltec/ROSCAR-capture-infer-2b27f36` 已原生构建overlay（58项源码与本地主线473ecff一致），原 `c518-capture-adapter.service` disable；只开 infer ROS `/inspect/*`，with_bridge=false。WSL三GPU经受限SSH转发至车端127.0.0.1:18200，WSL模型/连接仍手动进程、无开机自启；车端恢复出声且用户听验正常，运动继续关闭。部署及回退见 `docs/拍照推理闭环实现与验收.md` 末节，不把旧静音测试清理状态当作当前状态。
 
-- 用户2026-10-16明确要求将当前三个推理模型纳入仓库：仅 `models/inference/` 清单中的PCB/helmet权重和舌诊原始交付ZIP使用Git LFS，来源与SHA须保留；这是对这些指定资产的入库授权，不扩展到其他权重、凭据或实拍图像。迁移工具 `scripts/prepare_inference_deployment.py` 只校验/解压并生成忽略目录私有配置，不改当前在线服务；新文档入口见 `docs/云端推理部署与迁移.md` 与 `docs/拍照推理接口返回值.md`。
+- 用户2026-10-16明确要求将当前三个推理模型纳入仓库：仅 `models/inference/` 清单中的PCB/helmet权重使用Git LFS，来源与SHA须保留；舌诊原始交付ZIP因没有再分发许可，已按用户2026-12-25要求移出仓库，只留本机同一路径；这是对这些指定资产的入库授权，不扩展到其他权重、凭据或实拍图像。迁移工具 `scripts/prepare_inference_deployment.py` 只校验/解压并生成忽略目录私有配置，不改当前在线服务；新文档入口见 `docs/云端推理部署与迁移.md` 与 `docs/拍照推理接口返回值.md`。

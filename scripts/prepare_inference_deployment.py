@@ -35,7 +35,9 @@ def verify_assets():
         path = ASSETS / item['path']
         if (not path.is_file() or path.stat().st_size != item['bytes']
                 or digest(path) != item['sha256']):
-            raise ValueError(f"模型文件缺失/未拉取LFS/哈希不符：{path}；请先 git lfs pull")
+            hint = ('请先 git lfs pull' if item.get('in_repo', True)
+                    else '此文件不随仓库分发，请向项目维护者索取后放到该路径')
+            raise ValueError(f"模型文件缺失或哈希不符：{path}；{hint}")
     return {item['kind']: item for item in entries}
 
 
@@ -82,7 +84,7 @@ def main():
         parser.error('两个端口必须合法且不同')
     entries = verify_assets()
     if args.verify_only:
-        print('PASS: 三个 Git LFS 资产的大小与SHA256一致')
+        print('PASS: 三个模型资产的大小与SHA256一致')
         return
     runtime = args.runtime.expanduser().resolve()
     if runtime.is_relative_to(ASSETS):

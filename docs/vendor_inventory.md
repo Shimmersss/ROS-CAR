@@ -21,8 +21,8 @@
 
 ## 已迁入的串口代码（2026-09-14）
 
-`ros2_ws/src/chassis_vendor/` 保存 turn_on_wheeltec_robot、wheeltec_robot_msg 和 depend/serial_ros2（目标目录 serial）的副本，原包不变。42 个文件逐一核对内容并记录 SHA-256，保留原许可声明，排除嵌套 .git 和缓存。默认 COLCON_IGNORE，由 `scripts/build_chassis.sh` 独立构建；此后已加固（记录在 local_modifications），并于 2026-09-16 在 Jetson 构建、按 `mini_akm` 收发里程计；这份小型副本纳入普通 Git 和日常源码同步范围。协议与启用待办见 [串口说明](../ros2_ws/src/chassis_vendor/README.md)。
+底盘驱动 turn_on_wheeltec_robot 和 wheeltec_robot_msg 没有再分发许可，2026-12-25 起不在仓库内，只保留文件清单、SHA-256 和我们的补丁；depend/serial_ros2（目录 `serial`，MIT）仍在 `ros2_ws/src/chassis_vendor/`。`scripts/build_chassis.sh` 从本机原包取源码，校验后打补丁编译。该驱动已于 2026-09-16 在 Jetson 构建，按 `mini_akm` 收发里程计。协议与启用待办见 [串口说明](../ros2_ws/src/chassis_vendor/README.md)。
 
 ## 其他迁入的厂商包
 
-`ros2_ws/src/radar_vendor/`（N10P 等雷达驱动，见 [N10P 雷达接入](N10P雷达接入.md)）、`wheeltec_mic/`、`wheeltec_mic_aiui/`、`tts_make_ros2/`（语音）同样默认 COLCON_IGNORE，按需独立构建。
+`ros2_ws/src/radar_vendor/`（N10P 等雷达驱动，见 [N10P 雷达接入](N10P雷达接入.md)）默认 COLCON_IGNORE，按需独立构建。`wheeltec_mic/`、`wheeltec_mic_aiui/`、`tts_make_ros2/`、`bodyreader_msg/` 含讯飞或轮趣未授权内容，已移出仓库，需要时从原包取用。许可一览见 [第三方声明](../THIRD_PARTY_NOTICES.md)。

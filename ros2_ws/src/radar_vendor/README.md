@@ -1,6 +1,6 @@
 # 厂商雷达与激光雷达代码
 
-从 `JP6.2_wheeltec_ros2_src_20260903/` 迁入，原始文件哈希保留在 SOURCE_MANIFEST.json 的 items 中，本地修改另记 local_modifications。
+从 `JP6.2_wheeltec_ros2_src_20260903/` 迁入，原始文件哈希保留在 SOURCE_MANIFEST.json 的 items 中，本地修改另记 local_modifications。`wheeltec_radar` 与 `double_lidar_fusion` 没有再分发许可，已移出仓库，现行构建不使用。
 
 用户确认 N10P 后，项目通过 `scripts/build_radar.sh` 在独立副本中构建 `lslidar_msgs`、`lslidar_driver`，由 `perception_bringup/radar.launch.py` 使用 N10Plus 配置启动。父目录 COLCON_IGNORE 继续保留，其他雷达/融合包不自动编译或启动。
 

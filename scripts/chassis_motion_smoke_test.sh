@@ -64,7 +64,11 @@ done
 [[ "$CAR_MODE" =~ ^[A-Za-z0-9_]+$ ]] || { echo '车型只能包含字母、数字和下划线。' >&2; exit 2; }
 [[ "$SERIAL_BAUD_RATE" =~ ^[1-9][0-9]*$ ]] || { echo 'SERIAL_BAUD_RATE 必须是正整数。' >&2; exit 2; }
 
-MODEL_CONFIG="$ROOT/ros2_ws/src/chassis_vendor/turn_on_wheeltec_robot/config/robot_model.yaml"
+[[ -f "$ROOT/ros2_ws/chassis_install/setup.bash" ]] || {
+  echo '缺少底盘构建；请先运行 bash scripts/build_chassis.sh。' >&2
+  exit 2
+}
+MODEL_CONFIG="$ROOT/ros2_ws/chassis_install/turn_on_wheeltec_robot/share/turn_on_wheeltec_robot/config/robot_model.yaml"
 grep -Eq "^[[:space:]]{2}${CAR_MODE}:([[:space:]]*)$" "$MODEL_CONFIG" || {
   echo "robot_model.yaml 中没有车型：$CAR_MODE" >&2
   echo '可用车型键：' >&2
@@ -74,10 +78,6 @@ grep -Eq "^[[:space:]]{2}${CAR_MODE}:([[:space:]]*)$" "$MODEL_CONFIG" || {
 
 source /opt/ros/humble/setup.bash
 source "${PERCEPTION_INSTALL:-$ROOT/install}/setup.bash"
-[[ -f "$ROOT/ros2_ws/chassis_install/setup.bash" ]] || {
-  echo '缺少底盘构建；请先运行 bash scripts/build_chassis.sh。' >&2
-  exit 2
-}
 source "$ROOT/ros2_ws/chassis_install/setup.bash"
 set -u
 

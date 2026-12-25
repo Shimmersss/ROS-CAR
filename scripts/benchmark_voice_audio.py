@@ -89,8 +89,9 @@ def smoke_manifest(output):
             stream.setnchannels(1); stream.setsampwidth(2); stream.setframerate(16000)
             stream.writeframes((np.clip(samples, -1, 1) * 32767).astype('<i2').tobytes())
         records.append(dict(id=name, wav=path.name, sample_type='noise', reference_text='', expected_intent='NONE', condition='synthetic_local_smoke'))
-    vendor = PROJECT / 'ros2_ws/src/wheeltec_mic/wheeltec_mic_ros2/feedback_voice'
-    for name in ('stop', 'turn_left', 'turn_right', 'voice_control'):
+    # Vendor prompts are not redistributed; use them only where the local vendor archive exists.
+    vendor = PROJECT / 'JP6.2_wheeltec_ros2_src_20260903/wheeltec_mic/wheeltec_mic_ros2/feedback_voice'
+    for name in ('stop', 'turn_left', 'turn_right', 'voice_control') if vendor.is_dir() else ():
         records.append(dict(id='vendor_' + name, wav=str(vendor / (name + '.wav')), sample_type='robot_tts', reference_text=None, expected_intent=None, condition='prerecorded_vendor_feedback_not_real_car'))
     manifest = output / 'smoke.jsonl'
     manifest.write_text(''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in records))

@@ -1,0 +1,373 @@
+ROSCAR 对 WHEELTEC 底盘驱动的本地修改：帧限幅、超时停车、串口锁与重同步、可配速度上限、串口帧诊断。
+由 scripts/prepare_chassis_source.py 应用到原厂源码；基线与结果哈希见
+ros2_ws/src/chassis_vendor/SOURCE_MANIFEST.json。不带上下文行，只能用于哈希一致的原文件。
+
+--- a/turn_on_wheeltec_robot/include/turn_on_wheeltec_robot/wheeltec_robot.h
++++ b/turn_on_wheeltec_robot/include/turn_on_wheeltec_robot/wheeltec_robot.h
+@@ -4,0 +5,5 @@
++#include <chrono>
++#include <deque>
++#include <sys/file.h>
++#include <limits.h>
++#include <algorithm>
+@@ -30,0 +36 @@
++#include <geometry_msgs/msg/twist_stamped.hpp>
+@@ -203,0 +210,11 @@
++        using Steady = std::chrono::steady_clock;
++        Steady::time_point last_command_{}, last_feedback_{}, last_send_{};
++        geometry_msgs::msg::Twist desired_;
++        rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr serial_tx_publisher_;
++        double command_timeout_s_ = 0.5, feedback_timeout_s_ = 0.5;
++        double max_linear_ = 0.15, max_angular_ = 0.5;
++        int port_lock_ = -1;
++        std::deque<uint8_t> rx_buffer_;
++        void SendVelocity(double x, double y, double yaw);
++        void Watchdog();
++
+--- a/turn_on_wheeltec_robot/src/wheeltec_robot.cpp
++++ b/turn_on_wheeltec_robot/src/wheeltec_robot.cpp
+@@ -1,0 +2,2 @@
++#include <cmath>
++#include <limits>
+@@ -12,2 +14,9 @@
+-  turn_on_robot Robot_Control;//Instantiate an object //实例化一个对象
+-  Robot_Control.Control();//Loop through data collection and publish the topic //循环执行数据采集和发布话题等操作
++  try {
++    turn_on_robot Robot_Control;
++    Robot_Control.Control();
++  } catch (const std::exception &e) {
++    std::cerr << "Driver stopped: " << e.what() << std::endl;
++    rclcpp::shutdown();
++    return 1;
++  }
++  rclcpp::shutdown();
+@@ -99 +108,7 @@
+-  short  transition;  //intermediate variable //中间变量
++  desired_ = *ori_twist;
++  last_command_ = Steady::now();
++  if (!std::isfinite(desired_.linear.x) || !std::isfinite(desired_.linear.y)
++      || !std::isfinite(desired_.angular.z)) {
++    desired_ = geometry_msgs::msg::Twist();
++  }
++}
+@@ -101,30 +116,12 @@
+-  Send_Data.tx[0]=FRAME_HEADER; //frame head 0x7B //帧头0X7B
+-  Send_Data.tx[1] = AutoRecharge; //set aside //预留位
+-  Send_Data.tx[2] = SecurityPLY; //set aside //预留位
+-
+-  //The target velocity of the X-axis of the robot
+-  //机器人x轴的目标线速度
+-  transition=0;
+-  transition = ori_twist->linear.x*1000; //将浮点数放大一千倍，简化传输
+-  Send_Data.tx[4] = transition;     //取数据的低8位
+-  Send_Data.tx[3] = transition>>8;  //取数据的高8位
+-
+-  //The target velocity of the Y-axis of the robot
+-  //机器人y轴的目标线速度
+-  transition=0;
+-  transition = ori_twist->linear.y*1000;
+-  Send_Data.tx[6] = transition;
+-  Send_Data.tx[5] = transition>>8;
+-
+-  //The target angular velocity of the robot's Z axis
+-  //机器人z轴的目标角速度
+-  transition=0;
+-  transition = ori_twist->angular.z*1000;
+-  Send_Data.tx[8] = transition;
+-  Send_Data.tx[7] = transition>>8;
+-
+-  Send_Data.tx[9]=Calculate_BCC(Send_Data.tx, SEND_DATA_SIZE - 2); //BCC check byte //BCC校验位
+-  Send_Data.tx[10]=FRAME_TAIL; //frame tail 0x7D //帧尾0X7D
+-  try
+-  {
+-    Stm32_Serial.write(Send_Data.tx,sizeof (Send_Data.tx)); //Sends data to the downloader via serial port //通过串口向下位机发送数据 
++void turn_on_robot::SendVelocity(double x, double y, double yaw)
++{
++  uint8_t frame[SEND_DATA_SIZE] = {FRAME_HEADER, 0, 0, 0, 0, 0, 0, 0, 0, 0, FRAME_TAIL};
++  const double values[3] = {x, y, yaw};
++  int16_t wire_values[3];
++  for (int i = 0; i < 3; ++i) {
++    const double limit = i == 2 ? max_angular_ : max_linear_;
++    const int16_t value = static_cast<int16_t>(std::round(
++        std::max(-limit, std::min(limit, values[i])) * 1000.0));
++    wire_values[i] = value;
++    frame[3+2*i] = (static_cast<uint16_t>(value) >> 8) & 0xff;
++    frame[4+2*i] = static_cast<uint16_t>(value) & 0xff;
+@@ -132,3 +129,3 @@
+-  catch (serial::IOException& e)   
+-  {
+-    RCLCPP_ERROR(this->get_logger(),("Unable to send data through serial port")); //If sending data fails, an error message is printed //如果发送数据失败，打印错误信息
++  frame[9] = Calculate_BCC(frame, 9);
++  if (Stm32_Serial.write(frame, sizeof(frame)) != sizeof(frame)) {
++    throw std::runtime_error("Incomplete serial command write");
+@@ -135,0 +133,14 @@
++  if (serial_tx_publisher_) {
++    try {
++      geometry_msgs::msg::TwistStamped trace;
++      trace.header.stamp = this->now();
++      trace.header.frame_id = robot_frame_id;
++      trace.twist.linear.x = wire_values[0] / 1000.0;
++      trace.twist.linear.y = wire_values[1] / 1000.0;
++      trace.twist.angular.z = wire_values[2] / 1000.0;
++      serial_tx_publisher_->publish(trace);
++    } catch (const std::exception &e) {
++      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000,
++                          "Serial write trace dropped: %s", e.what());
++    }
++  }
+@@ -137,0 +149,14 @@
++void turn_on_robot::Watchdog()
++{
++  const auto now = Steady::now();
++  if (std::chrono::duration<double>(now-last_send_).count() < 0.05) return;
++  last_send_ = now;
++  const bool fresh = std::chrono::duration<double>(now-last_command_).count() <= command_timeout_s_
++      && std::chrono::duration<double>(now-last_feedback_).count() <= feedback_timeout_s_
++      && count_publishers("/cmd_vel") == 1;
++  if (fresh) SendVelocity(desired_.linear.x, desired_.linear.y, desired_.angular.z);
++  else {
++    desired_ = geometry_msgs::msg::Twist();
++    SendVelocity(0, 0, 0);
++  }
++}
+@@ -139,0 +165,2 @@
++
++
+@@ -150,0 +178,17 @@
++  if (arm_cmd_msg.data.size() != 4) {
++    RCLCPP_ERROR(this->get_logger(), "arm_cmd requires exactly four values");
++    return;
++  }
++  for (std::size_t i = 0; i < 3; ++i) {
++    const double scaled = static_cast<double>(arm_cmd_msg.data[i]) * 1000.0;
++    if (!std::isfinite(scaled) || scaled < std::numeric_limits<int16_t>::min() ||
++        scaled > std::numeric_limits<int16_t>::max()) {
++      RCLCPP_ERROR(this->get_logger(), "arm_cmd joint outside finite int16 milliradian range");
++      return;
++    }
++  }
++  if (!std::isfinite(arm_cmd_msg.data[3]) || arm_cmd_msg.data[3] < 0 ||
++      arm_cmd_msg.data[3] > 255 || std::floor(arm_cmd_msg.data[3]) != arm_cmd_msg.data[3]) {
++    RCLCPP_ERROR(this->get_logger(), "arm_cmd gripper must be an integer byte");
++    return;
++  }
+@@ -181 +225 @@
+-    Stm32_Serial.write(Send_Data.tx,sizeof (Send_Data.tx)); //向串口发数据
++    Stm32_Serial.write(Send_Data.tx,10); //向串口发数据
+@@ -438 +482,2 @@
+-  Send_Data.tx[9]=Calculate_BCC(Send_Data.tx, SEND_DATA_SIZE - 2); //BCC check byte //BCC校验位  Send_Data.tx[10]=FRAME_TAIL; //frame tail 0x7D //帧尾0X7D
++  Send_Data.tx[9]=Calculate_BCC(Send_Data.tx, SEND_DATA_SIZE - 2);
++  Send_Data.tx[10]=FRAME_TAIL;
+@@ -476,35 +521,30 @@
+-  short transition_16=0; //Intermediate variable //中间变量
+-  uint8_t check=0,check2=0,check3=0, error=1,error2=1,error3=1,Receive_Data_Pr[1]; //Temporary variable to save the data of the lower machine //临时变量，保存下位机数据
+-  static int count,count2,count3; //Static variable for counting //静态变量，用于计数
+-  static uint8_t Last_Receive;
+-  Stm32_Serial.read(Receive_Data_Pr,sizeof(Receive_Data_Pr)); //Read the data sent by the lower computer through the serial port //通过串口读取下位机发送过来的数据
+-
+-  Receive_Data.rx[count] = Receive_Data_Pr[0]; //Fill the array with serial data //串口数据填入数组
+-  Receive_AutoCharge_Data.rx[count3] = Receive_Data_Pr[0];
+-  Distance_Data.rx[count2] = Receive_Data_Pr[0];
+-
+-  Receive_Data.Frame_Header = Receive_Data.rx[0]; //The first part of the data is the frame header 0X7B //数据的第一位是帧头0X7B
+-  Receive_Data.Frame_Tail = Receive_Data.rx[23];  //The last bit of data is frame tail 0X7D //数据的最后一位是帧尾0X7D
+-
+-  //基础数据包接收( 7F 7B 或 7D 7B )
+-  if( ((Last_Receive==AutoCharge_TAIL || Last_Receive==FRAME_TAIL ) && Receive_Data_Pr[0] == FRAME_HEADER) || 
+-        count>0 )
+-    count++;
+-  else
+-    count=0;
+-
+-  //自动回充数据包接收(FC 7C 或 7D 7C)
+-  if( ((Last_Receive==Distance_TAIL || Last_Receive==FRAME_TAIL ) && Receive_Data_Pr[0] == AutoCharge_HEADER) || 
+-        count3>0 )
+-    count3++;
+-  else
+-    count3=0;
+-
+-  //超声波数据接收( 7D FA )
+-  if( (Last_Receive==FRAME_TAIL && Receive_Data_Pr[0] == Distance_HEADER) || 
+-        count2>0 )
+-    count2++;
+-  else
+-    count2=0;
+-
+-  Last_Receive = Receive_Data_Pr[0]; //保存本次接收到的数据
++  short transition_16=0;
++  uint8_t check=0, check2=0, check3=0, error=1, error2=1, error3=1;
++  int count=0, count2=0, count3=0;
++  uint8_t byte = 0;
++  // A timeout returns zero bytes: never feed an uninitialised byte into the parser.
++  if (Stm32_Serial.read(&byte, 1) != 1) return false;
++  rx_buffer_.push_back(byte);
++  while (!rx_buffer_.empty()) {
++    const auto head = rx_buffer_.front();
++    const size_t length = head == FRAME_HEADER ? RECEIVE_DATA_SIZE :
++        head == Distance_HEADER ? Distance_DATA_size :
++        head == AutoCharge_HEADER ? AutoCharge_DATA_SIZE : 0;
++    if (!length) { rx_buffer_.pop_front(); continue; }
++    if (rx_buffer_.size() < length) return false;
++    const uint8_t tail = head == FRAME_HEADER ? FRAME_TAIL :
++        head == Distance_HEADER ? Distance_TAIL : AutoCharge_TAIL;
++    uint8_t bcc = 0;
++    for (size_t i=0; i<length-2; ++i) bcc ^= rx_buffer_[i];
++    if (rx_buffer_[length-1] != tail || rx_buffer_[length-2] != bcc) {
++      rx_buffer_.pop_front(); // Sliding resynchronisation, including embedded headers.
++      continue;
++    }
++    auto destination = head == FRAME_HEADER ? Receive_Data.rx :
++        head == Distance_HEADER ? Distance_Data.rx : Receive_AutoCharge_Data.rx;
++    for (size_t i=0; i<length; ++i) { destination[i] = rx_buffer_.front(); rx_buffer_.pop_front(); }
++    if (head == FRAME_HEADER) { count=length; Receive_Data.Frame_Tail=tail; }
++    else if (head == Distance_HEADER) count2=length;
++    else count3=length;
++    break;
++  }
+@@ -581,0 +622 @@
++        last_feedback_ = Steady::now();
+@@ -634,0 +676,3 @@
++          rclcpp::spin_some(this->get_node_base_interface());
++          if (!rclcpp::ok()) break;
++          Watchdog();
+@@ -636 +680 @@
+-            Sampling_Time = (_Now - _Last_Time).seconds();  //Retrieves time interval, which is used to integrate velocity to obtain displacement (mileage) 
++            Sampling_Time = std::max(0.0, std::min(0.1, (_Now - _Last_Time).seconds()));  //Retrieves time interval, which is used to integrate velocity to obtain displacement (mileage)
+@@ -638 +682,3 @@
+-          if (true == Get_Sensor_Data()) //The serial port reads and verifies the data sent by the lower computer, and then the data is converted to international units
++          const bool received = Get_Sensor_Data();
++          if (!rclcpp::ok()) break;
++          if (received) //The serial port reads and verifies the data sent by the lower computer, and then the data is converted to international units
+@@ -683 +729 @@
+-          rclcpp::spin_some(this->get_node_base_interface());   //The loop waits for the callback function //循环等待回调函数
++          // The next iteration services callbacks before the watchdog.
+@@ -685 +731 @@
+-      catch (const rclcpp::exceptions::RCLError & e )
++      catch (const std::exception & e )
+@@ -687 +733,4 @@
+-      RCLCPP_ERROR(this->get_logger(),"unexpectedly failed whith %s",e.what()); 
++      RCLCPP_ERROR(this->get_logger(), "Serial/control failure: %s; stopping driver", e.what());
++      desired_ = geometry_msgs::msg::Twist();
++      try { SendVelocity(0, 0, 0); } catch (...) {}
++      throw; // Supervisor may restart; never replay a cached command after reopening.
+@@ -739 +788 @@
+-  this->declare_parameter<std::string>("car_mode", "mini_mec");
++  this->declare_parameter<std::string>("car_mode", "");
+@@ -756,0 +806,22 @@
++  command_timeout_s_ = declare_parameter<double>("command_timeout_s", 0.5);
++  feedback_timeout_s_ = declare_parameter<double>("feedback_timeout_s", 0.5);
++  max_linear_ = declare_parameter<double>("max_linear_mps", 0.2);
++  max_angular_ = declare_parameter<double>("max_angular_rps", 0.5);
++  if (declare_parameter<bool>("serial_tx_trace", false)) {
++    serial_tx_publisher_ = create_publisher<geometry_msgs::msg::TwistStamped>(
++        "/chassis/serial_tx", rclcpp::QoS(5).best_effort());
++  }
++  if (car_mode.empty() || usart_port_name.empty() || serial_baud_rate <= 0)
++    throw std::invalid_argument("Explicit car_mode and valid serial configuration required");
++  for (auto value : {command_timeout_s_, feedback_timeout_s_, max_linear_, max_angular_})
++    if (!std::isfinite(value) || value <= 0) throw std::invalid_argument("Invalid watchdog/limit");
++  if (max_linear_ > 0.5 || max_angular_ > 0.5)
++    throw std::invalid_argument("Serial limits must not exceed 0.5 m/s and 0.5 rad/s");
++  char canonical[PATH_MAX];
++  if (!realpath(usart_port_name.c_str(), canonical)) throw std::runtime_error("Serial device missing");
++  const std::string lock_path = "/tmp/roscar-serial-" +
++      std::to_string(std::hash<std::string>{}(canonical)) + ".lock";
++  port_lock_ = open(lock_path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
++  if (port_lock_ < 0 || flock(port_lock_, LOCK_EX | LOCK_NB) != 0)
++    throw std::runtime_error("Serial device already owned by another ROSCAR driver");
++
+@@ -779,16 +850,8 @@
+-  //回充订阅者
+-  Recharge_Flag_Sub = create_subscription<std_msgs::msg::Int8>(
+-      "robot_recharge_flag", 10, std::bind(&turn_on_robot::Recharge_Flag_Callback, this,std::placeholders::_1));
+-  //回充服务提供
+-  //SetCharge_Service=this->create_service<turtlesim::srv::Spawn>("/set_charge",std::bind(&turn_on_robot::Set_Charge_Callback,this,std::placeholders::_1 ,std::placeholders::_2));
+-  arm_cmd_Sub = create_subscription<std_msgs::msg::Float32MultiArray>(
+-        "arm_cmd", 10, std::bind(&turn_on_robot::arm_cmd_Callback, this,std::placeholders::_1));
+-  SetRgb_Sub = create_subscription<std_msgs::msg::UInt8MultiArray>(
+-      "set_rgb_color", 5, std::bind(&turn_on_robot::Set_LightRgb_Callback, this,std::placeholders::_1));
+-
+-  
+-  Cmd_Vel_Sub = create_subscription<geometry_msgs::msg::Twist>(
+-      "/cmd_vel", 2, std::bind(&turn_on_robot::Cmd_Vel_Callback, this, std::placeholders::_1));
+-
+-  //底盘安全防护关闭话题订阅
+-  Security_Sub = create_subscription<std_msgs::msg::Int8>("chassis_security",2, std::bind(&turn_on_robot::Security_Callback, this,std::placeholders::_1));
++  // This deployment supports only the verified basic velocity protocol.
++  // No arm, recharge, light or security command subscriptions are installed.
++  if (declare_parameter<bool>("accept_velocity_commands", true)) {
++    Cmd_Vel_Sub = create_subscription<geometry_msgs::msg::Twist>(
++        "/cmd_vel", 2, std::bind(&turn_on_robot::Cmd_Vel_Callback, this, std::placeholders::_1));
++  } else {
++    RCLCPP_INFO(get_logger(), "Velocity subscription disabled, zero output only");
++  }
+@@ -803 +866 @@
+-    serial::Timeout _time = serial::Timeout::simpleTimeout(2000); //Timeout //超时等待
++    serial::Timeout _time = serial::Timeout::simpleTimeout(20); //Timeout //超时等待
+@@ -810 +873,2 @@
+-    RCLCPP_ERROR(this->get_logger(),"wheeltec_robot can not open serial port,Please check the serial port cable! "); //If opening the serial port fails, an error message is printed //如果开启串口失败，打印错误信息
++    throw; // Opening failure is fatal; do not run an apparently healthy driver.
++    // //If opening the serial port fails, an error message is printed //如果开启串口失败，打印错误信息
+@@ -824,22 +888,4 @@
+-  //Sends the stop motion command to the lower machine before the turn_on_robot object ends
+-  //对象turn_on_robot结束前向下位机发送停止运动命令
+-  Send_Data.tx[0]=FRAME_HEADER;
+-  Send_Data.tx[1] = 0;  
+-  Send_Data.tx[2] = 0; 
+-
+-  //The target velocity of the X-axis of the robot //机器人X轴的目标线速度 
+-  Send_Data.tx[4] = 0;     
+-  Send_Data.tx[3] = 0;  
+-
+-  //The target velocity of the Y-axis of the robot //机器人Y轴的目标线速度 
+-  Send_Data.tx[6] = 0;
+-  Send_Data.tx[5] = 0;  
+-
+-  //The target velocity of the Z-axis of the robot //机器人Z轴的目标角速度 
+-  Send_Data.tx[8] = 0;  
+-  Send_Data.tx[7] = 0;    
+-  Send_Data.tx[9]=Calculate_BCC(Send_Data.tx, SEND_DATA_SIZE - 2); //BCC check byte //BCC校验位
+-  Send_Data.tx[10]=FRAME_TAIL; 
+-  try
+-  {
+-    Stm32_Serial.write(Send_Data.tx,sizeof (Send_Data.tx)); //Send data to the serial port //向串口发数据  
++  try {
++    if (Stm32_Serial.isOpen()) { SendVelocity(0, 0, 0); Stm32_Serial.close(); }
++  } catch (const std::exception &e) {
++    RCLCPP_ERROR(get_logger(), "Final serial stop failed: %s", e.what());
+@@ -847,34 +893 @@
+-  catch (serial::IOException& e)   
+-  {
+-    RCLCPP_ERROR(this->get_logger(),"Unable to send data through serial port"); //If sending data fails, an error message is printed //如果发送数据失败,打印错误信息
+-  }
+-
+-  // Sends the stop motion command to the lower machine before the turn_on_robot object ends
+-  // 对象turn_on_robot结束前向下位机发送停止运动命令
+-  Send_Data.tx[0]=0xAA;
+-  Send_Data.tx[1] = 0;  
+-  Send_Data.tx[2] = 0; 
+-
+-
+-  Send_Data.tx[3]=((short)(1.5707*1000))>>8;
+-  Send_Data.tx[4]=(short)(1.5707*1000);
+-
+-  Send_Data.tx[5]=((short)(0.3917*1000))>>8;
+-  Send_Data.tx[6]=(short)(0.3917*1000);
+- 
+-  //The target velocity of the Z-axis of the robot //机器人Z轴的目标角速度 
+-  Send_Data.tx[7] = 0;    
+-  Send_Data.tx[8]=Calculate_BCC(Send_Data.tx, 8); //BCC check byte //BCC校验位
+-  Send_Data.tx[9]=0xBB; 
+-
+-  try
+-  {
+-    Stm32_Serial.write(Send_Data.tx,sizeof (Send_Data.tx)); //Send data to the serial port //向串口发数据  
+-  }
+-  catch (serial::IOException& e)   
+-  {
+-    RCLCPP_ERROR(this->get_logger(),"Unable to send data through serial port"); //If sending data fails, an error message is printed //如果发送数据失败,打印错误信息
+-  }
+-
+-  Stm32_Serial.close(); //Close the serial port //关闭串口  
+-  RCLCPP_INFO(this->get_logger(),"Shutting down"); //Prompt message //提示信息
++  if (port_lock_ >= 0) { flock(port_lock_, LOCK_UN); close(port_lock_); }

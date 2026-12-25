@@ -3,13 +3,18 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mkdir -p "$ROOT/artifacts"
+# The retired Astra adapter test needs the vendor message package, which is not in this repository.
+BODY_MSG="${WHEELTEC_SRC:-$ROOT/JP6.2_wheeltec_ros2_src_20260903}/wheeltec_bodyreader/bodyreader_msg"
+VENDOR_MOUNT=()
+[[ -d "$BODY_MSG" ]] && VENDOR_MOUNT=(-v "$BODY_MSG:/vendor/bodyreader_msg:ro")
 docker run --rm --platform linux/arm64 -e ROS_LOCALHOST_ONLY=1 \
   -v "$ROOT/ros2_ws/src:/workspace/ros2_ws/src:ro" \
   -v "$ROOT/scripts:/workspace/scripts:ro" -v "$ROOT/tests:/workspace/tests:ro" \
+  ${VENDOR_MOUNT[@]+"${VENDOR_MOUNT[@]}"} \
   "${ROSCAR_C_TEST_IMAGE:-roscar-humble-test}" bash -c '
     set -e
     source /opt/ros/humble/setup.bash
-    colcon build --base-paths src --event-handlers console_direct+
+    colcon build --base-paths src $([ -d /vendor ] && echo /vendor/bodyreader_msg) --event-handlers console_direct+
     source install/setup.bash
     PYTHONPATH=src/yolo_person_tracker python3 -m unittest discover -s src/yolo_person_tracker/test -v
     ROS_DOMAIN_ID=188 python3 /workspace/tests/test_pose_runtime.py
@@ -29,7 +34,8 @@ docker run --rm --platform linux/arm64 -e ROS_LOCALHOST_ONLY=1 \
     ROS_DOMAIN_ID=202 python3 /workspace/tests/test_pose3d_runtime.py
     ROS_DOMAIN_ID=203 python3 /workspace/tests/test_floor_runtime.py
     ROS_DOMAIN_ID=212 python3 /workspace/tests/test_height_continue_runtime.py
-    ROS_DOMAIN_ID=193 python3 /workspace/tests/test_astra_adapter_runtime.py
+    if [ -d /vendor/bodyreader_msg ]; then ROS_DOMAIN_ID=193 python3 /workspace/tests/test_astra_adapter_runtime.py
+    else echo "跳过 test_astra_adapter_runtime.py：本机没有轮趣原厂包"; fi
     python3 -m pytest -q src/xfyun_speech/test src/deepseek_ros2/test src/voice_command_router/test
     ROS_DOMAIN_ID=194 python3 /workspace/tests/test_ros_runtime.py
     ROS_DOMAIN_ID=196 python3 /workspace/tests/test_c_api_launch.py

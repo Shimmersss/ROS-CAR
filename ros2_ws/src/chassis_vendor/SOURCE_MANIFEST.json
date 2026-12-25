@@ -1,5 +1,5 @@
 {
-  "description": "原厂迁入基线；files[].sha256 保留原始来源哈希，本地修复另记 local_modifications。",
+  "description": "原厂迁入基线；files[].sha256 保留原始来源哈希，本地修复另记 local_modifications。turn_on_wheeltec_robot 与 wheeltec_robot_msg 没有再分发许可，2026-12-25 起不在仓库内，构建时由 scripts/prepare_chassis_source.py 从本机原厂包取用、按此清单校验并打补丁。",
   "files": [
     {
       "path": "turn_on_wheeltec_robot/CMakeLists.txt",

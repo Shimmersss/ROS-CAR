@@ -6,26 +6,6 @@
       "sha256": "13a1771f8b83150693a20fd51cbc8145aad90fe7ade0eafac34928884b2c3fbc"
     },
     {
-      "path": "double_lidar_fusion/CMakeLists.txt",
-      "sha256": "5754410dd302c7a0ad7bda9e9348c83ab63af9556a318975f3a4d2314d0b3a05"
-    },
-    {
-      "path": "double_lidar_fusion/include/double_lidar_fusion/lidar_fusion.hpp",
-      "sha256": "09431e5c984d0d190d2be9f6c7b3ccff9b17dfab20af246616229087d03563d1"
-    },
-    {
-      "path": "double_lidar_fusion/launch/double_lidar_fusion.launch.py",
-      "sha256": "afb678b4bc884f31a6107a9c5413d959b122043cf44660d3351c1eeded5e2e61"
-    },
-    {
-      "path": "double_lidar_fusion/package.xml",
-      "sha256": "f5766b508332db888374098cbf7b9a5f591759b9376945075ab80a470a0a6a8a"
-    },
-    {
-      "path": "double_lidar_fusion/src/lidar_fusion.cpp",
-      "sha256": "5738a1eccf3a1981950b110f2512bb99cdcd043bac24a67043c34cccfb82eb84"
-    },
-    {
       "path": "ldlidar_ros2/ldlidar/CMakeLists.txt",
       "sha256": "f6fc69f1cc1bceb57b2241ce04ce70115a84084b5befbea11af895c6c87c5e2a"
     },
@@ -916,46 +896,6 @@
     {
       "path": "rplidar_ros/src/rplidar_node.cpp",
       "sha256": "da2bc209b9a0f5e016fc8a9b9f1593dc2f2d8fdc47e2065900f105dcb7a3b32b"
-    },
-    {
-      "path": "wheeltec_radar/CMakeLists.txt",
-      "sha256": "eb31011e95a738206a850b672de274e50b498fc72dc183cee28047dad310889a"
-    },
-    {
-      "path": "wheeltec_radar/include/wheeltec_radar/wheeltec_radar.hpp",
-      "sha256": "f576d10d189863e631a109081854a09fd36685a8c9d9fc27001fb41e10b5914b"
-    },
-    {
-      "path": "wheeltec_radar/include/wheeltec_radar/wheeltec_radar_net.hpp",
-      "sha256": "77bfdd486797ec1bc67de866ae70da0e84af7031c114a51ef0f31477a0703d2b"
-    },
-    {
-      "path": "wheeltec_radar/launch/wheeltec_radar.launch.py",
-      "sha256": "11bc5c68931f5d9fb0a21c3fa7c75e07f62781a2f6d0427fac63d37aaebb239a"
-    },
-    {
-      "path": "wheeltec_radar/launch/wheeltec_radar_net.launch.py",
-      "sha256": "7a9b7ec86271aef476007f1aef96a197dad7f05d168bbeb0109cf489d635679f"
-    },
-    {
-      "path": "wheeltec_radar/package.xml",
-      "sha256": "0b850bfb3146286116d8402ddc1fcdaf4d7fdc1bb64fd48509d871e4349e8b24"
-    },
-    {
-      "path": "wheeltec_radar/radar_udev.sh",
-      "sha256": "b638f7c84deaa56502ffb198cb5d37e44ccbec8b0b623f6b34fc649dffb4e289"
-    },
-    {
-      "path": "wheeltec_radar/scripts/transform_scan.py",
-      "sha256": "c79f0762c401e5ecb9e104f4b54b5da0dae8619d20e664ac14072072b84bf6a4"
-    },
-    {
-      "path": "wheeltec_radar/src/wheeltec_radar.cpp",
-      "sha256": "50557605b6ff6b1ccfff611acc9da60e6e485660f6e966cd7181cec02c4e90da"
-    },
-    {
-      "path": "wheeltec_radar/src/wheeltec_radar_net.cpp",
-      "sha256": "56fca7690ca9aba10617daca12ab6a60217f30f6753e1ab1c22433271def3f14"
     }
   ],
   "local_modifications": [

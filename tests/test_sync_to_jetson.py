@@ -25,7 +25,7 @@ class SyncPlanTest(unittest.TestCase):
             git(root, 'init', '-q')
             shutil.copyfile(ROOT/'.gitignore', root/'.gitignore')  # the project's real ignore rules
             tracked = ['README.md', 'scripts/tool.py', 'ros2_ws/src/pkg/pkg/node.py',
-                       'ros2_ws/src/wheeltec_mic_aiui/AIUI/cfg/other.cfg', 'data/catalog/example.json']
+                       'ros2_ws/src/pkg/cfg/other.cfg', 'data/catalog/example.json']
             untracked = ['tests/test_new.py']
             ignored = [AIUI, 'tests/.pytest_cache/v/cache/nodeids',
                        'ros2_ws/src/pkg/.pytest_cache/README.md', 'ros2_ws/src/pkg/pkg/__pycache__/node.pyc',

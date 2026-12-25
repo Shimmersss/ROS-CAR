@@ -21,22 +21,21 @@
 | `radar_vendor/lslidar_ros2` | 镭神智能 | Apache-2.0 |
 | `radar_vendor/pointcloud_to_laserscan-humble` | [ros-perception/pointcloud_to_laserscan](https://github.com/ros-perception/pointcloud_to_laserscan) | BSD-3-Clause |
 | `radar_vendor/rplidar_ros` | [Slamtec/rplidar_ros](https://github.com/Slamtec/rplidar_ros) | BSD-2-Clause |
-| `tts_make_ros2`（不含下节的讯飞文件） | WHEELTEC | Apache-2.0 |
-| `wheeltec_mic_aiui/src/jsoncpp` | [open-source-parsers/jsoncpp](https://github.com/open-source-parsers/jsoncpp) | 公有领域 / MIT |
-| `wheeltec_mic_aiui/include/clipp.h` | [muellan/clipp](https://github.com/muellan/clipp) | MIT，见文件头 |
 | `yolo_person_tracker/yolo_person_tracker/vendor` | [KaiyangZhou/deep-person-reid](https://github.com/KaiyangZhou/deep-person-reid) | MIT |
 | `scripts/nav_console/icons.svg`（仓库根目录下） | [Lucide](https://github.com/lucide-icons/lucide) | ISC，见 `LICENSE-lucide` |
 
-## 没有许可声明或专有的内容
+## 不随仓库分发的内容
 
-这些文件随 WHEELTEC 小车资料提供。**本项目无权授予它们的使用或再分发许可**，需要使用时请向权利人取得。
+下列内容没有许可声明或属于专有，**本项目无权再分发，仓库里也没有**。需要时请向权利人取得。
 
-| 路径（相对 `ros2_ws/src/`） | 权利人 | 状态 |
+| 内容 | 权利人 | 用途与取得方式 |
 |---|---|---|
-| `chassis_vendor/turn_on_wheeltec_robot`、`chassis_vendor/wheeltec_robot_msg`、`bodyreader_msg` | WHEELTEC | 未声明许可 |
-| `radar_vendor/double_lidar_fusion`、`radar_vendor/wheeltec_radar` | WHEELTEC | 未声明许可 |
-| `wheeltec_mic`、`wheeltec_mic_aiui` | WHEELTEC、科大讯飞 | 未声明许可，部分文件写明保留所有权利 |
-| `wheeltec_mic*/`、`tts_make_ros2/` 内的 `libmsc.so`、`libaiui.so`、`libvtn_mic1.so`、`liboffline_record_lib.so`、`*.jet` 及 `msc/`、`AIUI/` 资源 | 科大讯飞 | 专有，受讯飞开放平台协议约束 |
+| `turn_on_wheeltec_robot`、`wheeltec_robot_msg` | WHEELTEC | 底盘驱动。购买小车时随资料提供；`scripts/prepare_chassis_source.py` 从本机原厂包取用并校验 |
+| `bodyreader_msg`、`wheeltec_radar`、`double_lidar_fusion` | WHEELTEC | 现行功能不需要 |
+| `wheeltec_mic`、`wheeltec_mic_aiui`、`tts_make_ros2` | WHEELTEC、科大讯飞 | 可选的硬件唤醒节点来自 `wheeltec_mic`；讯飞的库受其开放平台协议约束 |
+| 舌诊交付包 `tongue_cloud_server_20261015.zip` | 模型提供方 | 舌诊推理。向项目维护者索取，大小与哈希见 `models/inference/manifest.json` |
+
+`deploy/patches/wheeltec_robot.patch` 是 ROSCAR 对底盘驱动的修改。其中以 `-` 开头的行引自 WHEELTEC 原文件，只用于定位改动。
 
 ## 模型
 
@@ -44,7 +43,7 @@
 |---|---|---|
 | `models/inference/pcb/best.pt`（YOLO26m） | 是，Git LFS | 文件内写明 AGPL-3.0（Ultralytics）；训练数据许可不明 |
 | `models/inference/helmet/helmet-yolov8l.pt` | 是，Git LFS | 文件内写明 AGPL-3.0（Ultralytics）；提供者未附单独许可 |
-| `models/inference/tongue/*.zip` | 是，Git LFS | 交付包未附许可 |
+| 舌诊（DeepLabV3 + 10 个 ConvNeXt） | 否 | 交付包未附许可，见上节 |
 | YOLO26s、YOLO26s-pose、YOLO11n | 否，自行下载 | AGPL-3.0 / Enterprise |
 | VitTrack | 否，自行下载 | Apache-2.0 |
 | OSNet（MSMT17） | 否，自行下载 | 结构为 MIT，权重和数据集按上游条款 |

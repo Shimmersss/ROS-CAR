@@ -33,7 +33,7 @@ Jetson 的实际 CUDA、TensorRT、相机依赖应根据 JetPack 版本安装。
 
 默认 A runner 与仓库 systemd 模板改为 `run_red_foxglove.sh`，不再启动 bodyreader，串口、运动、深度配准确认默认 false。原骨架组合脚本保留。新配置不会自行改变小车已安装的服务；现场切换前先核对旧服务及串口占用。
 
-可选串口使用 `scripts/build_chassis.sh` 构建到 `ros2_ws/chassis_install`；不要移除原始包的 COLCON_IGNORE。Ubuntu Humble 构建所需额外依赖由 `deploy/humble-test.Dockerfile` 列出；本机测试容器已安装。完整配置及实机待验收项见 [红色方案 A](../docs/archive/方案A红色物体跟随.md)。
+可选串口使用 `scripts/build_chassis.sh` 构建到 `ros2_ws/chassis_install`，需要本机有轮趣原厂包（`WHEELTEC_SRC`），见 [底盘说明](../ros2_ws/src/chassis_vendor/README.md)；不要移除原始包的 COLCON_IGNORE。Ubuntu Humble 构建所需额外依赖由 `deploy/humble-test.Dockerfile` 列出；本机测试容器已安装。完整配置及实机待验收项见 [红色方案 A](../docs/archive/方案A红色物体跟随.md)。
 
 N10P 本机验证运行 `bash scripts/test_radar_container.sh`；Linux/Jetson 独立构建 `bash scripts/build_radar.sh`，启动 `bash scripts/run_radar.sh serial_port:=/dev/wheeltec_lidar`。先按 `docs/N10P雷达接入.md` 核对实物串口。默认感知不启雷达，未安装自启；本轮没有部署远端。
 

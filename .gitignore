@@ -23,13 +23,16 @@ __pycache__/
 !/models/weights/README.md
 /deploy/local.*
 /deploy/clash-hk-vps.yaml
-ros2_ws/src/wheeltec_mic_aiui/AIUI/cfg/aiui.cfg
-# 讯飞 SDK 运行时生成的日志、缓存和录音
-ros2_ws/src/wheeltec_mic_aiui/AIUI/**/*.log
-ros2_ws/src/wheeltec_mic_aiui/AIUI/msc/*/
-ros2_ws/src/wheeltec_mic/wheeltec_mic_ros2/config/msc/*.log
-ros2_ws/src/wheeltec_mic/wheeltec_mic_ros2/tmp/*.pcm
-ros2_ws/src/wheeltec_mic/wheeltec_mic_ros2/audio/*.pcm
+# 没有再分发许可的厂商内容，只留本机（见 THIRD_PARTY_NOTICES.md）
+/ros2_ws/src/wheeltec_mic/
+/ros2_ws/src/wheeltec_mic_aiui/
+/ros2_ws/src/tts_make_ros2/
+/ros2_ws/src/bodyreader_msg/
+/ros2_ws/src/radar_vendor/wheeltec_radar/
+/ros2_ws/src/radar_vendor/double_lidar_fusion/
+/ros2_ws/src/chassis_vendor/turn_on_wheeltec_robot/
+/ros2_ws/src/chassis_vendor/wheeltec_robot_msg/
+/models/inference/tongue/*.zip
 *.engine
 *.bag
 *.db3

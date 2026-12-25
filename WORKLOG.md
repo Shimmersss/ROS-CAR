@@ -3,10 +3,11 @@
 - 自有内容采用 PolyForm Noncommercial 1.0.0，禁止商业使用；正文与 SPDX 收录版比对一致。自有 ROS 包的 `Proprietary` 改为 `PolyForm-Noncommercial-1.0.0`（41 个 package.xml / setup.py），未改代码逻辑。
 - 新增 `THIRD_PARTY_NOTICES.md`，补齐 serial、ldlidar、lslidar、Livox-SDK2、ivox、matplotlib-cpp、jsoncpp 的许可证原文，前六项登记到各自 SOURCE_MANIFEST。
 - README 按 Best-README-Template 版式重排，加入徽章、功能表、结构图和进度表，长内容折叠；原有链接全部保留。
-- 未解决的许可冲突：Ultralytics 为 AGPL-3.0，与“禁止商业”不能同时用于组合分发；Point-LIO 内的 IKFoM、ivox 为 GPL-2.0；WHEELTEC 部分源码、讯飞库和三个推理模型没有再分发许可。自有代码含多位贡献者的提交，换许可证需要他们同意。
+- 未解决的许可冲突：Ultralytics 为 AGPL-3.0，与“禁止商业”不能同时用于组合分发；Point-LIO 内的 IKFoM、ivox 为 GPL-2.0；PCB 与安全帽权重为 AGPL-3.0。自有代码含多位贡献者的提交，换许可证需要他们同意。
 - 已检查凭据与隐私，结果单独告知项目所有者，不写入公开日志。
-- 停止跟踪讯飞 SDK 的 21 个运行日志、缓存和录音并加入 `.gitignore`，SDK 运行时会重新生成；保留代码引用的 `AIUI/audio/test.pcm`。本机副本与厂商原包逐字节一致。历史文档中的 VPS 地址已隐去。
-- 验证：`scripts/ci_unit_tests.sh`、`scripts/check_project.py`、`tests/test_demo_entrypoints.py` 通过，README 站内链接无失效。未做 colcon 编译，未动板端。
+- 移除没有再分发许可的内容：轮趣的 turn_on_wheeltec_robot、wheeltec_robot_msg、bodyreader_msg、wheeltec_radar、double_lidar_fusion，含讯飞库与运行日志的 wheeltec_mic、wheeltec_mic_aiui、tts_make_ros2，以及舌诊交付包。加入 `.gitignore`；本机副本移到已忽略的 `ros2_ws/src_vendor/`，舌诊包留在原路径。历史文档中的 VPS 地址已隐去。
+- 底盘驱动改为构建时取原厂源码：`scripts/prepare_chassis_source.py` 校验 29 个原厂文件、应用 `deploy/patches/wheeltec_robot.patch` 并复核结果哈希，得到的源码与移除前逐字节一致。小车上重新编译底盘前，须先放好这两个原厂目录并设 `WHEELTEC_SRC`；已编译的安装目录不受影响。
+- 验证：`scripts/ci_unit_tests.sh`、`scripts/check_project.py`、`tests/test_demo_entrypoints.py` 通过，README 站内链接无失效。ARM64 Humble 容器内底盘三包编译、帧测试和隔离域 197 虚拟串口独占测试通过。24 个主动包在同一容器内编译通过，`test_container.sh` 与 `test_c_container.sh` 所列测试逐项跑过。其中 `test_motion_guard_runtime`、`test_sot_runtime`、`test_identity_lock_runtime`、`test_ground_runtime` 时过时不过，在 main 上同样条件下也会失败，属原有的时序敏感问题，本次未处理；两个脚本因此可能中途停下。未动板端。
 
 ## 2026-12-24 停车判定的断流漏洞
 

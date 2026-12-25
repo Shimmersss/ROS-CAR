@@ -2,6 +2,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="${ROSCAR_ROS_IMAGE:-ros:humble-ros-base-jammy}"
+VENDOR="${WHEELTEC_SRC:-$ROOT/JP6.2_wheeltec_ros2_src_20260903}"
+[[ -d "$VENDOR/turn_on_wheeltec_robot" ]] || { echo "需要本机轮趣原厂包：$VENDOR（或设置 WHEELTEC_SRC）" >&2; exit 2; }
 mkdir -p "$ROOT/artifacts"
 docker build --platform linux/arm64 --build-arg "ROS_IMAGE=$IMAGE" \
   -f "$ROOT/deploy/humble-test.Dockerfile" -t roscar-humble-test "$ROOT/deploy"
@@ -9,14 +11,16 @@ docker run --rm --platform linux/arm64 -e ROS_DOMAIN_ID=182 -e ROS_LOCALHOST_ONL
   -v "$ROOT/ros2_ws/src:/workspace/ros2_ws/src:ro" \
   -v "$ROOT/scripts:/workspace/scripts:ro" \
   -v "$ROOT/tests:/workspace/tests:ro" \
+  -v "$ROOT/deploy/patches:/workspace/deploy/patches:ro" \
+  -e WHEELTEC_SRC=/vendor -v "$VENDOR:/vendor:ro" \
   roscar-humble-test bash -c '
     set -eo pipefail
     source /opt/ros/humble/setup.bash
-    colcon build --base-paths src --event-handlers console_direct+
+    colcon build --base-paths src /vendor/wheeltec_bodyreader/bodyreader_msg --event-handlers console_direct+
     source install/setup.bash
     bash /workspace/scripts/build_chassis.sh
     source chassis_install/setup.bash
-    python3 /workspace/tests/test_vendor_frames.py /workspace/ros2_ws/src/chassis_vendor/turn_on_wheeltec_robot/src/wheeltec_robot.cpp
+    python3 /workspace/tests/test_vendor_frames.py /workspace/ros2_ws/chassis_src/turn_on_wheeltec_robot/src/wheeltec_robot.cpp
     python3 -m unittest discover -s src/motion_guard/test -v
     python3 -m unittest discover -s src/navigation_bringup/test -v
     ROS_DOMAIN_ID=169 python3 /workspace/tests/test_control_entrypoints.py

@@ -1,6 +1,6 @@
 # 当前部署的三个推理模型
 
-用户明确要求纳入仓库的模型资产，使用Git LFS保存实际二进制，不只是本机路径或下载链接。完整清单、字节数、SHA256及来源见 [manifest.json](manifest.json)。
+PCB 与安全帽权重使用 Git LFS 保存。舌诊交付包没有再分发许可，不在仓库内；请向项目维护者索取，放到 `tongue/` 下的同名路径，校验脚本会核对大小和哈希。完整清单、字节数、SHA256及来源见 [manifest.json](manifest.json)。
 
 | 后端 | 文件 | 大小 | 内容 |
 |---|---|---:|---|
@@ -13,6 +13,7 @@
 ```bash
 git lfs install --local
 git lfs pull --include='models/inference/**'
+# 放好舌诊交付包后再校验，缺少时会报错
 python3 scripts/prepare_inference_deployment.py --verify-only
 ```
 
