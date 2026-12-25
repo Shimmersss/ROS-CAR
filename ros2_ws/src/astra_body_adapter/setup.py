@@ -17,7 +17,7 @@ setup(
     maintainer='ROSCAR maintainers',
     maintainer_email='maintainer@example.invalid',
     description='Adapter from WheelTec Astra body messages to ROSCAR target state.',
-    license='Proprietary',
+    license='PolyForm-Noncommercial-1.0.0',
     entry_points={'console_scripts': [
         'adapter = astra_body_adapter.node:main',
         'bodylist_adapter = astra_body_adapter.bodylist_node:main',

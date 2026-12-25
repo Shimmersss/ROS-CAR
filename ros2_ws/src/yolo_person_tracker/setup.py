@@ -18,7 +18,7 @@ setup(
     maintainer='ROSCAR maintainers',
     maintainer_email='maintainer@example.invalid',
     description='YOLO26 tracking with registered depth and explicit selection.',
-    license='Proprietary',
+    license='PolyForm-Noncommercial-1.0.0',
     entry_points={'console_scripts': ['tracker = yolo_person_tracker.node:main',
                                        'pose_tracker = yolo_person_tracker.pose_node:main',
                                        'gemini_registration = yolo_person_tracker.gemini_registration:main',

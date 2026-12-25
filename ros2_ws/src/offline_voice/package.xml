@@ -4,7 +4,7 @@
   <version>0.1.0</version>
   <description>Offline ASR, TTS, and local language-model bridge for ROSCAR.</description>
   <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer>
-  <license>Proprietary</license>
+  <license>PolyForm-Noncommercial-1.0.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>rcl_interfaces</exec_depend>

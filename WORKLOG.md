@@ -1,3 +1,13 @@
+## 2026-12-25 许可证、README 改版与公开仓库风险检查
+
+- 自有内容采用 PolyForm Noncommercial 1.0.0，禁止商业使用；正文与 SPDX 收录版比对一致。自有 ROS 包的 `Proprietary` 改为 `PolyForm-Noncommercial-1.0.0`（41 个 package.xml / setup.py），未改代码逻辑。
+- 新增 `THIRD_PARTY_NOTICES.md`，补齐 serial、ldlidar、lslidar、Livox-SDK2、ivox、matplotlib-cpp、jsoncpp 的许可证原文，前六项登记到各自 SOURCE_MANIFEST。
+- README 按 Best-README-Template 版式重排，加入徽章、功能表、结构图和进度表，长内容折叠；原有链接全部保留。
+- 未解决的许可冲突：Ultralytics 为 AGPL-3.0，与“禁止商业”不能同时用于组合分发；Point-LIO 内的 IKFoM、ivox 为 GPL-2.0；WHEELTEC 部分源码、讯飞库和三个推理模型没有再分发许可。自有代码含多位贡献者的提交，换许可证需要他们同意。
+- 已检查凭据与隐私，结果单独告知项目所有者，不写入公开日志。
+- 停止跟踪讯飞 SDK 的 21 个运行日志、缓存和录音并加入 `.gitignore`，SDK 运行时会重新生成；保留代码引用的 `AIUI/audio/test.pcm`。本机副本与厂商原包逐字节一致。历史文档中的 VPS 地址已隐去。
+- 验证：`scripts/ci_unit_tests.sh`、`scripts/check_project.py`、`tests/test_demo_entrypoints.py` 通过，README 站内链接无失效。未做 colcon 编译，未动板端。
+
 ## 2026-12-24 停车判定的断流漏洞
 
 - 用户指出 `scripts/fit_stopping_distance.py` 确认静止 0.2 秒时不检查断流。已复现：滑行中出现一个零速采样后断流，22.5 cm 的滑行被算成 13.5 cm，偏向低估。
@@ -1645,8 +1655,8 @@
 
 ## 2026-09-14：生成香港 VPS 独立 Clash 配置
 
-- SSH 检查确认 `8.217.15.181` 为 Ubuntu 22.04.5，现有 Xray 与 sing-box 服务正常运行，端口和 UFW 规则已存在；未重启、覆盖或修改原有业务。
-- 从服务器现有模板生成 `deploy/clash-hk-vps.yaml`，将节点地址统一固定为 `8.217.15.181`，保留 5 个 VMess 出口和 2 个 Hysteria2 节点，不包含其他 VPS 或订阅地址。
+- SSH 检查确认 `<地址已隐去>` 为 Ubuntu 22.04.5，现有 Xray 与 sing-box 服务正常运行，端口和 UFW 规则已存在；未重启、覆盖或修改原有业务。
+- 从服务器现有模板生成 `deploy/clash-hk-vps.yaml`，将节点地址统一固定为 `<地址已隐去>`，保留 5 个 VMess 出口和 2 个 Hysteria2 节点，不包含其他 VPS 或订阅地址。
 - 最小审查：确认 YAML 中包含 7 个目标 IP、无旧域名 `luxurira.cc`，并核对端口与服务器监听状态。配置含敏感凭据，仅存于项目部署文件，未写入 SSH 配置。
 
 ## 2026-09-13：厂商 Humble 源码初查

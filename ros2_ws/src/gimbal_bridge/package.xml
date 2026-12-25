@@ -3,7 +3,7 @@
   <name>gimbal_bridge</name><version>0.1.0</version>
   <description>Serial bridge, URDF and MCU simulator for the ROSCAR pan-tilt camera gimbal. No chassis commands.</description>
   <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer>
-  <license>Proprietary</license>
+  <license>PolyForm-Noncommercial-1.0.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>gimbal_interfaces</exec_depend>

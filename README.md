@@ -1,10 +1,43 @@
-# ROSCAR · 室内人体跟随小车
+<a id="readme-top"></a>
 
-ROSCAR 是一台室内小车，能跟随人、检测跌倒、建图导航和拍照检测。Jetson 用 `scripts/run_demo_onboard.sh` 开机待命，各功能按需启动。手柄可在授权通过后接管，Foxglove 可查看二维地图和三维点云。使用说明见[整车文档](docs/demo/README.md)和 [ROS 接口](docs/interfaces/Demo按需模式ROS接口.md)。
+<div align="center">
 
-各模块的验证程度不同。容器编译、CI 单测、合成测试和离线录像回放都不等于 Jetson 实机或实车验收；具体证据见 [WORKLOG](WORKLOG.md)。
+<img src="docs/media/logo.svg" width="84" alt="ROSCAR">
 
-**接手项目先读[项目交接文档](docs/项目交接文档.md)**，核对部署版本、控制链、已知故障和复验顺序。
+# ROSCAR
+
+**室内人体跟随小车**
+
+跟随人 · 检测跌倒 · 建图导航 · 语音交互 · 拍照检测
+
+[![unit-tests](https://github.com/Shimmersss/ROS-CAR/actions/workflows/unit-tests.yml/badge.svg?branch=main)](https://github.com/Shimmersss/ROS-CAR/actions/workflows/unit-tests.yml)
+[![ROS 2 Humble](https://img.shields.io/badge/ROS%202-Humble-22314E?logo=ros&logoColor=white)](https://docs.ros.org/en/humble/)
+[![Jetson Orin Nano](https://img.shields.io/badge/Jetson-Orin%20Nano%20Super-76B900?logo=nvidia&logoColor=white)](docs/项目交接文档.md)
+[![License: PolyForm Noncommercial](https://img.shields.io/badge/License-PolyForm%20Noncommercial-d9534f)](LICENSE)
+
+[整车文档](docs/demo/README.md) · [ROS 接口](docs/interfaces/Demo按需模式ROS接口.md) · [项目交接](docs/项目交接文档.md) · [工作记录](WORKLOG.md) · [反馈问题](https://github.com/Shimmersss/ROS-CAR/issues)
+
+</div>
+
+> [!IMPORTANT]
+> 本项目禁止商业使用，见[许可](#许可)。
+
+<details>
+<summary>目录</summary>
+
+1. [实车画面](#实车画面)
+2. [功能](#功能)
+3. [系统结构](#系统结构)
+4. [当前状态](#当前状态)
+5. [快速入口](#快速入口)
+6. [导航技术路线](#导航技术路线)
+7. [构建与测试](#构建与测试)
+8. [代码结构](#代码结构)
+9. [文档索引](#文档索引)
+10. [许可](#许可)
+11. [致谢](#致谢)
+
+</details>
 
 ## 实车画面
 
@@ -21,7 +54,56 @@ ROSCAR 是一台室内小车，能跟随人、检测跌倒、建图导航和拍�
 
 画面只裁剪、调亮和压缩，未加速。这些片段不代表避障已验收：同一次行驶里，车推动过一块平放在地上的泡沫板，雷达看不到这么矮的物体。
 
-## 当前状态（2026-12-24）
+## 功能
+
+| 功能 | 说明 |
+|---|---|
+| **人体跟随** | YOLO26s-pose 检测骨架，RGB-D 测距，ReID 找回走丢的主人 |
+| **跌倒检测** | 按骨架和身体高度的变化判断，疑似和确认分别语音提醒 |
+| **建图与导航** | MID360 建图，已有地图上选点导航，被挡时停车等待或绕行 |
+| **语音** | 本地语音识别和播报，固定规则解析，大模型不参与运动控制 |
+| **手柄与网页** | 手柄可随时请求接管，网页控制台和 Foxglove 可看地图、选目标点 |
+| **拍照检测** | PCB 缺陷、安全帽识别；面诊目前只采集原图 |
+| **运动保护** | `motion_guard` 是唯一速度出口，开机不授权，急停锁存 |
+
+**硬件**：Jetson Orin Nano Super 8GB、Gemini Pro 深度相机、Livox MID360 雷达、WHEELTEC 阿克曼底盘。<br>
+**软件**：Ubuntu 22.04、JetPack 6.2、ROS 2 Humble。
+
+## 系统结构
+
+```mermaid
+flowchart LR
+  CAM[Gemini RGB-D] --> VIS[人体检测 / 跌倒 / ReID]
+  LIDAR[MID360] --> NAV[定位与 Nav2 导航]
+  MIC[麦克风] --> VOICE[语音识别与规则]
+  PAD[手柄 / ROS 接口] --> GW
+  VIS --> FOLLOW[跟随控制] --> GW[整车网关]
+  NAV --> GW
+  VOICE --> GW
+  GW --> GUARD[motion_guard]
+  LIDAR -. 导航时扫描停车 .-> GUARD
+  GUARD -- /cmd_vel --> BASE[底盘]
+```
+
+跟随、导航、ROS 控制和拍照按需启动，同一时间只运行一种模式。
+
+## 当前状态
+
+截至 2026-12-24。容器编译、CI 单测、合成测试和离线录像回放都不等于实车验收，逐次证据见 [WORKLOG](WORKLOG.md)。
+
+| 模块 | 进度 | 还差什么 |
+|---|---|---|
+| 整车按需模式 | 🟢 实车使用 | 跟随与导航双向切换待联验 |
+| 手柄接管 | 🟢 实车使用 | 断开重连修复未装车 |
+| 人体跟随 | 🟢 现场确认可用 | 跟随时无避障；配准和绝对测距精度未验收 |
+| 建图与导航 | 🟡 实车可到达目标 | 定位精度、停车距离、高速制动未验收 |
+| 跌倒检测 | 🟡 离线评估 + 现场确认 | 未做系统化真人验收 |
+| 语音 | 🟡 已上车，播报经听验 | 识别效果未系统验收；整车关闭了语音急停 |
+| 拍照检测 | 🟡 有真实调用 | 内容准确率未验收 |
+| 云台 | ⚪ 仅仿真 | 无硬件 |
+
+<details>
+<summary>各模块详细状态</summary>
 
 | 模块 | 状态 |
 |---|---|
@@ -37,6 +119,57 @@ ROSCAR 是一台室内小车，能跟随人、检测跌倒、建图导航和拍�
 | 云台 | 设计与串口协议草案、桥接软件（仅仿真），无硬件 |
 
 感知和语音两部分沿用 10-12 的基线记录，逐次证据见 [WORKLOG](WORKLOG.md)。
+
+</details>
+
+## 快速入口
+
+> [!WARNING]
+> 小车会真实移动。首次运行先读[整车文档](docs/demo/README.md)和[项目交接文档](docs/项目交接文档.md)，核对部署版本、控制链和已知故障。
+
+### 整车（Jetson）
+
+```bash
+bash scripts/run_demo_onboard.sh
+```
+
+由 `roscar-robot.service` 启动，开机 IDLE/DISARMED、不录制，并开 Foxglove bridge（端口 8765，`DEMO_FOXGLOVE=false` 可关）。用 `/follow/start` 开始跟随，`/robot/set_mode` 切到 NAVIGATION 等模式；手柄 LB+START 接管，LB+X / LB+Y 交还跟随 / 导航，建图时按住 LB+十字键上或下一秒保存地图，B 停车，显式 IDLE 卸载全部模块。设 `ROBOT_MODE=navigation` 可只开导航（`NAV_MOTION_ENABLED` 默认 false），`ROBOT_MODE=follow` 只开跟随，三者互斥。详见[整车文档](docs/demo/README.md)与 [MID360 导航接入](docs/MID360导航接入.md)。
+
+### 对外 ROS 2 接口
+
+完整说明见[调用速查](docs/interfaces/Agent控制接口速查.md)和[整车接口手册](docs/interfaces/Demo按需模式ROS接口.md)。通过 `/robot/set_mode` 选择模式。连续控制选 ROS_CONTROL，外部只发 `/robot/cmd_vel`。调度器独占 `/chassis/cmd_vel`，唯一 motion_guard 输出 `/cmd_vel`。普通停车用 `/robot/stop`，保留导航模块。显式切 IDLE 卸载模块。锁存急停用 `/robot/estop`。
+
+跟随用 FOLLOW，留空 target_id 认领中央人物，或指定 `epoch:track_id`。主人丢失保留窗口不延长运动保护宽限。地图导航选 NAVIGATION，授权就绪后发送新的 map 系目标。用 `ros2 run roscar_api interfaces --json` 查看运行图。独立 `roscar_api api.launch.py` 的底层授权流程见[通用手册](docs/interfaces/ROS接口使用文档.md)，禁止与整车叠加启动。
+
+ASR 可通过 `/voice/set_asr_enabled`（`std_srvs/srv/SetBool`）独立启停：关闭退出识别进程并释放 ASR/VAD 模型内存，播报与共享录音保持原配置；重新开启加载模型后再唤醒。启动初值可用 `VOICE_ASR_ENABLED=false`，运行状态见 `/voice/asr_status`。2026-10-14 已部署并通过板端启停、内存释放和播报共存验证，详见 [ROS 接口手册 9.1](docs/interfaces/ROS接口使用文档.md#91-语音与阶段播报)。
+
+### 调试与离线评估
+
+<details>
+<summary>单独调试视觉（Jetson）</summary>
+
+```bash
+GEMINI_SERIAL=AY2755200PW \
+GEMINI_CALIBRATION="$PWD/ros2_ws/src/perception_bringup/config/gemini_AY2755200PW.json" \
+bash scripts/start_c.sh
+```
+
+默认要求 Jetson 上导出的 Pose FP16 engine，缺失时报错，不会退回普通检测。默认不接底盘、不跟随、运动关闭。Foxglove 导入 `foxglove/c-layout.json`。参数、模型准备和验收边界见[视觉感知实现与验收](docs/方案C实现与验收.md)。
+
+`scripts/start_project.sh` 和 `scripts/start_robot.sh` 也只用于调试，默认加载不带骨架和跌倒的人体检测，选项用 `bash scripts/start_project.sh --help` 查看。`start_robot.sh` 会打开底盘串口、语音和跟随器，但默认运动关闭，运动需显式授权。不要与整车服务同时运行。
+
+</details>
+
+<details>
+<summary>录制与离线评估（Mac）</summary>
+
+```bash
+.venv/bin/python scripts/record_gemini_mac.py <段名>
+```
+
+上面是录制命令。标注用 `scripts/label_recording.py`，回放与评估用 `scripts/replay_falls.py` 和 `scripts/evaluate_falls.py`，本机骨架预览用 `scripts/preview_pose_mac.py`。录制与交付要求见 [重拍视频要求](docs/重拍视频要求20261010.md)。
+
+</details>
 
 ## 导航技术路线
 
@@ -59,42 +192,6 @@ MID360 点云 + IMU
 | 避障与停车 | /scan 实时更新代价地图。motion_guard 按车身将扫过的区域和制动距离独立检查，被挡时停车等待，畅通后继续，120 秒无进展放弃目标 |
 
 车端 12-24 起前进上限 0.50、倒车 0.30 m/s，guard 上限 0.52 / 0.32 m/s。旧 N10P + AMCL 路线保留为 `lidar:=n10p`。参数、限制与部署见 [MID360 导航接入](docs/MID360导航接入.md)。
-
-## 快速入口
-
-**整车（Jetson）**
-
-```bash
-bash scripts/run_demo_onboard.sh
-```
-
-由 `roscar-robot.service` 启动，开机 IDLE/DISARMED、不录制，并开 Foxglove bridge（端口 8765，`DEMO_FOXGLOVE=false` 可关）。用 `/follow/start` 开始跟随，`/robot/set_mode` 切到 NAVIGATION 等模式；手柄 LB+START 接管，LB+X / LB+Y 交还跟随 / 导航，建图时按住 LB+十字键上或下一秒保存地图，B 停车，显式 IDLE 卸载全部模块。设 `ROBOT_MODE=navigation` 可只开导航（`NAV_MOTION_ENABLED` 默认 false），`ROBOT_MODE=follow` 只开跟随，三者互斥。详见[整车文档](docs/demo/README.md)与 [MID360 导航接入](docs/MID360导航接入.md)。
-
-**单独调试视觉（Jetson）**
-
-```bash
-GEMINI_SERIAL=AY2755200PW \
-GEMINI_CALIBRATION="$PWD/ros2_ws/src/perception_bringup/config/gemini_AY2755200PW.json" \
-bash scripts/start_c.sh
-```
-
-默认要求 Jetson 上导出的 Pose FP16 engine，缺失时报错，不会退回普通检测。默认不接底盘、不跟随、运动关闭。Foxglove 导入 `foxglove/c-layout.json`。参数、模型准备和验收边界见[视觉感知实现与验收](docs/方案C实现与验收.md)。
-
-`scripts/start_project.sh` 和 `scripts/start_robot.sh` 也只用于调试，默认加载不带骨架和跌倒的人体检测，选项用 `bash scripts/start_project.sh --help` 查看。`start_robot.sh` 会打开底盘串口、语音和跟随器，但默认运动关闭，运动需显式授权。不要与整车服务同时运行。
-
-**离线评估（Mac）**
-
-```bash
-.venv/bin/python scripts/record_gemini_mac.py <段名>
-```
-
-上面是录制命令。标注用 `scripts/label_recording.py`，回放与评估用 `scripts/replay_falls.py` 和 `scripts/evaluate_falls.py`，本机骨架预览用 `scripts/preview_pose_mac.py`。录制与交付要求见 [重拍视频要求](docs/重拍视频要求20261010.md)。
-
-**对外 ROS 2 接口**见[调用速查](docs/interfaces/Agent控制接口速查.md)和[整车接口手册](docs/interfaces/Demo按需模式ROS接口.md)。通过 `/robot/set_mode` 选择模式。连续控制选 ROS_CONTROL，外部只发 `/robot/cmd_vel`。调度器独占 `/chassis/cmd_vel`，唯一 motion_guard 输出 `/cmd_vel`。普通停车用 `/robot/stop`，保留导航模块。显式切 IDLE 卸载模块。锁存急停用 `/robot/estop`。
-
-跟随用 FOLLOW，留空 target_id 认领中央人物，或指定 `epoch:track_id`。主人丢失保留窗口不延长运动保护宽限。地图导航选 NAVIGATION，授权就绪后发送新的 map 系目标。用 `ros2 run roscar_api interfaces --json` 查看运行图。独立 `roscar_api api.launch.py` 的底层授权流程见[通用手册](docs/interfaces/ROS接口使用文档.md)，禁止与整车叠加启动。
-
-ASR 可通过 `/voice/set_asr_enabled`（`std_srvs/srv/SetBool`）独立启停：关闭退出识别进程并释放 ASR/VAD 模型内存，播报与共享录音保持原配置；重新开启加载模型后再唤醒。启动初值可用 `VOICE_ASR_ENABLED=false`，运行状态见 `/voice/asr_status`。2026-10-14 已部署并通过板端启停、内存释放和播报共存验证，详见 [ROS 接口手册 9.1](docs/interfaces/ROS接口使用文档.md#91-语音与阶段播报)。
 
 ## 构建与测试
 
@@ -124,7 +221,10 @@ PYTHON=.venv/bin/python scripts/ci_unit_tests.sh
 python3 scripts/sync_to_jetson.py --host wheeltec@192.168.2.172 --dest /home/wheeltec/ROSCAR-<隔离目录名>
 ```
 
-## 目录
+## 代码结构
+
+<details>
+<summary>展开目录树</summary>
 
 ```text
 ros2_ws/src/
@@ -165,18 +265,28 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 
 厂商原包 `JP6.2_wheeltec_ros2_src_20260903/` 和 `淘宝信息/` 只在本地保留，不进 Git，也不参与构建。
 
+</details>
+
 ## 文档索引
 
 [项目交接文档](docs/项目交接文档.md)汇总架构、部署、验收与回滚。日常使用从[整车操作](docs/demo/README.md)、[导航实测](docs/demo/导航实机调试计划.md)和[接口速查](docs/interfaces/Agent控制接口速查.md)开始。旧版部署、联调和录像实验见[归档目录](docs/archive/README.md)。
 
-**接口**
+<details>
+<summary><b>接口</b></summary>
+
 - [ROS 接口使用手册](docs/interfaces/ROS接口使用文档.md)（拍照上传、播报、停车租约、epoch 授权、主人认领、跌倒字段与 CLI/Python 订阅） · [TargetState / OwnerState](docs/interfaces/interfaces.md) · [跟随状态接口](docs/interfaces/跟随状态接口.md)
 - [整车按需模式 ROS 接口](docs/interfaces/Demo按需模式ROS接口.md)（语音常开，跟随、导航、ROS 控制与检测按需启动，手柄接管）
 - [文字播报 ROS 接口](docs/interfaces/文字播报ROS接口.md) · [执行模式接口与合并约定](docs/interfaces/执行模式模块接口与合并约定.md)
 - [云端拍照任务接口协议](docs/interfaces/云端拍照任务接口协议.md) · [云端拍照任务 ROS 接口方案](docs/interfaces/云端拍照任务ROS接口方案.md)
 - [底盘物理串口协议](docs/interfaces/物理串口协议说明.md) · [云台跟随设计与串口协议](docs/interfaces/云台跟随设计与串口协议.md)（草案）
 
-**整车、跟随与导航**（入口 [docs/demo/](docs/demo/README.md)）
+</details>
+
+<details>
+<summary><b>整车、跟随与导航</b></summary>
+
+入口 [docs/demo/](docs/demo/README.md)
+
 - [Web 导航控制台](docs/demo/README.md#web-导航控制台) · 地图管理、实时车位、规划路径、停车原因与网页手柄，默认仅本机只读
 - [导航标定记录](docs/demo/导航标定记录.md) · 尺量、五次录包、三档停车明细、转弯半径和待复核项
 - [仿真场地](docs/MID360导航接入.md#mac-上的仿真场地当前地图车端导航程序) · 当前地图加车端导航程序，在 Mac 上试跑，入口 `scripts/run_field_sim.sh`
@@ -186,30 +296,62 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 - 跟随：[阿克曼跟随与测距核对](docs/demo/20261019阿克曼跟随与测距核对.md) · [跟随请求超时修复](docs/demo/20261019跟随请求超时修复.md) · [主人连续跟随与丢失找回](docs/demo/主人连续跟随与丢失找回.md) · [主人找回优化](docs/demo/20261019主人找回优化.md) · [ReID 确认链修复](docs/demo/20261019ReID低帧率修复.md)
 - 跌倒：[跌倒暂停与静止延续验收](docs/demo/跌倒暂停与静止延续验收.md)
 
-**视觉感知与跌倒检测**
+</details>
+
+<details>
+<summary><b>视觉感知与跌倒检测</b></summary>
+
 - [视觉感知实现与验收](docs/方案C实现与验收.md)：入口、模型、参数、骨架与跌倒首版
 - [跌倒检测整体逻辑](docs/跌倒检测整体逻辑.md) · [跌倒检测评估记录](docs/跌倒检测评估记录.md)
 - [统一定位与三维姿态](docs/方案C统一定位与三维姿态.md) · [单目地面定位独立验收](docs/方案C单目地面定位独立验收.md) · [身份 ReID](docs/方案C身份ReID接入与验收.md) · [单目标跟踪联动](docs/方案C单目标跟踪联动.md)
 - [多源融合设计](docs/方案C多源人体感知融合设计.md) · [文献与开源项目评估](docs/方案C文献与开源项目评估.md)
 - 数据：[重拍视频要求](docs/重拍视频要求20261010.md) · [Gemini 彩色偏蓝排查](docs/Gemini彩色偏蓝排查20261010.md) · [现场实测要求](docs/现场实测要求20261008.md)
 
-**拍照推理与云端任务**
+</details>
+
+<details>
+<summary><b>拍照推理与云端任务</b></summary>
+
 - [5060 推理服务启停](docs/5060推理服务启停.md)：`roscar-infer` 启停/状态/日志、开机自启、隧道端口占用处理
 - [云端推理部署与迁移](docs/云端推理部署与迁移.md)：新电脑部署三个模型、SSH 迁移、小车推理/上传端口与 token 更新
 - [拍照推理接口返回值](docs/拍照推理接口返回值.md)：车端三类真实 JSON、图片与状态解释 · [仓库内推理模型](models/inference/README.md)：Git LFS 资产、来源、大小和 SHA256
 - [拍照推理闭环实现与验收](docs/拍照推理闭环实现与验收.md) · [执行指南](docs/拍照推理闭环执行指南.md) · [推理网关使用说明](services/inference_gateway/README.md)
 - [云端拍照任务实现与验收](docs/云端拍照任务实现与验收.md)
 
-**语音与舌苔**
+</details>
+
+<details>
+<summary><b>语音与舌苔</b></summary>
+
 - [语音控制说明书](docs/语音控制使用说明书.md) · [语音入口与回退](docs/语音入口与回退.md) · [固定语音规则与离线验收](docs/固定语音规则与离线验收.md) · [端侧 ASR 候选实测](docs/archive/端侧ASR候选实测.md)
 - [语音舌苔整合与验收](docs/语音舌苔流程整合与验收.md) · [舌苔检测模式开发与部署](docs/舌苔检测模式开发与部署说明.md)
 - [语音优化无车验收](docs/语音优化无车实施与验收.md)
 
-**公共与其他**
+</details>
+
+<details>
+<summary><b>公共与其他</b></summary>
+
 - [完整方案](人体跟随感知方案.md) · [架构](docs/architecture.md) · [分阶段计划](docs/roadmap.md) · [开发工作流](docs/development.md)
 - [人体检测实现与验收](docs/方案B实现与验收.md) · [motion_guard](ros2_ws/src/motion_guard/README.md)
 - [构建与部署](deploy/README.md) · [Foxglove](foxglove/README.md) · [原厂代码索引](docs/vendor_inventory.md) · [工作记录](WORKLOG.md) · [归档](docs/archive/README.md)
 
+</details>
+
 ## 许可
 
-代码托管在 GitHub `Shimmersss/ROS-CAR`。项目新增文件暂未授予开源许可证，ROS 包许可证暂写为 Proprietary；第三方代码和模型保留各自原许可。正式发布前由项目所有者确定许可证。
+ROSCAR 自有的代码、文档和图片采用 [PolyForm Noncommercial 1.0.0](LICENSE)，**禁止商业使用**。个人学习、科研、教学等非商业用途可以使用、修改和再分发，须附上许可证和 `Required Notice` 版权行。源码公开，但它不属于 OSI 定义的开源许可证。
+
+第三方代码和模型不受此许可证约束，各自的许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。使用前请特别注意：
+
+- 人体检测依赖 Ultralytics YOLO，为 AGPL-3.0 / Enterprise 双许可。
+- Point-LIO 目录内含 GPL-2.0 代码。
+- WHEELTEC 部分源码和科大讯飞的库没有再分发许可，本项目不授予这些文件的任何权利。
+
+## 致谢
+
+[Ultralytics](https://github.com/ultralytics/ultralytics) · [Point-LIO](https://github.com/hku-mars/Point-LIO) · [small_gicp](https://github.com/koide3/small_gicp) · [small_gicp_relocalization](https://github.com/SMBU-PolarBear-Robotics-Team/small_gicp_relocalization) · [Livox ROS Driver 2](https://github.com/Livox-SDK/livox_ros_driver2) · [Nav2](https://github.com/ros-navigation/navigation2) · [SLAM Toolbox](https://github.com/SteveMacenski/slam_toolbox) · [Torchreid](https://github.com/KaiyangZhou/deep-person-reid) · [OpenCV Zoo](https://github.com/opencv/opencv_zoo) · [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) · [Lucide](https://github.com/lucide-icons/lucide)
+
+版式参考 [Best-README-Template](https://github.com/othneildrew/Best-README-Template)。
+
+<p align="right"><a href="#readme-top">回到顶部</a></p>

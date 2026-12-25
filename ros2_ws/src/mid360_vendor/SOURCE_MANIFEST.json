@@ -1196,6 +1196,21 @@
     {
       "path": "small_gicp_relocalization/package.xml",
       "change": "Declare the std_msgs dependency for localization health and nav_msgs for LIO odometry."
+    },
+    {
+      "path": "livox_ros_driver2/Livox-SDK2/LICENSE.txt",
+      "change": "补入上游许可证原文；代码未改（取自 Livox-SDK/Livox-SDK2）",
+      "sha256": "8a71b3149554ec5b7df17087e63affedc4c0dbc7fb65bfe5495cdf86224fa85f"
+    },
+    {
+      "path": "point_lio/include/ivox/LICENSE",
+      "change": "补入上游许可证原文；代码未改（取自 gaoxiang12/faster-lio，ivox 的上游，GPL-2.0）",
+      "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+    },
+    {
+      "path": "point_lio/include/LICENSE-matplotlibcpp",
+      "change": "补入上游许可证原文；代码未改（取自 lava/matplotlib-cpp）",
+      "sha256": "d0dc4eae3be039d576e127912d16f78a7ba4e0e6205cd75103efd1a45b89a4ba"
     }
   ]
 }

@@ -2,7 +2,7 @@
 <package format="3">
   <name>roscar_api</name><version>0.1.0</version>
   <description>ROSCAR public API launch and examples</description>
-  <maintainer email="maintainer@example.invalid">ROSCAR</maintainer><license>Proprietary</license>
+  <maintainer email="maintainer@example.invalid">ROSCAR</maintainer><license>PolyForm-Noncommercial-1.0.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend><exec_depend>launch_ros</exec_depend>
   <exec_depend>roscar_interfaces</exec_depend><exec_depend>geometry_msgs</exec_depend>

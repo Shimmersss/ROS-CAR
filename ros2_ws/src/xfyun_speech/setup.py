@@ -19,7 +19,7 @@ setup(
     maintainer='ROSCAR maintainers',
     maintainer_email='maintainer@example.invalid',
     description='iFLYTEK streaming ASR and TTS nodes for ROS 2.',
-    license='Proprietary',
+    license='PolyForm-Noncommercial-1.0.0',
     entry_points={
         'console_scripts': [
             'asr_node = xfyun_speech.asr_node:main',

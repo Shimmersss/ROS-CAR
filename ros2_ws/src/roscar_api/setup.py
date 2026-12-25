@@ -4,7 +4,7 @@ setup(name='roscar_api', version='0.1.0', packages=['roscar_api'],
       data_files=[('share/ament_index/resource_index/packages', ['resource/roscar_api']),
                   ('share/roscar_api', ['package.xml']),
                   ('share/roscar_api/launch', glob('launch/*.launch.py'))],
-      install_requires=['setuptools'], license='Proprietary',
+      install_requires=['setuptools'], license='PolyForm-Noncommercial-1.0.0',
       maintainer='ROSCAR', maintainer_email='maintainer@example.invalid',
       description='Public API examples', entry_points={'console_scripts':[
           'chassis = roscar_api.chassis:main',

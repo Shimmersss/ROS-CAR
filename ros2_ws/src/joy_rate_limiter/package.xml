@@ -2,7 +2,7 @@
 <package format="3">
   <name>joy_rate_limiter</name><version>0.1.0</version>
   <description>Cap a flooding gamepad /joy stream without delaying any button change.</description>
-  <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer><license>Proprietary</license>
+  <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer><license>PolyForm-Noncommercial-1.0.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>rclcpp</depend><depend>sensor_msgs</depend>
   <depend>rclcpp_components</depend>

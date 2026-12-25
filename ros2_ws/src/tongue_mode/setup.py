@@ -5,5 +5,5 @@ setup(name='tongue_mode', version='0.1.0', packages=find_packages(),
                   ('share/tongue_mode', ['package.xml']),
                   ('share/tongue_mode/launch', glob('launch/*.launch.py')),
                   ('share/tongue_mode/config', glob('config/*.yaml'))],
-      install_requires=['setuptools'], license='Proprietary',
+      install_requires=['setuptools'], license='PolyForm-Noncommercial-1.0.0',
       entry_points={'console_scripts': ['mode_node = tongue_mode.node:main']})

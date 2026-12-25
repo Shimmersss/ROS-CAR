@@ -4,7 +4,7 @@
   <version>0.1.0</version>
   <description>Bounded asynchronous DeepSeek chat bridge for the ROSCAR voice assistant.</description>
   <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer>
-  <license>Proprietary</license>
+  <license>PolyForm-Noncommercial-1.0.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>std_msgs</exec_depend>

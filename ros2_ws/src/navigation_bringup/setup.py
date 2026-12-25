@@ -6,7 +6,7 @@ setup(name='navigation_bringup',version='0.1.0',packages=['navigation_bringup'],
                   ('share/navigation_bringup',['package.xml'])]+[
           # Files only: a stray __pycache__ directory must not break installation.
           ('share/navigation_bringup/'+d,[f for f in glob(d+'/*') if os.path.isfile(f)]) for d in ('config','launch','behavior_trees')],
-      install_requires=['setuptools'],license='Proprietary',maintainer='ROSCAR maintainers',
+      install_requires=['setuptools'],license='PolyForm-Noncommercial-1.0.0',maintainer='ROSCAR maintainers',
       maintainer_email='maintainer@example.invalid',description='Guarded Nav2 navigation',
       entry_points={'console_scripts':['odom_tf = navigation_bringup.odom_tf:main',
               'follow_goal = navigation_bringup.follow_goal:main',

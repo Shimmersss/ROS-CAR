@@ -3,7 +3,7 @@
   <name>astra_body_adapter</name><version>0.1.0</version>
   <description>Adapter from WheelTec Astra body messages to ROSCAR target state.</description>
   <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer>
-  <license>Proprietary</license>
+  <license>PolyForm-Noncommercial-1.0.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>rcl_interfaces</exec_depend>

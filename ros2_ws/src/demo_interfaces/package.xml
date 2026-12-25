@@ -2,7 +2,7 @@
 <package format="3">
   <name>demo_interfaces</name><version>0.0.1</version>
   <description>Interfaces for Demo runtime modes and relative motion.</description>
-  <maintainer email="maintainer@example.invalid">ROSCAR</maintainer><license>Proprietary</license>
+  <maintainer email="maintainer@example.invalid">ROSCAR</maintainer><license>PolyForm-Noncommercial-1.0.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <build_depend>rosidl_default_generators</build_depend>
   <depend>action_msgs</depend><depend>sensor_msgs</depend>

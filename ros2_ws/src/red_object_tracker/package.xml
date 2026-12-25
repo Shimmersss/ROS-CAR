@@ -3,7 +3,7 @@
   <name>red_object_tracker</name><version>0.1.0</version>
   <description>Red object tracking with registered depth.</description>
   <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer>
-  <license>Proprietary</license>
+  <license>PolyForm-Noncommercial-1.0.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>astra_body_adapter</exec_depend>

@@ -19,7 +19,7 @@ setup(
     maintainer='ROSCAR maintainers',
     maintainer_email='maintainer@example.invalid',
     description='Offline voice assistant nodes for ROSCAR.',
-    license='Proprietary',
+    license='PolyForm-Noncommercial-1.0.0',
     entry_points={'console_scripts': [
         'audio_node = offline_voice.audio_node:main',
         'emergency_node = offline_voice.emergency_node:main',

@@ -2,7 +2,7 @@
 <package format="3">
   <name>execution_mode_manager</name><version>0.1.0</version>
   <description>Single-owner execution-mode dispatcher with a configurable voice catalog.</description>
-  <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer><license>Proprietary</license>
+  <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer><license>PolyForm-Noncommercial-1.0.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend><exec_depend>std_msgs</exec_depend>
   <exec_depend>execution_mode_interfaces</exec_depend><exec_depend>python3-yaml</exec_depend>

@@ -16,7 +16,7 @@ setup(
     maintainer='ROSCAR maintainers',
     maintainer_email='maintainer@example.invalid',
     description='DeepSeek chat bridge for ROS 2 voice text topics.',
-    license='Proprietary',
+    license='PolyForm-Noncommercial-1.0.0',
     entry_points={
         'console_scripts': [
             'chat_node = deepseek_ros2.chat_node:main',

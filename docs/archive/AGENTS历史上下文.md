@@ -26,7 +26,7 @@
 - 新增约 4000 字课程设计报告 `docs/archive/室内人体跟随小车课程设计.md`，汇总识别、锁定、深度、滤波、控制与实验设计；该文档为方案及阶段总结，不能视为算法或实车已完成。
 
 - 用户澄清需要选题框架而非完整课设论文。新增 `docs/archive/智能车方向大作业选题.md`，按示例 PDF 的场景、技术栈、完成要求、评分与交付物结构提供 8 个独立选题；先前课设报告保留，仅作背景资料。
-- 新增 `deploy/clash-hk-vps.yaml`：仅使用香港 VPS `8.217.15.181` 的 VMess/Hysteria2 节点，供 Clash Verge 导入；未修改服务器现有业务服务。
+- 新增 `deploy/clash-hk-vps.yaml`：仅使用香港 VPS `<地址已隐去>` 的 VMess/Hysteria2 节点，供 Clash Verge 导入；未修改服务器现有业务服务。
 
 - 2026-09-14 环境检查见 docs/archive/小车环境检查.md：GPU 张量运算及 torchvision CUDA NMS 成功；系统 Python 缺 ultralytics，未发现 Foxglove bridge，torchvision 图像扩展缺 libnvjpeg.so.12。USB 实测 ORBBEC ASTRA S（2bc5:0402），与先前型号描述不一致，RGB 来源及实物标签待核对。厂商工作区已有安装包但未启动验证；本次未更改远端配置。
 

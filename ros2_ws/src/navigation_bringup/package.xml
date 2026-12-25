@@ -2,7 +2,7 @@
 <package format="3">
   <name>navigation_bringup</name><version>0.1.0</version>
   <description>SLAM, localization and guarded Nav2 person following (MID360 or N10P).</description>
-  <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer><license>Proprietary</license>
+  <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer><license>PolyForm-Noncommercial-1.0.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend><exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>geometry_msgs</exec_depend><exec_depend>nav_msgs</exec_depend>

@@ -17,7 +17,7 @@ setup(
     maintainer='ROSCAR maintainers',
     maintainer_email='maintainer@example.invalid',
     description='Serial bridge, URDF and MCU simulator for the pan-tilt camera gimbal.',
-    license='Proprietary',
+    license='PolyForm-Noncommercial-1.0.0',
     entry_points={'console_scripts': ['bridge = gimbal_bridge.bridge_node:main',
                                       'mock_mcu = gimbal_bridge.mock_mcu:main']},
 )

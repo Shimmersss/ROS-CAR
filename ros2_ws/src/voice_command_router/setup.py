@@ -16,7 +16,7 @@ setup(
     maintainer='ROSCAR maintainers',
     maintainer_email='maintainer@example.invalid',
     description='Local-first voice command router for guarded ROS control and optional buzzer.',
-    license='Proprietary',
+    license='PolyForm-Noncommercial-1.0.0',
     entry_points={
         'console_scripts': [
             'router_node = voice_command_router.router_node:main',

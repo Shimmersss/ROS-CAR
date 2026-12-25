@@ -2,7 +2,7 @@
 <package format="3">
   <name>tongue_mode</name><version>0.1.0</version>
   <description>Stationary voice-guided RGB capture, cloud tongue analysis and local speech mode.</description>
-  <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer><license>Proprietary</license>
+  <maintainer email="maintainer@example.invalid">ROSCAR maintainers</maintainer><license>PolyForm-Noncommercial-1.0.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend><exec_depend>std_msgs</exec_depend><exec_depend>sensor_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend><exec_depend>cv_bridge</exec_depend>

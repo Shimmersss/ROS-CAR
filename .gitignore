@@ -24,6 +24,12 @@ __pycache__/
 /deploy/local.*
 /deploy/clash-hk-vps.yaml
 ros2_ws/src/wheeltec_mic_aiui/AIUI/cfg/aiui.cfg
+# 讯飞 SDK 运行时生成的日志、缓存和录音
+ros2_ws/src/wheeltec_mic_aiui/AIUI/**/*.log
+ros2_ws/src/wheeltec_mic_aiui/AIUI/msc/*/
+ros2_ws/src/wheeltec_mic/wheeltec_mic_ros2/config/msc/*.log
+ros2_ws/src/wheeltec_mic/wheeltec_mic_ros2/tmp/*.pcm
+ros2_ws/src/wheeltec_mic/wheeltec_mic_ros2/audio/*.pcm
 *.engine
 *.bag
 *.db3

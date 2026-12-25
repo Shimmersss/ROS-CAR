@@ -970,6 +970,18 @@
       "sha256": "98f7cc87ef3a0b5b624a1e74995c5bd95a827a6369dbd38b550a823a04d02d91",
       "date": "2026-09-20",
       "reason": "统一同坐标系 LaserScan 与点云的 Y 方向，伪串口非对称场景验证"
+    },
+    {
+      "path": "ldlidar_ros2/LICENSE",
+      "date": "2026-12-25",
+      "sha256": "9a73e53bf9966dfe69c0f8723d7db4b06ff8e81cfa2ea39b9d89f86565282950",
+      "reason": "补入上游许可证原文；代码未改（取自 ldrobotSensorTeam/ldlidar_ros2）"
+    },
+    {
+      "path": "lslidar_ros2/LICENSE",
+      "date": "2026-12-25",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "reason": "补入上游许可证原文；代码未改（Apache-2.0 标准全文，对应文件头声明）"
     }
   ]
 }

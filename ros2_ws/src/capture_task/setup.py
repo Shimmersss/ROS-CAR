@@ -5,7 +5,7 @@ setup(name='capture_task', version='0.1.0', packages=find_packages(),
                   ('share/capture_task', ['package.xml']),
                   ('share/capture_task/launch', glob('launch/*.launch.py')),
                   ('share/capture_task/config', glob('config/*.yaml'))],
-      install_requires=['setuptools'], license='Proprietary',
+      install_requires=['setuptools'], license='PolyForm-Noncommercial-1.0.0',
       entry_points={'console_scripts': [
           'api_node = capture_task.api_node:main',
           'executor_node = capture_task.executor_node:main',
