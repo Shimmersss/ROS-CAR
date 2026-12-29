@@ -7,6 +7,8 @@ import math
 import os
 from pathlib import Path
 import socket
+import subprocess
+import sys
 from threading import Lock, Thread
 import time
 
@@ -186,6 +188,7 @@ def main():
     log = Path(os.environ['FIELD_LOG']).open('w', buffering=1) if os.environ.get('FIELD_LOG') else None
     started, sim_started = time.monotonic(), robot.getTime()
     print(f'Field page: http://127.0.0.1:{PORT}/', flush=True)
+    trial = None
     while robot.step(STEP) != -1:
         frame += 1
         asks = []
@@ -231,6 +234,13 @@ def main():
                      rate=round((robot.getTime()-sim_started)/max(time.monotonic()-started, .1), 2))
         with page.lock:
             page.state = state
+        if os.environ.get('FIELD_SMOKE_RESULT'):
+            # Only start the test after this instance owns the HTTP port and has bridge state.
+            if trial is None and 'mode' in reply:
+                trial = subprocess.Popen([sys.executable, '-B', str(HERE/'trial.py'), '--smoke'])
+            if trial is not None and trial.poll() is not None:
+                robot.simulationQuit(trial.returncode)
+                return
         if log and frame % 3 == 0:
             log.write(json.dumps(dict(t=round(time.time(), 2), pose=[round(p, 4) for p in pose], v=round(v, 3),
                                       w=round(w, 3), cmd=reply['cmd'], contacts=contacts, reason=reply.get('reason'),

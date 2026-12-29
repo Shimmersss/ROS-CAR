@@ -1,7 +1,7 @@
 """Build a Webots field from a saved ROSCAR map: walls from the grid, their heights from the point cloud.
 
-The floor is assumed flat and only occupied map cells become solid. Private maps, the car model and all
-output stay in ignored folders."""
+The floor is assumed flat and only occupied map cells become solid. The default map and vehicle sources
+ship with the repository. Generated scenes and trial logs stay under artifacts/."""
 import argparse
 from itertools import groupby
 import json
@@ -15,11 +15,13 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'scripts/webots'))
+sys.path.insert(0, str(ROOT/'simulation'))
+from geometry import rectangles  # noqa: E402
+import prepare_vehicle  # noqa: E402
 import vehicle  # noqa: E402
 import web3d  # noqa: E402
 
-MODEL = ROOT/'artifacts/webots-indoor-refined-20261208/protos'
-MAP = ROOT/'artifacts/map-join-1219/indoor_outdoor_both_doors_edited.yaml'
+MAP = ROOT/'simulation/maps/field/indoor_outdoor_both_doors_edited.yaml'
 OUT = ROOT/'artifacts/field-sim'
 AXLE_X = -.07  # rear axle in base_link, same estimate as the car's guard profile
 LOW, HIGH, STEP, UNSEEN = .4, 2.6, .2, 1.
@@ -56,22 +58,6 @@ def wall_heights(occupied, cloud, origin, resolution):
     near = np.max([padded[1+a:1+a+rows, 1+b:1+b+cols] for a in (-1, 0, 1) for b in (-1, 0, 1)], axis=0)
     near = np.where(np.isfinite(near), np.clip(near, LOW, HIGH), UNSEEN)
     return np.where(occupied, np.ceil(near/STEP-1e-6).astype(int), 0)
-
-
-def rectangles(levels):
-    """Merge equal neighbours into boxes: (left, right, bottom, top, level)."""
-    active = {}
-    for row, values in enumerate([*levels, np.zeros(0, int)]):
-        spans, edge = set(), 0
-        for value, group in groupby(values):
-            end = edge+len(list(group))
-            if value:
-                spans.add((edge, end, int(value)))
-            edge = end
-        for span in sorted(active.keys()-spans):
-            yield span[0], span[1], active.pop(span), row, span[2]
-        for span in sorted(spans-active.keys()):
-            active[span] = row
 
 
 def wall_quads(levels, origin, resolution):
@@ -144,7 +130,7 @@ def person(name):
   boundingObject Pose {{ translation 0 0 .75 children [ Cylinder {{ radius .17 height 1.5 }} ] }} }}'''
 
 
-def build(map_path=MAP, out=OUT):
+def build(map_path=MAP, out=OUT, model_dir=None):
     cfg, occupied, free, origin, r = read_map(map_path)
     levels = wall_heights(occupied, read_cloud(map_path.with_suffix('.pcd')), origin, r)
     rows, cols = occupied.shape
@@ -178,12 +164,13 @@ DEF GOAL Pose { translation 0 0 -5 children [ Shape { castShadows FALSE appearan
     profile = vehicle.parameters()
     (out/'worlds').mkdir(parents=True, exist_ok=True)
     (out/'model').mkdir(exist_ok=True)
-    model = vehicle.model_proto((MODEL/'MiniAkmMid360.proto').read_text(), profile)
+    if model_dir is None:
+        model_dir = prepare_vehicle.prepare()
+    model = vehicle.model_proto((model_dir/'MiniAkmMid360.proto').read_text(), profile)
     # 0.50 m/s with 33.181 mm tires needs >15 rad/s even before turning.
     model = vehicle.replace(model, 'maxVelocity 15.0', 'maxVelocity 18.0', 4)
     (out/'model/MiniAkmMid360.proto').write_text(model)
-    if not (out/'model/meshes').exists():
-        (out/'model/meshes').symlink_to(MODEL/'meshes', target_is_directory=True)
+    prepare_vehicle.link_meshes(out/'model/meshes', model_dir)
     cloud = read_cloud(map_path.with_suffix('.pcd'))
     quads = wall_quads(smooth_heights(levels), origin, r)
     triangles = web3d.write(out/'web3d.bin', out/'model/MiniAkmMid360.proto', [q for c in quads.values() for q in zip(*[iter(c)]*4)],
@@ -191,7 +178,7 @@ DEF GOAL Pose { translation 0 0 -5 children [ Shape { castShadows FALSE appearan
     (out/'worlds/field.wbt').write_text('\n'.join(world)+'\n')
     controller = out/'controllers/field'
     controller.mkdir(parents=True, exist_ok=True)
-    for name in ('field.py', 'page.html'):
+    for name in ('field.py', 'page.html', 'trial.py'):
         shutil.copy2(Path(__file__).with_name(name), controller/name)
     (controller/'runtime.ini').write_text(f'[python]\nCOMMAND = {sys.executable}\n')
     (out/'vehicle.json').write_text(json.dumps(dict(profile, axle_x=AXLE_X, people=PEOPLE), indent=1))

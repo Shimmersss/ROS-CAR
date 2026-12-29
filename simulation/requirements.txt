@@ -1,0 +1,4 @@
+# Python 3.12 on the Mac host. ROS Python packages live inside the container.
+numpy==1.26.4
+Pillow==12.3.0
+PyYAML==6.0.3

@@ -155,6 +155,7 @@ ros2_ws/src/
   chassis_vendor/ radar_vendor/ mid360_vendor/ wheeltec_mic*/ tts_make_ros2/
                          迁入的厂商包，COLCON_IGNORE，独立脚本构建
 scripts/   启动、构建、同步、录制/标注/评估
+simulation/  Webots 仿真地图、车模、走廊控制器和 ROS 桥
 tests/     本机测试
 foxglove/  布局与连接说明
 models/    权重来源与哈希；仅 models/inference/ 的三个推理模型经 Git LFS 入库
@@ -179,7 +180,7 @@ docs/      方案、接口、计划；docs/archive/ 为历史文档
 **整车、跟随与导航**（入口 [docs/demo/](docs/demo/README.md)）
 - [Web 导航控制台](docs/demo/README.md#web-导航控制台) · 地图管理、实时车位、规划路径、停车原因与网页手柄，默认仅本机只读
 - [导航标定记录](docs/demo/导航标定记录.md) · 尺量、五次录包、三档停车明细、转弯半径和待复核项
-- [仿真场地](docs/MID360导航接入.md#mac-上的仿真场地当前地图车端导航程序) · 当前地图加车端导航程序，在 Mac 上试跑，入口 `scripts/run_field_sim.sh`
+- [在新 Mac 上部署 Webots 仿真](docs/demo/Webots仿真部署.md) · 取代码、准备依赖、直行自检和走廊定位。安装后用 `scripts/run_field_sim.sh` 打开[当前场地](docs/MID360导航接入.md#mac-上的仿真场地当前地图车端导航程序)
 - [导航实机调试计划](docs/demo/导航实机调试计划.md) · 已有地图定位、[离线标定](docs/demo/导航实机调试计划.md#只读采集与离线标定)与 [Webots 绕障对照](docs/demo/导航实机调试计划.md#webots-本机绕障对照) · [MPPI 实时仿真](docs/demo/导航实机调试计划.md#mppi-实时仿真) · [横穿与四腿椅结果](docs/demo/导航实机调试计划.md#2026-12-18-仿真结果)
 - [导航/跟随双切换设计](docs/demo/导航跟随双切换设计.md) · [MID360 导航接入](docs/MID360导航接入.md) · [导航与自动绕障](docs/导航与自动绕障.md) · [N10P 雷达接入](docs/N10P雷达接入.md)
 - [内存性能优化与进度](docs/demo/内存性能优化与进度.md) · [相对运动 ROS 接口](docs/demo/相对运动ROS接口.md)

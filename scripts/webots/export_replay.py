@@ -13,11 +13,11 @@ RUNS = [('20261218-003220-0vTP5f', '横穿让行', 'crossing'),
         ('20261218-002843-g3dkJT', '原方案 · 横穿接触', 'crossing')]
 
 
-def walls():
-    cfg = yaml.safe_load((SOURCE / 'map.yaml').read_text())
+def walls(source=SOURCE):
+    cfg = yaml.safe_load((source / 'map.yaml').read_text())
     x, y, _ = cfg['origin']
     r = cfg['resolution']
-    with Image.open(SOURCE / cfg['image']) as im:
+    with Image.open(source / cfg['image']) as im:
         for i in range(im.width):
             for j in range(im.height):
                 u, v = x + i*r, y + (im.height-1-j)*r

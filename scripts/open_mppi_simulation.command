@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+source scripts/sim_environment.sh
 export WEBOTS_CONTROLLER=mppi WEBOTS_TRIAL=1 WEBOTS_BATCH=1
 export WEBOTS_SPEED="${WEBOTS_SPEED:-dynamic}"
 export WEBOTS_SCENARIO="${1:-block}"
@@ -14,6 +15,7 @@ started=false
 if ! docker info >/dev/null 2>&1; then
     if ! colima status >/dev/null 2>&1; then
         colima start
+        source scripts/sim_environment.sh
         started=true
     fi
 fi

@@ -42,6 +42,47 @@ class FieldScene(unittest.TestCase):
                 scene.read_cloud(path)
 
 
+def test_bundled_field_builds_without_old_workspace(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    import os
+
+    monkeypatch.delenv('WHEELTEC_MESH_DIR', raising=False)
+    manifest = scene.ROOT / 'simulation/maps/SHA256SUMS'
+    for line in manifest.read_text().splitlines():
+        checksum, name = line.split()
+        assert hashlib.sha256((scene.ROOT / name).read_bytes()).hexdigest() == checksum
+    assert scene.MAP.parent == manifest.parent / 'field'
+    model = scene.prepare_vehicle.prepare(tmp_path / 'protos')
+    out = tmp_path / 'field'
+    (out / 'model').mkdir(parents=True)
+    (out / 'model/meshes').symlink_to(tmp_path / 'missing-old-install')
+    scene.build(out=out, model_dir=model)
+    link = out / 'model/meshes'
+    assert link.resolve() == model / 'meshes' and not Path(os.readlink(link)).is_absolute()
+    assert (out / 'worlds/field.wbt').read_text().count('children [ Box { size') == 707
+    assert scene.read_cloud(out / 'map.pcd').shape == (193447, 3)
+    assert scene.read_map(out / 'map.yaml')[1].sum() == 9362
+    assert (out / 'controllers/field/trial.py').is_file()
+    proto = (out / 'model/MiniAkmMid360.proto').read_text()
+    assert proto.count('maxVelocity 18.0') == 4
+    raw = (out / 'web3d.bin').read_bytes()
+    head = json.loads(raw[4:4 + int.from_bytes(raw[:4], 'little')])
+    assert head['points'] > 0 and all(p['count'] > 0 for p in head['parts'])
+    assert {p['name'] for p in head['parts']} == {
+        'body', 'left_link', 'right_link', 'lb_link', 'rb_link', 'lf_link', 'rf_link', 'human', 'walls'}
+
+
+def test_optional_local_mesh_must_match_original(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.setenv('WHEELTEC_MESH_DIR', str(tmp_path))
+    (tmp_path / 'base_link.STL').write_bytes(b'wrong model')
+    with pytest.raises(ValueError, match='SHA-256 mismatch'):
+        scene.prepare_vehicle.prepare(tmp_path / 'protos')
+    assert not (tmp_path / 'protos/MiniAkmMid360.proto').exists()
+
+
 def test_web_mesh_keeps_part_positions_and_wheels_separate(tmp_path):
     import json
     import web3d

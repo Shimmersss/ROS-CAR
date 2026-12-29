@@ -1,0 +1,8 @@
+<CycloneDDS>
+  <Domain id="any">
+    <Discovery>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <MaxAutoParticipantIndex>80</MaxAutoParticipantIndex>
+    </Discovery>
+  </Domain>
+</CycloneDDS>
