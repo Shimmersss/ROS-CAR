@@ -269,3 +269,79 @@ def test_reverse_taper():
     assert reverse_limit(.5, True) == .30
     assert .08 < reverse_limit(.15, True) < .30
     assert reverse_limit(.06, True) == reverse_limit(.5, False) == .08
+
+
+def test_corridor_scenes_use_packaged_inputs(tmp_path, monkeypatch):
+    """Generate real Webots worlds without a previous run or the vendor workspace."""
+    import json
+    import runpy
+
+    root = Path(__file__).resolve().parents[1]
+    scene = runpy.run_path(str(root / 'scripts/webots/scene.py'))
+    monkeypatch.delenv('WHEELTEC_MESH_DIR', raising=False)
+    model = scene['prepare_vehicle'].prepare(tmp_path / 'protos')
+    out = tmp_path / 'corridor'
+    controller = out / 'controllers/benchmark'
+    reference = None
+    for scenario, count in [('empty', 0), ('chair', 5), ('corner', 1),
+                            ('crossing', 1), ('block', 1), ('narrow', 2)]:
+        dynamic = scenario == 'block'
+        monkeypatch.setenv('WEBOTS_SCENARIO', scenario)
+        monkeypatch.setenv('WEBOTS_SPEED', 'dynamic' if dynamic else 'fixed')
+        scene['build'](out, model)
+        world = (out / 'worlds/roscar.wbt').read_text()
+        assert world.count('DEF BOX_') == count
+        for marker in ('CAR_INDICATOR', 'PICK_CURSOR', 'SELECTED_GOAL', 'FOLLOW_VIEW'):
+            assert f'DEF {marker} ' in world
+        config = json.loads((controller / 'scene.json').read_text())
+        assert config['scenario'] == scenario and len(config['boxes']) == count
+        proto = (out / 'measured/MiniAkmMid360.proto').read_text()
+        assert proto.count('maxVelocity 18.0' if dynamic else 'maxVelocity 15.0') == 4
+        # Physical trial obstacles must never leak into the localization reference.
+        cloud = (out / 'scene.pcd').read_bytes()
+        if reference is None:
+            reference = cloud
+            header, data = cloud.split(b'DATA binary\n')
+            assert len(data) == 12 * int(header.split(b'POINTS ')[1]) > 0
+        assert cloud == reference
+    assert (out / 'measured/meshes').resolve() == model / 'meshes'
+    assert '/*WALLS*/[]' not in (controller / 'live.html').read_text()
+    for module in ('benchmark.py', 'moving_box.py', 'minimap.py', 'pick_goal.py', 'sim_mid360.py'):
+        compile((controller / module).read_text(), module, 'exec')
+    panel = runpy.run_path(str(controller / 'minimap.py'))['MiniMap'](out / 'map.yaml')
+    panel.update([0., 0., 0.], None, 0, 'Ready', True, False)
+    assert panel.send_goal([3.1, 0.]) is None
+    assert panel.take_command() == ([3.1, 0.], False)
+
+
+@pytest.mark.parametrize('adaptive', [False, True])
+def test_corridor_launch_uses_project_config(tmp_path, monkeypatch, adaptive):
+    """Render the isolated install tree, without importing ROS or changing its source."""
+    import shutil
+    import subprocess
+    import yaml
+    from configure import render
+
+    root = Path(__file__).resolve().parents[1]
+    sim = root / 'simulation/webots'
+    source = root / 'ros2_ws/src/navigation_bringup'
+    profile = parameters()
+    script = render((sim / 'run_nav2.sh').read_text(), profile, adaptive)
+    for file in ('config/nav2.yaml', 'config/point_lio_mid360.yaml', 'config/mid360_estimate.yaml',
+                 'launch/navigation.launch.py'):
+        (tmp_path / file).parent.mkdir(exist_ok=True)
+        shutil.copyfile(source / file, tmp_path / file)
+    map_path = root / 'simulation/maps/legacy/map_20261211_181052_final.yaml'
+    monkeypatch.setenv('WEBOTS_MAP_FILE', str(map_path))
+    monkeypatch.setenv('WEBOTS_CONFIG_DIR', str(tmp_path))
+    # Run just the configuration step. The other heredoc requires live Humble message support.
+    configure = script.rsplit("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+    subprocess.run([sys.executable, '-B', '-', str(tmp_path), '0 0 0'], input=configure, text=True, check=True)
+    params = yaml.safe_load((tmp_path / 'config/nav2.yaml').read_text())
+    assert params['map_server']['ros__parameters']['yaml_filename'] == str(map_path)
+    controller = params['controller_server']['ros__parameters']
+    assert controller['use_sim_time'] is True
+    assert controller['failure_tolerance'] == (1.5 if adaptive else .7)
+    assert str(profile['footprint']) in (tmp_path / 'launch/navigation.launch.py').read_text()
+    mount = yaml.safe_load((tmp_path / 'webots_mid360.yaml').read_text())['mount']
+    assert mount['xyz'] == profile['geometry']['lidar_xyz_from_rear_m']

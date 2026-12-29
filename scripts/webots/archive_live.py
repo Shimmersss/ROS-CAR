@@ -3,12 +3,12 @@ import json
 from pathlib import Path
 import sys
 
-from export_replay import walls
+from export_replay import SOURCE, walls
 
 
-def page(records=None):
+def page(records=None, source=SOURCE):
     template = Path(__file__).with_name('live.html').read_text()
-    template = template.replace('/*WALLS*/[]', json.dumps(list(walls())))
+    template = template.replace('/*WALLS*/[]', json.dumps(list(walls(source))))
     if records is None:
         return template
     data = json.dumps(records, separators=(',', ':'), allow_nan=False).replace('<', r'\u003c')

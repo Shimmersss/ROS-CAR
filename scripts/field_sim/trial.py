@@ -2,6 +2,7 @@
 import json
 import math
 import os
+from pathlib import Path
 import sys
 import time
 from urllib.request import Request, urlopen
@@ -105,14 +106,27 @@ def run(name):
         last = s
         if s['reason'] == 'goal_reached' and now > 1. or now-moved_at > 30.:
             break
-    print(json.dumps(dict(trial=name, reached=last['reason'] == 'goal_reached', seconds=round(now, 1),
-                          facing_goal_after=turned, moving_after_clear_s=resumed,
-                          mean_in_turns=round(sum(bends)/max(len(bends), 1), 2), end=[round(v, 2) for v in last['pose'][:2]], driven_m=round(driven, 2),
-                          reversed_m=round(reverse, 2), gear_changes=max(changes-1, 0),
-                          stopped_s=round(stopped, 1), guard_held_s=round(held, 1), top=[round(t, 2) for t in top], contacts=last['contacts'], rate=last['rate'], seconds_in=reasons),
-                     ensure_ascii=False))
+    result = dict(
+        trial=name, reached=last['reason'] == 'goal_reached', seconds=round(now, 1),
+        facing_goal_after=turned, moving_after_clear_s=resumed,
+        mean_in_turns=round(sum(bends)/max(len(bends), 1), 2), end=[round(v, 2) for v in last['pose'][:2]],
+        driven_m=round(driven, 2), reversed_m=round(reverse, 2), gear_changes=max(changes-1, 0),
+        stopped_s=round(stopped, 1), guard_held_s=round(held, 1), top=[round(t, 2) for t in top],
+        contacts=last['contacts'], rate=last['rate'], seconds_in=reasons)
+    return result
 
 
 if __name__ == '__main__':
-    for trial in sys.argv[1:] or ['straight']:
-        run(trial)
+    if sys.argv[1:] == ['--smoke']:
+        output = Path(os.environ['FIELD_SMOKE_RESULT'])
+        result = run('straight')
+        wait(lambda s: abs(s['v']) < .01, 5, 'did not settle')
+        final = state()
+        error = math.dist(TRIALS['straight'][1], final['pose'][:2])
+        if not result['reached'] or final['contacts'] or error > .10:
+            raise SystemExit(f'Straight trial failed: {error:.3f} m from goal, {final["contacts"]} contacts')
+        result.update(error_m=round(error, 4), end=[round(v, 3) for v in final['pose'][:2]])
+        output.write_text(json.dumps(result, ensure_ascii=False)+'\n')
+    else:
+        for trial in sys.argv[1:] or ['straight']:
+            print(json.dumps(run(trial), ensure_ascii=False), flush=True)

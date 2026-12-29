@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
+source scripts/sim_environment.sh
 export WEBOTS_CONTROLLER="${WEBOTS_CONTROLLER:-rpp}"
 case "$WEBOTS_CONTROLLER" in rpp|mppi) ;; *) echo 'Expected rpp or mppi' >&2; exit 2;; esac
 export WEBOTS_PLANNING="${WEBOTS_PLANNING:-adaptive}"
@@ -12,12 +13,15 @@ case "$WEBOTS_SPEED:$WEBOTS_CONTROLLER:$WEBOTS_PLANNING" in
     fixed:*|dynamic:mppi:adaptive) ;;
     *) echo "Dynamic cruise requires MPPI with adaptive planning" >&2; exit 2;;
 esac
-sim="$root/artifacts/webots-indoor-refined-20261208"
+sim="$root/simulation/webots"
 out="$root/artifacts/webots-roscar"
-webots="${WEBOTS_HOME:-$HOME/Applications/Webots.app/Contents}/MacOS/webots"
+webots="$WEBOTS_HOME/MacOS/webots"
 image=roscar-webots:humble
 [[ -x "$webots" ]] || { echo "Missing Webots R2025a: $webots" >&2; exit 1; }
-docker info >/dev/null 2>&1 || colima start
+if ! docker info >/dev/null 2>&1; then
+    colima start
+    source scripts/sim_environment.sh
+fi
 docker image inspect "$image" >/dev/null 2>&1 || {
     echo 'Missing roscar-webots:humble. Run scripts/webots/prepare.sh first.' >&2
     exit 1

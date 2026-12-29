@@ -1,0 +1,22 @@
+<root main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="12">
+      <Sequence>
+        <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased" server_timeout="300"/>
+        <PipelineSequence>
+          <RateController hz="1.0">
+            <Fallback>
+              <ReactiveSequence>
+                <Inverter><GoalUpdated/></Inverter>
+                <IsPathValid path="{path}"/>
+              </ReactiveSequence>
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased" server_timeout="300"/>
+            </Fallback>
+          </RateController>
+          <FollowPath path="{path}" controller_id="FollowPath" goal_checker_id="goal_checker" server_timeout="300"/>
+        </PipelineSequence>
+      </Sequence>
+      <Delay delay_msec="1000"><AlwaysSuccess/></Delay>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

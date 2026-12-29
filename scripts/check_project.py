@@ -26,7 +26,8 @@ def main():
         'demo_interfaces', 'demo_motion', 'joy_rate_limiter',
     }
     python_files = (list(packages.rglob('*.py')) + list((root / 'scripts').rglob('*.py'))
-                    + list((root / 'tests').glob('*.py')) + list((root / 'services').rglob('*.py')))
+                    + list((root / 'tests').glob('*.py')) + list((root / 'services').rglob('*.py'))
+                    + list((root / 'simulation').rglob('*.py')))
     for path in python_files:
         ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
     for path in (root / 'models').glob('*.json'):

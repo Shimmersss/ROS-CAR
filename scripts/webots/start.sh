@@ -41,24 +41,13 @@ for name in ('global_costmap', 'local_costmap'):
     layer['scan']['inf_is_valid'] = True
 path.write_text(yaml.safe_dump(data, sort_keys=False))
 PY
-cp /sim/localization.launch.py /tmp/corridor.launch.py
-sed -i "s/rectangular_footprint='true'/nav_speed_mps='0.10', rectangular_footprint='true'/" /tmp/corridor.launch.py
-sed 's|/sim/localization.launch.py|/tmp/corridor.launch.py|' /sim/run_nav2.sh > /tmp/roscar-nav.sh
-# A crossing object can temporarily cover the padded start cell. The legacy
-# benchmark exhausted its two retries in 1.4 s. Keep the map and replan at 1 Hz.
-sed -e 's/number_of_retries="2"/number_of_retries="12"/' \
-    -e 's/delay_msec="700"/delay_msec="1000"/' /sim/navigate.xml > /tmp/webots_retry.xml
-grep -q 'number_of_retries="12"' /tmp/webots_retry.xml
-sed -i 's|/sim/navigate.xml|/tmp/webots_retry.xml|' /tmp/roscar-nav.sh
+# Keep the map while a crossing object temporarily covers the padded start cell.
+cp /sim/navigate.xml /tmp/webots_retry.xml
 if [[ $WEBOTS_PLANNING == adaptive ]]; then
     sed -i 's/RateController hz="1.0"/RateController hz="3.0"/' /tmp/webots_retry.xml
 fi
-if [[ $WEBOTS_SPEED == dynamic ]]; then
-    if [[ ! -f /tmp/webots-overlay/local_setup.bash ]]; then
-        bash /setup/build_localization.sh
-    fi
-    sed -i '/^source \/workspace\/ros2_ws\/install\/setup.bash/a source /tmp/webots-overlay/local_setup.bash' /tmp/roscar-nav.sh
-    sed -i '/^source \/tmp\/webots-overlay\/local_setup.bash/a ros2 pkg prefix small_gicp_relocalization | grep -Fx /tmp/webots-overlay/small_gicp_relocalization' /tmp/roscar-nav.sh
+if [[ $WEBOTS_SPEED == dynamic && ! -f /tmp/webots-overlay/local_setup.bash ]]; then
+    bash /setup/build_localization.sh
 fi
 python3 -B /setup/configure.py
 cp /tmp/roscar-nav.sh "$WEBOTS_LOG_DIR/rendered-nav.sh"

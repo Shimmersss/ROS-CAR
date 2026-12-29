@@ -12,12 +12,19 @@ from PIL import Image
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL = ROOT / 'artifacts/webots-indoor-refined-20261208'
+SIM = ROOT / 'simulation/webots'
 OUT = ROOT / 'artifacts/webots-roscar'
-MAP = ROOT / 'data/maps/map_20261211_181052_final.yaml'
-sys.path.insert(0, str(MODEL))
-from reconstruct_measured_scene import rectangles
-from cloud_to_navmap import binary_cloud
+MAP = ROOT / 'simulation/maps/legacy/map_20261211_181052_final.yaml'
+sys.path.insert(0, str(ROOT / 'simulation'))
+from geometry import rectangles  # noqa: E402
+import prepare_vehicle  # noqa: E402
+
+
+def binary_cloud(filename, xyz):
+    count = len(xyz)
+    header = (f'# .PCD v0.7\nVERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\n'
+              f'COUNT 1 1 1\nWIDTH {count}\nHEIGHT 1\nPOINTS {count}\nDATA binary\n')
+    filename.write_bytes(header.encode() + np.ascontiguousarray(xyz, dtype='<f4').tobytes())
 
 
 def surfaces(wall, free, resolution, origin, height):
@@ -36,7 +43,7 @@ def surfaces(wall, free, resolution, origin, height):
     return np.vstack(pieces) + origin
 
 
-def build():
+def build(out=OUT, model_dir=None):
     cfg = yaml.safe_load(MAP.read_text())
     ox, oy, yaw = cfg['origin']
     r = cfg['resolution']
@@ -53,7 +60,7 @@ def build():
     height = 2.4  # Assumed wall height, independent of the original unedited scan.
     cx, cy = ox+cols*r/2, oy+rows*r/2
     world = [f'''#VRML_SIM R2025a utf8
-EXTERNPROTO "../protos/MiniAkmMid360.proto"
+EXTERNPROTO "../measured/MiniAkmMid360.proto"
 WorldInfo {{ basicTimeStep 8 coordinateSystem "ENU"
   contactProperties [ ContactProperties {{ material1 "floor" material2 "default" coulombFriction [ 0.9 ] }} ]
 }}
@@ -67,7 +74,7 @@ Solid {{ locked TRUE name "floor" contactMaterial "floor" translation {cx} {cy} 
   boundingObject USE FLOOR
 }}''']
     covered = np.zeros_like(wall, dtype=int)
-    for i, ((left, right, _), bottom, top) in enumerate(rectangles(wall)):
+    for i, (left, right, bottom, top, _) in enumerate(rectangles(wall)):
         covered[bottom:top, left:right] += 1
         px, py = ox+(left+right)*r/2, oy+(bottom+top)*r/2
         world.append(f'''Solid {{ locked TRUE name "wall {i}" translation {px:.6f} {py:.6f} {height/2}
@@ -93,101 +100,49 @@ Solid {{ locked TRUE name "floor" contactMaterial "floor" translation {cx} {cy} 
     geometry DEF TEST_{i} Box {{ size {dx} {dy} {dz} }} }} ]
   boundingObject USE TEST_{i}
 }}""")
-    template = (MODEL/'worlds/kth_measured_drive.wbt').read_text()
     world.append('''DEF BENCHMARK_CAR MiniAkmMid360 {
   translation .069657 0 .0173
   name "ROSCAR mini_akm"
   controller "benchmark"
   supervisor TRUE
 }''')
-    world.append(template[template.index('DEF CAR_INDICATOR Pose'):])
-    (OUT/'worlds').mkdir(parents=True, exist_ok=True)
+    for name, position, color, radius in (
+            ('CAR_INDICATOR', '0 0 .009', '.02 .69 .94', .22),
+            ('PICK_CURSOR', '-20 -20 .012', '.92 .66 .02', .18),
+            ('SELECTED_GOAL', '-20 -20 .013', '1 .32 .025', .19)):
+        world.append(f"""DEF {name} Pose {{
+  translation {position}
+  children [ Shape {{ appearance PBRAppearance {{ baseColor {color} roughness 1 metalness 0 }}
+    geometry Cylinder {{ radius {radius} height .003 }} }} ]
+}}""")
+    (out/'worlds').mkdir(parents=True, exist_ok=True)
     profile = vehicle.parameters()
-    (OUT/'vehicle.json').write_text(json.dumps(profile, indent=2))
-    generated = OUT/'measured'
+    (out/'vehicle.json').write_text(json.dumps(profile, indent=2))
+    generated = out/'measured'
     generated.mkdir(exist_ok=True)
     proto = 'MiniAkmMid360.proto'
-    model = vehicle.model_proto((MODEL/'protos'/proto).read_text(), profile)
+    if model_dir is None:
+        model_dir = prepare_vehicle.prepare()
+    model = vehicle.model_proto((model_dir/proto).read_text(), profile)
     if os.getenv('WEBOTS_SPEED') == 'dynamic':
         # 0.50 m/s with 33.181 mm tires needs >15 rad/s even before turning.
         model = vehicle.replace(model, 'maxVelocity 15.0', 'maxVelocity 18.0', 4)
     (generated/proto).write_text(model)
-    if not (generated/'meshes').exists():
-        (generated/'meshes').symlink_to(MODEL/'protos/meshes', target_is_directory=True)
-    world[0] = world[0].replace('../protos/', '../measured/')
-    (OUT/'worlds/roscar.wbt').write_text('\n'.join(world))
-    controller = OUT/'controllers/benchmark'
-    shutil.copytree(MODEL/'controllers/benchmark', controller, dirs_exist_ok=True,
+    prepare_vehicle.link_meshes(generated/'meshes', model_dir)
+    (out/'worlds/roscar.wbt').write_text('\n'.join(world))
+    controller = out/'controllers/benchmark'
+    shutil.copytree(SIM/'benchmark', controller, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns('__pycache__', 'runtime.ini'))
+    shutil.copy2(ROOT/'scripts/webots/moving_box.py', controller/'moving_box.py')
     (controller/'runtime.ini').write_text(f'[python]\nCOMMAND = {sys.executable}\n')
-    # Hook only the generated Webots supervisor, never a ROS client.
-    bench = controller/'benchmark.py'
-    text = vehicle.drive(bench.read_text(), profile)
-
-    def insert(after, extra):
-        nonlocal text
-        if text.count(after) != 1:
-            raise ValueError('Unexpected local Webots benchmark version')
-        text = text.replace(after, after+'\n'+extra)
-
-    text = vehicle.replace(text, 'status, ready = json.loads(packet)',
-                           'status, ready, display = json.loads(packet)')
-    text = vehicle.replace(text, '    frame = 0', f"""    frame = 0
-    scene_boxes = {boxes!r}
-    run_dir = Path(os.environ['WEBOTS_OUTPUT_DIR'])
-    stream = (run_dir/'display.jsonl').open('w', buffering=1)
-    last_display = -1.""")
-    if scenario in MOTIONS:
-        shutil.copy2(ROOT/'scripts/webots/moving_box.py', controller/'moving_box.py')
-        text = 'from moving_box import lateral\n' + text
-        insert('        now = robot.getTime()', f"""        if first is not None:
-            dt = now-first
-            y_box = lateral(dt, {scenario!r})
-            robot.getFromDef('BOX_0').getField('translation').setSFVec3f([1.55, y_box, .775])""")
-    if os.getenv('WEBOTS_TRIAL') == '1':
-        insert('        panel.update(estimate, target, state, status, ready, handled_map_command)',
-               """        if now > 150:
-            robot.simulationQuit(1)
-            return
-        if os.getenv('WEBOTS_TRIAL') == '1' and ready and now > 7 and not count and not handled_map_command:
-            panel.send_goal([3.1, 0.0])""")
-        insert('            reported = True', """            robot.simulationQuit(0)
-            return""")
-    text = vehicle.replace(text, '        panel.update(estimate, target, state, status, ready, handled_map_command)',
-        f"""        if now-last_display >= .095:
-            last_display = now
-            boxes = [list(b[:4]) for b in scene_boxes]
-            if {scenario in MOTIONS} and first is not None:
-                boxes[0][1] = y_box
-            display.update(run=run_dir.name, scene={scenario!r}, controller=os.environ['WEBOTS_CONTROLLER'],
-                           boxes=boxes, time=round(now, 3), truth=[x,y,yaw], speed=speed, cmd=v,
-                           contacts=sum(c.point[2] > .009 for c in body.getContactPoints(True)),
-                           state=state, target=target, estimate=estimate, ready=ready)
-            stream.write(json.dumps(display, allow_nan=False)+chr(10))
-            with panel.lock:
-                panel.display = display
-        panel.update(estimate, target, state, status, ready, handled_map_command)""")
-    bench.write_text(text)
-    ui = controller/'minimap.py'
-    ui.write_text(ui.read_text().replace('精细车间 · Webots', 'ROSCAR · 走廊仿真'))
-    ui.write_text(vehicle.replace(ui.read_text(), "        if self.path == '/':", """        if self.path == '/live':
-            self.send_data(200, Path(__file__).with_name('live.html').read_bytes(), 'text/html; charset=utf-8')
-            return
-        if self.path == '/display':
-            with self.panel.lock:
-                data = dict(getattr(self.panel, 'display', {}))
-            self.send_json(200, data)
-            return
-        if self.path == '/':"""))
-    shutil.copy2(MAP, OUT/'map.yaml')
-    shutil.copy2(pgm, OUT/pgm.name)
+    (controller/'scene.json').write_text(json.dumps(dict(scenario=scenario, boxes=boxes)))
+    shutil.copy2(MAP, out/'map.yaml')
+    shutil.copy2(pgm, out/pgm.name)
     from archive_live import page
-    (controller/'live.html').write_text(page())
-    html = controller/'minimap.html'
-    html.write_text(html.read_text().replace('560px', '1180px').replace('640 / Math.max', '1456 / Math.max'))
+    (controller/'live.html').write_text(page(source=out))
     cloud = surfaces(wall, free, r, cfg['origin'], height)
-    binary_cloud(OUT/'scene.pcd', cloud)
-    print(f'{cols}x{rows}, {wall.sum()} occupied cells, {len(world)-3} boxes, {len(cloud)} reference points')
+    binary_cloud(out/'scene.pcd', cloud)
+    print(f'{cols}x{rows}, {wall.sum()} occupied cells, {len(boxes)} obstacles, {len(cloud)} reference points')
 
 
 if __name__ == '__main__':

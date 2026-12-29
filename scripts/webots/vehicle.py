@@ -52,13 +52,3 @@ def model_proto(text, profile):
                    f'translation {center:.6f} 0.000000 0.024000')
     return replace(text, 'size 0.230000 0.154000 0.055000',
                    f"size {g['length_m']:.6f} {g['width_m']:.6f} 0.055000")
-
-
-def drive(text, profile):
-    g = profile['geometry']
-    text = replace(text, 'WHEELBASE = .14325', f"WHEELBASE = {g['wheelbase_m']}")
-    text = replace(text, 'HALF_TRACK = .159526 / 2', f"HALF_TRACK = {g['track_m']} / 2")
-    text = replace(text, 'yaw_limit = abs(v) / .4', f"yaw_limit = abs(v) / {profile['turn_radius']}")
-    return replace(text, '    v = max(previous_v - .5 * DT, min(previous_v + .5 * DT, requested_v))',
-                   f"""    rate = {profile['coast_decel']} if requested_v == 0 and previous_v > 0 else .5
-    v = max(previous_v - rate * DT, min(previous_v + rate * DT, requested_v))""")

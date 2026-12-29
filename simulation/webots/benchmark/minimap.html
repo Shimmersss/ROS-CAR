@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Webots 小地图</title>
+<style>
+  :root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; color:#20333f; background:#f5f7f8 }
+  body { margin:0; padding:clamp(12px,4vw,32px) }
+  main { margin:auto; max-width:1180px }
+  header { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:4px 14px; margin-bottom:12px }
+  h1 { font-size:23px; margin:0 }
+  #status { color:#4b6675; font-size:14px; margin:0 }
+  canvas { display:block; width:100%; height:auto; border:1px solid #c4d0d6; box-sizing:border-box;
+    border-radius:9px; cursor:crosshair; touch-action:manipulation; background:#e9eff2 }
+  footer { display:flex; align-items:center; gap:8px; margin-top:12px; flex-wrap:wrap }
+  #coords { margin-right:auto; color:#4b6675; font-size:14px; font-variant-numeric:tabular-nums }
+  button { min-height:38px; padding:0 17px; font:inherit; font-weight:600; border:1px solid #c4d0d6; border-radius:7px;
+    background:#fff; color:#20333f; cursor:pointer }
+  #drive { background:#176383; border-color:#176383; color:#fff }
+  button:disabled { opacity:.5; cursor:default }
+  #notice { min-height:20px; color:#932e20; font-size:14px; margin:8px 0 0 }
+  #result { margin:8px 0 0; font-size:14px; color:#20333f; font-variant-numeric:tabular-nums }
+</style>
+<main>
+  <header><h1>Webots 小地图</h1><p id="status" role="status">正在连接仿真…</p></header>
+  <canvas id="map" width="640" height="640" aria-label="仿真地图，点击空地选择目标"></canvas>
+  <footer>
+    <span id="coords">点击地图上的空地</span>
+    <button id="stop" disabled>停车</button>
+    <button id="drive" disabled>出发</button>
+  </footer>
+  <p id="notice" role="alert"></p>
+  <p id="result" aria-live="polite"></p>
+</main>
+<script>
+  const canvas = document.querySelector('#map');
+  const context = canvas.getContext('2d');
+  const drive = document.querySelector('#drive');
+  const stop = document.querySelector('#stop');
+  const status = document.querySelector('#status');
+  const coords = document.querySelector('#coords');
+  const notice = document.querySelector('#notice');
+  const result = document.querySelector('#result');
+  const map = new Image();
+  let state = {};
+  let candidate = null;
+  let sending = false;
+  map.onload = () => {
+    const scale = 1456 / Math.max(map.naturalWidth, map.naturalHeight);
+    canvas.width = Math.round(map.naturalWidth * scale);
+    canvas.height = Math.round(map.naturalHeight * scale);
+    draw();
+  };
+  map.src = '/map.png';
+
+  function pixel(point) {
+    const origin = state.mapOrigin || [0, 0];
+    return [(point[0] - origin[0]) / state.mapSize[0] * canvas.width,
+            (1 - (point[1] - origin[1]) / state.mapSize[1]) * canvas.height];
+  }
+
+  function dot(point, color, radius) {
+    if (!point) return;
+    const [x, y] = pixel(point);
+    context.beginPath();
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.fillStyle = color;
+    context.fill();
+    context.strokeStyle = '#fff';
+    context.lineWidth = 2;
+    context.stroke();
+  }
+
+  function draw() {
+    if (!map.complete || !map.naturalWidth) return;
+    context.imageSmoothingEnabled = false;
+    context.drawImage(map, 0, 0, canvas.width, canvas.height);
+    if (!state.mapSize) return;
+    if (state.trail?.length > 1) {
+      context.beginPath();
+      context.moveTo(...pixel(state.trail[0]));
+      for (const point of state.trail.slice(1)) context.lineTo(...pixel(point));
+      context.lineWidth = 2.5;
+      context.strokeStyle = '#087fa7';
+      context.stroke();
+    }
+    dot(state.target, '#ee7639', 8);
+    dot(candidate, '#e0ac12', 8);
+    if (state.pose) {
+      const [x, y] = pixel(state.pose);
+      const yaw = state.pose[2];
+      context.save();
+      context.translate(x, y);
+      context.rotate(-yaw);
+      context.beginPath();
+      context.moveTo(12, 0);
+      context.lineTo(-8, -7);
+      context.lineTo(-4, 0);
+      context.lineTo(-8, 7);
+      context.closePath();
+      context.fillStyle = '#087fa7';
+      context.strokeStyle = '#fff';
+      context.lineWidth = 2;
+      context.fill();
+      context.stroke();
+      context.restore();
+    }
+  }
+
+  function update() {
+    if (!state.live) status.textContent = '等待 Webots 仿真';
+    else if (state.pending || sending) status.textContent = '正在发送…';
+    else if (state.state === -1) status.textContent = state.status.startsWith('Stopping') ? '正在停车'
+      : state.status.startsWith('Backing') ? '自动倒车避障' : '正在驶向目标';
+    else if (state.state === 4) status.textContent = '已到达，正在停稳';
+    else if (state.state > 0) status.textContent = '正在停稳';
+    else if (state.ready && state.status.startsWith('Parked')) status.textContent = '已停稳，可以选点';
+    else if (state.ready) status.textContent = '可以选点';
+    else status.textContent = '正在等待导航就绪';
+    coords.textContent = candidate
+      ? `目标（${candidate[0].toFixed(2)}, ${candidate[1].toFixed(2)}）m`
+      : '点击地图上的空地';
+    drive.disabled = !state.ready || !candidate || sending;
+    stop.disabled = !state.live;
+    const parked = state.result;
+    if (!parked) result.textContent = '';
+    else {
+      const error = (parked.error_m * 100).toFixed(1);
+      const reached = parked.status === 4 && parked.error_m <= .10 && parked.final_second_max_speed_mps < .001;
+      const label = parked.status === 5 ? '已取消' : reached ? '达到 10 厘米' : '未达到目标';
+      const contact = parked.wall_contact_samples ? '记录到碰撞' : '未记录碰撞';
+      result.textContent = `上次停车 · ${label} · 距目标 ${error} 厘米 · ${contact}`;
+    }
+    draw();
+  }
+
+  async function refresh() {
+    try {
+      const response = await fetch('/state', { cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      state = await response.json();
+    } catch {
+      state = { ...state, live: false, ready: false };
+    }
+    update();
+    setTimeout(refresh, 200);
+  }
+
+  canvas.addEventListener('pointerdown', event => {
+    if (!state.mapSize || !state.ready || sending || event.button !== 0) return;
+    const bounds = canvas.getBoundingClientRect();
+    const u = (event.clientX - bounds.left) / bounds.width;
+    const v = (event.clientY - bounds.top) / bounds.height;
+    const origin = state.mapOrigin || [0, 0];
+    candidate = [origin[0] + u * state.mapSize[0], origin[1] + (1 - v) * state.mapSize[1]];
+    notice.textContent = '';
+    update();
+  });
+
+  async function send(path, body) {
+    sending = true;
+    notice.textContent = '';
+    update();
+    try {
+      const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      candidate = null;
+      state = { ...state, ready: false, pending: true };
+    } catch (error) {
+      notice.textContent = error.message || '未能发送指令';
+    } finally {
+      sending = false;
+      update();
+    }
+  }
+
+  drive.addEventListener('click', () => send('/goal', candidate));
+  stop.addEventListener('click', () => send('/stop', {}));
+  refresh();
+</script>
+</html>
