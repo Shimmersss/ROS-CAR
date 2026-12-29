@@ -26,17 +26,19 @@ if $smoke; then
     WEBOTS_ARGS="--minimize --no-rendering"
 fi
 # The UDP profile ignores ROS_LOCALHOST_ONLY, so every simulator needs its own domain.
-docker run -d --rm --name "$NAME" -p "127.0.0.1:$FIELD_BRIDGE_PORT:$FIELD_BRIDGE_PORT" -e FIELD_BRIDGE_PORT \
+id=$(docker run -d --rm --name "$NAME" -p "127.0.0.1:$FIELD_BRIDGE_PORT:$FIELD_BRIDGE_PORT" -e FIELD_BRIDGE_PORT \
     -e ROS_DOMAIN_ID="$((FIELD_BRIDGE_PORT % 90 + 10))" \
     -e FIELD_SPEED -e FIELD_REVERSE -e FIELD_MAX_SPEED -e FIELD_MAX_REVERSE -e FIELD_MAX_TURN -e FIELD_REACTION -e FIELD_DECEL \
     -v "$PWD:/workspace:ro" -v "$OUT:/field:ro" -v "$build" \
-    roscar-navigation-test bash /workspace/scripts/field_sim/start.sh >/dev/null
-docker logs -f "$NAME" > "$OUT/runs/$RUN-navigation.log" 2>&1 &
-trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
+    roscar-navigation-test bash /workspace/scripts/field_sim/start.sh)
+docker logs -f "$id" > "$OUT/runs/$RUN-navigation.log" 2>&1 &
+# Explicit removal bypasses --rm on some Docker versions. --volumes removes
+# anonymous volumes only; the named interactive build cache stays available.
+trap 'docker rm --force --volumes "$id" >/dev/null 2>&1 || true' EXIT
 echo "Web page: http://127.0.0.1:$FIELD_PORT/   log: $FIELD_LOG"
 for _ in $(seq 300); do
     grep -q 'Bridge waiting for Webots' "$OUT/runs/$RUN-navigation.log" && break
-    docker container inspect "$NAME" >/dev/null 2>&1 || { tail -30 "$OUT/runs/$RUN-navigation.log" >&2; exit 1; }
+    docker container inspect "$id" >/dev/null 2>&1 || { tail -30 "$OUT/runs/$RUN-navigation.log" >&2; exit 1; }
     sleep 1
 done
 if ! grep -q 'Bridge waiting for Webots' "$OUT/runs/$RUN-navigation.log"; then
