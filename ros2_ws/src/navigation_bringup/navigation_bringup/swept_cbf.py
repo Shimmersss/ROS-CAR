@@ -346,3 +346,39 @@ def project_safe_cmd(
 
     # Fallback: safe emergency braking backup command (0, 0)
     return 0.0, 0.0, True, h_committed
+
+
+def transform_scan_points(
+    ranges,
+    angle_min: float,
+    angle_increment: float,
+    range_min: float,
+    range_max: float,
+    tx: float = 0.0,
+    ty: float = 0.0,
+    tyaw: float = 0.0,
+    max_range: float = 2.5,
+) -> np.ndarray:
+    """Convert valid LaserScan ranges to (N, 2) planar points in base frame.
+
+    Applies rigid planar transform (tx, ty, tyaw) mapping scan_frame -> base_frame.
+    Pure NumPy (no ROS imports).
+    """
+    arr = np.asarray(ranges, dtype=float)
+    if len(arr) == 0:
+        return np.empty((0, 2), dtype=float)
+    r_lo = max(float(range_min), 0.08)
+    r_hi = min(float(range_max), float(max_range))
+    valid = np.isfinite(arr) & (arr >= r_lo) & (arr <= r_hi)
+    if not np.any(valid):
+        return np.empty((0, 2), dtype=float)
+    idx = np.nonzero(valid)[0]
+    angles = float(angle_min) + idx * float(angle_increment)
+    rs = arr[idx]
+    sx = rs * np.cos(angles)
+    sy = rs * np.sin(angles)
+    c = math.cos(tyaw)
+    s = math.sin(tyaw)
+    bx = tx + c * sx - s * sy
+    by = ty + s * sx + c * sy
+    return np.column_stack((bx, by))

@@ -32,7 +32,8 @@ class VelocityAdapter(Node):
                               min_turn_radius_m=0.,max_angular_rps=.5,max_reverse_mps=0.,rear_axle_x_m=0.,
                               conformal_cbf_mode='off',guard_max_angular_rps=0.,
                               guard_length_m=.34,guard_width_m=.22,guard_margin_m=.03,
-                              conformal_reset_on_epoch=True).items():
+                              conformal_reset_on_epoch=True,
+                              conformal_cbf_samples=200,conformal_cbf_horizon=20).items():
             self.declare_parameter(key,value,ParameterDescriptor(read_only=True))
         # /navigation/cmd_vel_request: the navigation runtime forwards it to /chassis/cmd_vel
         # only in NAVIGATION mode (the gamepad shares that guard input in ROS_CONTROL).
@@ -85,9 +86,15 @@ class VelocityAdapter(Node):
                 max_angular_rps=float(guard_w),
                 min_turn_radius_m=float(self.get_parameter('min_turn_radius_m').value),
             )
+            num_samples = int(self.get_parameter('conformal_cbf_samples').value)
+            horizon = int(self.get_parameter('conformal_cbf_horizon').value)
+            if not (40 <= num_samples <= 600 and 8 <= horizon <= 40):
+                raise ValueError('conformal_cbf_samples must be in [40, 600] and conformal_cbf_horizon in [8, 40]')
             self.conformal_bridge = ConformalCBFBridge(
                 self, cbf_mode, limits,
                 reset_on_epoch=bool(self.get_parameter('conformal_reset_on_epoch').value),
+                num_samples=num_samples,
+                horizon=horizon,
             )
         if self.gears or self.preview:
             self.limit_pub = self.create_publisher(SpeedLimit, '/navigation/speed_limit', 1)

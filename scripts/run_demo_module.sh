@@ -39,6 +39,21 @@ case "${1:-}" in
       : "${NAV_CLOUD_MAP:?Require NAV_MAP and NAV_CLOUD_MAP together}"
       if [[ "${NAV_CONTROLLER:-rpp}" == mppi ]]; then
         args+=(nav_controller:=mppi "nav_reverse_mps:=${NAV_REVERSE_MPS:-0.08}")
+        cbf_mode="${NAV_CONFORMAL_CBF_MODE:-off}"
+        case "$cbf_mode" in
+          off) ;;
+          shield_only|no_sysid|full_cbf_mppi)
+            args+=("conformal_cbf_mode:=$cbf_mode")
+            if [[ -n "${NAV_CONFORMAL_CBF_SAMPLES:-}" ]]; then
+              args+=("conformal_cbf_samples:=$NAV_CONFORMAL_CBF_SAMPLES")
+            fi
+            if [[ -n "${NAV_CONFORMAL_CBF_HORIZON:-}" ]]; then
+              args+=("conformal_cbf_horizon:=$NAV_CONFORMAL_CBF_HORIZON")
+            fi ;;
+          *)
+            echo "Expected NAV_CONFORMAL_CBF_MODE in off|shield_only|no_sysid|full_cbf_mppi" >&2
+            exit 2 ;;
+        esac
       elif [[ "${NAV_CONTROLLER:-rpp}" != rpp ]]; then
         echo "Expected NAV_CONTROLLER=rpp or mppi" >&2
         exit 2

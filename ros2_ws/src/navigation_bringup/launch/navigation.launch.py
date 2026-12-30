@@ -255,6 +255,8 @@ def start(context):
         if get('conformal_cbf_mode') != 'off':
             adapter.update(
                 conformal_cbf_mode=get('conformal_cbf_mode'),
+                conformal_cbf_samples=int(get('conformal_cbf_samples')),
+                conformal_cbf_horizon=int(get('conformal_cbf_horizon')),
                 guard_max_angular_rps=float(safety['max_angular_rps']),
                 guard_length_m=float(safety['length_m']),
                 guard_width_m=float(safety['width_m']),
@@ -339,6 +341,8 @@ def generate_launch_description():
           # Nav2 cruise speed; 0 = the guard max_linear_mps.
           DeclareLaunchArgument('nav_controller',default_value='rpp',choices=['rpp','mppi']),
           DeclareLaunchArgument('conformal_cbf_mode',default_value='off',choices=['off','shield_only','no_sysid','full_cbf_mppi']),
+          DeclareLaunchArgument('conformal_cbf_samples',default_value='200'),
+          DeclareLaunchArgument('conformal_cbf_horizon',default_value='20'),
           DeclareLaunchArgument('nav_reverse_mps',default_value='0.08'),
           DeclareLaunchArgument('nav_gears',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('nav_speed_mps',default_value='0.0'),

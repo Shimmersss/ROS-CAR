@@ -15,7 +15,7 @@ from motion_guard.safety import SafetyConfig, sweep_hit
 from navigation_bringup.cbf_mppi_core import ConformalCBFMppiController, MPPIConfig, OccupancySDF
 from navigation_bringup.conformal_envelope import AdaptiveConformalEnvelope
 from navigation_bringup.online_sysid import DynamicsEstimate, OnlineAsymmetricSysID, predict_batch
-from navigation_bringup.swept_cbf import ShieldLimits, project_safe_cmd, swept_signed_clearance
+from navigation_bringup.swept_cbf import ShieldLimits, project_safe_cmd, swept_signed_clearance, transform_scan_points
 
 
 def test_online_sysid_converges_asymmetric_and_brake():
@@ -218,3 +218,22 @@ def test_project_safe_cmd_bandwidth_coordinated_yaw_clamp():
     yaw_cap = limits.max_angular_rps * 0.94
     assert max(abs(v_s), 0.48) * abs(dyn.effective_curvature_ucb(k_s)) <= yaw_cap + 1e-6
     assert abs(w_s) <= yaw_cap + 1e-6
+
+
+def test_transform_scan_points_planar_mount():
+    # Single valid return at angle=0, range=1.0 m; mount at (x=0.10, y=-0.05, yaw=+90 deg)
+    pts = transform_scan_points(
+        [math.inf, 0.05, 1.0, 5.0],
+        angle_min=-math.pi / 2,
+        angle_increment=math.pi / 2,
+        range_min=0.10,
+        range_max=10.0,
+        tx=0.10,
+        ty=-0.05,
+        tyaw=math.pi / 2,
+        max_range=2.5,
+    )
+    assert pts.shape == (1, 2)
+    # In scan frame: (0.0, 1.0); rotated +90 deg -> (-1.0, 0.0); shifted by (0.10, -0.05) -> (-0.90, -0.05)
+    assert pts[0, 0] == pytest.approx(-0.90, abs=1e-6)
+    assert pts[0, 1] == pytest.approx(-0.05, abs=1e-6)

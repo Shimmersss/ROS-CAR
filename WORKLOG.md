@@ -46,6 +46,11 @@
   - `no_sysid`（消融：固定 `aL=aR=1.0`，关闭 SysID 与 ACI，仅保留 Swept-CBF MPPI）：`9/9` 到达、`0` 碰撞、均时 `28.9 s`、**guard 拦停飙升至 `16 次 / 3.7 s`**（其中 `side` 7 次、`uturn` 4 次、`stepin` 3 次）、**换挡增至 `13 次`**、`uturn` 耗时 `67.1 s` 且误差 `0.104 m`、求解 `9.5 / 20.1 ms`。
   - `full_cbf_mppi`（完整：在线不对称 SysID + ACI 共形包络 + Swept-CBF MPPI）：**`9/9` 到达、`0` 碰撞、均时 `27.4 s`（较 `baseline` -37.3%）**、**guard 拦停 `4 次 / 1.3 s`（较 `no_sysid` 拦停次数 -75.0%、拦停时长 -64.9%）**、**换挡 `7 次`（较 `no_sysid` -46.2%）**、偏航故障 `0.0 s`、终点误差 `2.1–4.4 cm`（优于 `baseline` 的 `5.7–9.2 cm`）、求解 **`10.2 ms` 均值 / `21.7 ms` 最大 P95**。在线辨识在长弯道逼近 Webots 真值（`RIGHT=1.19/0.92`、`LEFT=0.95/0.92`）：如 `turnaround` `aR=1.30 / aL=0.96`、`uturn` `aR=1.17 / aL=1.03`、`side` `aR=1.17 / aL=1.02`、`stepin` `aR=1.23 / aL=1.01`。
   - 诚实边界与权衡：`side` 场景 `full_cbf_mppi` 耗时 `56.7 s` / 3 次换挡（慢于 `baseline` 的 `52.3 s` / 1 次换挡，但终点误差 `0.022 vs 0.081 m`）；部分单次跑次存在随机采样波动（如 `gap` 下 `full_cbf_mppi` 产生 1 次 `0.1 s` 短暂拦停）。本组结果全部来自 PR #49 实测点云 Webots R2025a + Docker ROS 2 Humble 仿真，不含 Jetson Orin Nano 算力基准或实车硬件验收。
+- **实车前适配补充（默认关闭，未修改 `motion_guard`）**：
+  - `swept_cbf.py` 新增纯 NumPy `transform_scan_points(...)` 平面外参变换（`test_conformal_cbf_mppi.py` 新增 `test_transform_scan_points_planar_mount`，本地 **11/11 通过**）；`conformal_cbf_bridge.py` 接入 `tf2_ros.Buffer/TransformListener` 动态解析并缓存 `base_frame <- scan_frame` 水平外参（未就绪前安全回退 costmap SDF）。
+  - `velocity_adapter.py` 与 `navigation.launch.py` 暴露 `conformal_cbf_samples`（默认 `200`，范围 `[40, 600]`）与 `conformal_cbf_horizon`（默认 `20`，范围 `[8, 40]`），便于 Jetson Orin Nano 按实测算力调参。
+  - `scripts/run_demo_module.sh` 在 `NAV_CONTROLLER=mppi` 下可选透传 `NAV_CONFORMAL_CBF_MODE`（默认 `off`）、`NAV_CONFORMAL_CBF_SAMPLES`、`NAV_CONFORMAL_CBF_HORIZON`（保持纯 LF，`bash -n` 通过）。
+  - 验证：Docker 内 `colcon build`、`navigation_bringup` 全套含 ROS **169/169**、`motion_guard` **33/33**、`test_entry_paths` / `test_demo_entrypoints` / `test_sync_to_jetson` 全部通过；Webots `field_sim -Smoke`（`full_cbf_mppi`）**46 s 完成**，`rate=0.94`、`seconds=7.5`、`error_m=0.0123 m`、`contacts=0`、`guard_held_s=0.0`。本结果仍为仿真，未连接实车。
 - 已清理临时构建卷 `roscar-field-bench-build`，确认无残留容器或 Webots 进程。
 
 ## 2026-12-29 Webots 仿真可从 GitHub 独立部署

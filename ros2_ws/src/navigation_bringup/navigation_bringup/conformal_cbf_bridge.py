@@ -12,15 +12,17 @@ import numpy as np
 from geometry_msgs.msg import Twist
 from nav2_msgs.msg import SpeedLimit
 from nav_msgs.msg import Odometry
+from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
+from tf2_ros import Buffer, TransformException, TransformListener
 
 from .cbf_mppi_core import ConformalCBFMppiController, MPPIConfig, OccupancySDF
 from .conformal_envelope import AdaptiveConformalEnvelope, ConformalTube
 from .geometry import ackermann_limit
 from .maneuver import FLOOR, Maneuver
 from .online_sysid import DynamicsEstimate, predict_batch
-from .swept_cbf import ShieldLimits, project_safe_cmd
+from .swept_cbf import ShieldLimits, project_safe_cmd, transform_scan_points
 
 VALID_MODES = ('shield_only', 'no_sysid', 'full_cbf_mppi')
 DRIVER_HOLD_WINDOW_S = 0.55
@@ -119,13 +121,17 @@ class ConformalCBFBridge:
         self.maneuver = Maneuver(limits.min_turn_radius_m) if limits.min_turn_radius_m > 0.0 else None
 
         # Feedback caches
+        self._base_frame = str(node.get_parameter('base_frame').value)
+        self._tf_buffer = Buffer()
+        self._tf_listener = TransformListener(self._tf_buffer, node)
+        self._scan_tf_cache = {}
         self._wheel_vw = (0.0, 0.0)
         self._wheel_at = -math.inf
         self._last_cmd_vel = (0.0, 0.0)
         self._emitted_buf = deque(maxlen=64)
         self._scan_pts = None
         self._scan_at = -math.inf
-        self._scan_frame_warned = False
+        self._scan_frame_warned = set()
 
         # Cached OccupancySDF (recomputed only when /local_costmap/costmap updates)
         self._sdf = None
@@ -163,25 +169,49 @@ class ConformalCBFBridge:
             self._last_cmd_vel = (v, w)
             self._emitted_buf.append((now, v, w))
 
+    def _lookup_scan_tf(self, frame_id: str):
+        cached = self._scan_tf_cache.get(frame_id)
+        if cached is not None:
+            return cached
+        if frame_id in (self._base_frame, 'base_link', 'base_footprint') and self._base_frame in ('base_link', 'base_footprint'):
+            tf_xyy = (0.0, 0.0, 0.0)
+            self._scan_tf_cache[frame_id] = tf_xyy
+            return tf_xyy
+        try:
+            tf = self._tf_buffer.lookup_transform(self._base_frame, frame_id, Time())
+        except TransformException as exc:
+            if frame_id not in self._scan_frame_warned:
+                self._scan_frame_warned.add(frame_id)
+                self.node.get_logger().warning(
+                    f'Waiting for TF {self._base_frame}<-{frame_id} for ConformalCBFBridge scan alignment: {exc}'
+                )
+            return None
+        tr = tf.transform.translation
+        q = tf.transform.rotation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        tf_xyy = (float(tr.x), float(tr.y), float(yaw))
+        self._scan_tf_cache[frame_id] = tf_xyy
+        self.node.get_logger().info(
+            f'ConformalCBFBridge resolved scan TF {self._base_frame}<-{frame_id}: '
+            f'x={tf_xyy[0]:.3f}m y={tf_xyy[1]:.3f}m yaw={math.degrees(tf_xyy[2]):.2f}deg'
+        )
+        return tf_xyy
+
     def _on_scan(self, msg: LaserScan) -> None:
-        if msg.header.frame_id not in ('mid360_scan', 'base_footprint', 'base_link') and not self._scan_frame_warned:
-            self._scan_frame_warned = True
-            self.node.get_logger().warning(
-                f'Unexpected scan frame {msg.header.frame_id!r} for ConformalCBFBridge; expected base-aligned scan'
-            )
-        ranges = np.asarray(msg.ranges, dtype=float)
-        if len(ranges) == 0:
+        tf_xyy = self._lookup_scan_tf(msg.header.frame_id)
+        if tf_xyy is None:
             return
-        r_lo = max(float(msg.range_min), 0.08)
-        r_hi = min(float(msg.range_max), SCAN_MAX_RANGE_M)
-        valid = np.isfinite(ranges) & (ranges >= r_lo) & (ranges <= r_hi)
-        if not np.any(valid):
-            self._scan_pts = np.empty((0, 2), dtype=float)
-        else:
-            idx = np.nonzero(valid)[0]
-            angles = float(msg.angle_min) + idx * float(msg.angle_increment)
-            rs = ranges[idx]
-            self._scan_pts = np.column_stack((rs * np.cos(angles), rs * np.sin(angles)))
+        self._scan_pts = transform_scan_points(
+            msg.ranges,
+            msg.angle_min,
+            msg.angle_increment,
+            msg.range_min,
+            msg.range_max,
+            tx=tf_xyy[0],
+            ty=tf_xyy[1],
+            tyaw=tf_xyy[2],
+            max_range=SCAN_MAX_RANGE_M,
+        )
         self._scan_at = time.monotonic()
 
     def _recent_emitted(self, now: float) -> list[tuple[float, float]]:
