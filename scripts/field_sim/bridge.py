@@ -36,7 +36,7 @@ class Bridge(Node):
     def __init__(self):
         super().__init__('field_bridge')
         self.command, self.command_at = (0., 0.), -math.inf
-        self.nav, self.guard, self.runtime, self.goal, self.plan, self.note = {}, {}, {}, None, [], ''
+        self.nav, self.guard, self.runtime, self.conformal, self.goal, self.plan, self.note = {}, {}, {}, {}, None, [], ''
         self.queue, self.count = deque(), 0
         self.create_timer(.005, self.flush, clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.tf, self.fixed = TransformBroadcaster(self), StaticTransformBroadcaster(self)
@@ -47,7 +47,7 @@ class Bridge(Node):
         self.health = self.create_publisher(Header, '/navigation/localization_health', 1)
         self.goals = self.create_publisher(PoseStamped, '/navigation/goal_pose', 1)
         self.create_subscription(Twist, '/cmd_vel', self.on_command, 10)
-        for topic, key in (('/navigation/state', 'nav'), ('/control/state', 'guard'), ('/robot/state', 'runtime')):
+        for topic, key in (('/navigation/state', 'nav'), ('/control/state', 'guard'), ('/robot/state', 'runtime'), ('/navigation/conformal_debug', 'conformal')):
             self.create_subscription(String, topic, lambda m, k=key: setattr(self, k, json.loads(m.data)), 10)
         self.create_subscription(PoseStamped, '/navigation/active_goal', self.on_goal, 10)
         self.create_subscription(Path, '/plan', self.on_plan, 1)
@@ -139,7 +139,8 @@ class Bridge(Node):
                     plan=self.plan if active else [], reason=self.nav.get('reason', 'starting'),
                     fault=self.nav.get('fault', ''), escape=self.nav.get('escape'), note=self.note,
                     guard=[self.guard.get('authority_state'), self.guard.get('reason'), self.guard.get('holding', '')],
-                    mode=[self.runtime.get('mode'), self.runtime.get('phase'), self.runtime.get('detail', '')])
+                    mode=[self.runtime.get('mode'), self.runtime.get('phase'), self.runtime.get('detail', '')],
+                    conformal=self.conformal)
 
 
 def main():

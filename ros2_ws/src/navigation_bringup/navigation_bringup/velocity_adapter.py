@@ -29,7 +29,10 @@ class VelocityAdapter(Node):
         super().__init__('nav_velocity_adapter',**kwargs)
         for key,value in dict(mppi_forward=0.,half_x=0.,half_y=0.,preview_decel=.114,preview_reaction_s=.35,
                               nav_gears=False,hold_on_gap=False,command_loss_s=MOVE_TTL,base_frame='base_footprint',output_topic='/control/cmd_vel_request',
-                              min_turn_radius_m=0.,max_angular_rps=.5,max_reverse_mps=0.,rear_axle_x_m=0.).items():
+                              min_turn_radius_m=0.,max_angular_rps=.5,max_reverse_mps=0.,rear_axle_x_m=0.,
+                              conformal_cbf_mode='off',guard_max_angular_rps=0.,
+                              guard_length_m=.34,guard_width_m=.22,guard_margin_m=.03,
+                              conformal_reset_on_epoch=True).items():
             self.declare_parameter(key,value,ParameterDescriptor(read_only=True))
         # /navigation/cmd_vel_request: the navigation runtime forwards it to /chassis/cmd_vel
         # only in NAVIGATION mode (the gamepad shares that guard input in ROS_CONTROL).
@@ -64,6 +67,28 @@ class VelocityAdapter(Node):
             self.pace = 0.  # speed the wheels may still have, falling slower than the command
             self.solver = None
             self.sent = -math.inf
+        self.conformal_bridge = None
+        cbf_mode = self.get_parameter('conformal_cbf_mode').value
+        if self.preview and cbf_mode != 'off':
+            from .conformal_cbf_bridge import ConformalCBFBridge
+            from .swept_cbf import ShieldLimits
+            guard_w = self.get_parameter('guard_max_angular_rps').value or self.get_parameter('max_angular_rps').value
+            limits = ShieldLimits(
+                length_m=float(self.get_parameter('guard_length_m').value),
+                width_m=float(self.get_parameter('guard_width_m').value),
+                margin_m=float(self.get_parameter('guard_margin_m').value),
+                rear_axle_x_m=float(self.get_parameter('rear_axle_x_m').value),
+                reaction_s=float(self.get_parameter('preview_reaction_s').value),
+                deceleration_mps2=float(self.get_parameter('preview_decel').value),
+                max_linear_mps=float(self.forward),
+                max_reverse_mps=float(self.max_reverse_mps),
+                max_angular_rps=float(guard_w),
+                min_turn_radius_m=float(self.get_parameter('min_turn_radius_m').value),
+            )
+            self.conformal_bridge = ConformalCBFBridge(
+                self, cbf_mode, limits,
+                reset_on_epoch=bool(self.get_parameter('conformal_reset_on_epoch').value),
+            )
         if self.gears or self.preview:
             self.limit_pub = self.create_publisher(SpeedLimit, '/navigation/speed_limit', 1)
         if self.gears:
@@ -189,12 +214,17 @@ class VelocityAdapter(Node):
             v,w = msg.linear.x,msg.angular.z
             if not math.isfinite(v) or not math.isfinite(w):
                 raise ValueError('invalid command')
-            if self.preview:
-                v,w = self.dynamic(v,w)
-            elif self.gears:
-                v,w = self.cruise(v,w)
-            v,w=ackermann_limit(v,w,self.get_parameter('min_turn_radius_m').value,
-                                self.get_parameter('max_angular_rps').value)
+            if self.conformal_bridge is not None:
+                v,w = self.conformal_bridge.compute(v,w,time.monotonic())
+                max_w = self.conformal_bridge.limits.max_angular_rps
+                v,w = ackermann_limit(v,w,self.get_parameter('min_turn_radius_m').value,max_w)
+            else:
+                if self.preview:
+                    v,w = self.dynamic(v,w)
+                elif self.gears:
+                    v,w = self.cruise(v,w)
+                v,w=ackermann_limit(v,w,self.get_parameter('min_turn_radius_m').value,
+                                    self.get_parameter('max_angular_rps').value)
         except ValueError:
             self.command=None;return  # Non-finite input: no command, the guard sees it expire.
         if self.max_reverse_mps and v < -self.max_reverse_mps:

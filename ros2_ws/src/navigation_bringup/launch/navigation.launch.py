@@ -252,6 +252,14 @@ def start(context):
                        # Slow down before the guard's own stopping distance reaches an obstacle.
                        preview_decel=float(safety['deceleration_mps2']), preview_reaction_s=float(safety['reaction_s']),
                        rear_axle_x_m=float(safety.get('directional_rear_axle_x_m') or 0.))
+        if get('conformal_cbf_mode') != 'off':
+            adapter.update(
+                conformal_cbf_mode=get('conformal_cbf_mode'),
+                guard_max_angular_rps=float(safety['max_angular_rps']),
+                guard_length_m=float(safety['length_m']),
+                guard_width_m=float(safety['width_m']),
+                guard_margin_m=float(safety['margin_m']),
+            )
     localization={'localization_health_timeout_s':1.25} if mid360 and mode=='localization' else {}
     if task=='goal':
         # Goal navigation needs no camera: motion_guard EXTERNAL mode (explicit set_mode +
@@ -330,6 +338,7 @@ def generate_launch_description():
           DeclareLaunchArgument('blocked_wait_s',default_value='0.0'),
           # Nav2 cruise speed; 0 = the guard max_linear_mps.
           DeclareLaunchArgument('nav_controller',default_value='rpp',choices=['rpp','mppi']),
+          DeclareLaunchArgument('conformal_cbf_mode',default_value='off',choices=['off','shield_only','no_sysid','full_cbf_mppi']),
           DeclareLaunchArgument('nav_reverse_mps',default_value='0.08'),
           DeclareLaunchArgument('nav_gears',default_value='false',choices=['true','false']),
           DeclareLaunchArgument('nav_speed_mps',default_value='0.0'),
