@@ -1,3 +1,58 @@
+﻿## 2026-12-29 在线共形安全包络 + 扫掠 CBF 引导阿克曼 MPPI 纯 Python 闭环验证
+
+- 新增 4 个无 ROS 依赖的纯 Python/NumPy/SciPy 算法模块（未改动现有运行代码及 `motion_guard` 安全逻辑）：
+  - `ros2_ws/src/navigation_bringup/navigation_bringup/online_sysid.py`（延迟对齐**解耦标量 RLS**，消除左/右转交叉干扰，新息突变抬升协方差；含制动减速度快速下探 + `a_brake_lcb` 下置信界、转向增益协方差 `effective_curvature_ucb` 上置信界及无分支 `sinc_half` 加速）
+  - `ros2_ws/src/navigation_bringup/navigation_bringup/conformal_envelope.py`（联合纵向/横向 ACI 自适应共形预测动态安全包络，新增速度平方耦合 `v²` 制动裕度 `kin_brake_gain` / `extra_stopping_m(speed)`）
+  - `ros2_ws/src/navigation_bringup/navigation_bringup/swept_cbf.py`（与 `motion_guard/safety.py:sweep_hit` 同口径的连续有符号扫掠净距；基于前缀弧单调性的**向量化批量 `project_safe_cmd`**，消除双层循环 P95 尖峰）
+  - `ros2_ws/src/navigation_bringup/navigation_bringup/cbf_mppi_core.py`（向量化 3 圆 EDF 加速 + 0.30 s 反应切向与圆弧制动前瞻 CBF 引导 MPPI + 转向 UCB 角速度惩罚 + 有界 2 阶段安全脱困倒车，支持基线/消融/完整模式统一对比）
+- 新增单测 `ros2_ws/src/navigation_bringup/test/test_conformal_cbf_mppi.py`（**9/9 通过，0.57 s**）：验证 RLS 收敛与静止有界、制动骤降下探与 `a_brake_lcb`、ACI 分布突变下覆盖率、`v²` 动能裕度缩放、与 `motion_guard.safety.sweep_hit` 符号等价、向量化 `project_safe_cmd` 单次 `< 2 ms` 且保安全、以及 MPPI 求解耗时。现有 `motion_guard` 32/33 通过（1 项为 Windows 无 `os.O_DIRECTORY`）、`navigation_bringup` 非 ROS/非 cv2 用例 78/80 通过（2 项为未改动 `last_pose.py` 的 Windows 文件替换/`HOME` 差异）。
+- 闭环基准脚本 `scripts/run_conformal_cbf_mppi_exp.py`（调用真实 `motion_guard.safety.PathMotion` 与 `sweep_hit` 作为最终独立闸门，仿真 `mini_akm` 不对称转向、50/115 ms 延迟与带宽失配）。共修正 3 处仿真失真：deque 造成的虚假 500 ms 延迟、`cmd_queue` 少 1 拍延迟、以及零速滑行时仍叠加转向增益导致方向盘自锁跑偏的 bug（现改为保持物理舵角），并补充换向切面跨越判定及终点后墙制动余量。
+- 最终 48 次仿真结果（4 场景 × 4 方法 × 3 种子，147.3 s 完成，**48/48 零碰撞**，产物在 `artifacts/conformal_cbf_exp/`）：
+  - `narrow_s_corridor`：`Full_Conformal_CBF` 3/3 到达、用时 `17.68 → 14.38 s`（-19%）、guard 拦停 `18.0 次 / 7.92 s → 0.7 次 / 0.08 s`（-99%）、jerk `10.73 → 7.57`（-29%）、覆盖率 `0.934`、均耗 `11.8 ms` / 最大 P95 `17.4 ms`；辨识结果 `α_r=1.17 / α_l=0.96 / a_b=0.33`（真值 `1.19 / 0.95 / 0.36`）。
+  - `tight_uturn_cusp`（三点掉头，2 次换向）：`Baseline_Reactive` 仅 `1/3` 到达（`43.48 s`，拦停 `34.22 s`），`Full_Conformal_CBF` `3/3` 到达、`11.82 s`（-73%）、guard 拦停 `0.0 次 / 0.00 s`、覆盖率 `0.929`、均耗 `9.9 ms` / 最大 P95 `13.0 ms`。
+  - `dynamic_stepin`（动态加塞）：`Full_Conformal_CBF` `3/3` 到达、用时 `14.72 → 12.30 s`（-16%）、guard 拦停 `20.0 次 / 5.35 s → 2.0 次 / 0.67 s`（-87%）、最小净空 `0.027 → 0.065 m`、jerk `12.30 → 6.74`（-45%）、覆盖率 `0.923`、均耗 `11.2 ms` / 最大 P95 `15.2 ms`。
+  - `sim2real_shift`（弯中突发 `α_r 1.19→1.35`、`α_l 0.95→0.85`、`a_brake 0.36→0.18 m/s²`）：`Full_Conformal_CBF` `3/3` 到达、用时 `23.78 → 19.82 s`（-17%）、guard 拦停 `28.7 次 / 10.03 s → 0.0 次 / 0.00 s`（-100%）、最小净空 `0.004 → 0.166 m`、覆盖率 `0.946`、均耗 `12.3 ms` / 最大 P95 `17.3 ms`；辨识结果 `α_r=1.41 / α_l=0.85 / a_b=0.17`。
+- 诚实消融边界：修正零速滑行转向 bug 后，`Ablation_NoSysID` 与 `Ablation_NoCBF` 亦全部 `12/12` 到达且零碰撞，且因无 UCB/LCB/ACI 保守余量，在耗时和 jerk 上略优于 `Full_Conformal_CBF`（后者在动态加塞最小净空 `0.065 vs 0.039 m` 及突发失配零拦停上更稳）。说明当前合成工况下最大收益来自“扫掠包络与控制器紧耦合”，`SysID + ACI` 的独立不可替代性需在更强失配、实车录包回放及 Webots `field_sim` 中进一步验证。
+- 以上仅为本机 Windows Python 3.11 纯 Python 闭环物理仿真与单测，不含 ROS 节点接入、Webots 仿真或 Jetson 实车验证。
+
+### 本机 Webots R2025a 与 Docker 导航仿真环境就绪
+
+- 本机安装：Webots `R2025a` 安装至 `E:\Webots`（已验证 `.venv` Python 3.11.9 可导入 `E:\Webots\lib\controller\python\controller`）；Docker Desktop `4.103.0` 安装至 `E:\Docker\Docker`，WSL2 数据根目录配置为 `E:\DockerData`（`E:\DockerData\disk\docker_data.vhdx` 7.16 GB；剩余磁盘 `C:` 18.3 GB、`D:` 43.6 GB、`E:` 79.4 GB）。
+- 原生 `linux/amd64` 镜像构建（未改仓库 Dockerfile）：使用 `ROS_IMAGE=docker.m.daocloud.io/library/ros:humble-ros-base-jammy` 构建 `roscar-humble-test`（2.33 GB）；基于该镜像改用中科大源并去除 DEB822 `deb-src` 构建 `roscar-navigation-test`（3.52 GB，含 Nav2 / MPPI / Slam Toolbox）。
+- 容器核验：`colcon build --packages-up-to demo_motion motion_guard navigation_bringup` **14 个包全部编译通过**（46.1 s）；`tests/nav_test_clock.c` 编译生成 `nav_test_clock.so` 通过；Linux 下 `motion_guard` 单测 **33/33 通过**（1.33 s）；`navigation_bringup` 除需 `scipy` 的 `test_conformal_cbf_mppi.py` 外，在未挂载 `install/` 的独立容器中 **159/161 通过**（其余 2 项仅缺已编译的 `person_interfaces`）。注：`roscar-navigation-test` 基础镜像未安装 `scipy`，后续把 `cbf_mppi_core.py` 接入容器运行前需安装 `python3-scipy`。
+- Windows 启动适配：修改 `scripts/field_sim/scene.py`（Windows 无软链接权限时自动回退复制 `meshes/`，`runtime.ini` 使用正斜杠路径），新增 `scripts/run_field_sim.ps1`；本地 `tests/test_field_sim.py` **5/5 通过**（0.44 s）。真实点云 3D 场地仿真仍待从同事处拷贝 `artifacts/map-join-1219/` 与 `artifacts/webots-indoor-refined-20261208/` 后启动。
+
+### Windows 拉取 PR #49 与真实点云场地 Webots 自检通过
+
+- 拉取 `origin/main`（PR #49，`0b5f568`，跳过 Git LFS 推理模型），`simulation/maps/SHA256SUMS` 全部 5 个真实扫描地图/点云文件 SHA-256 校验 `OK`。
+- Windows 最小兼容：`simulation/prepare_vehicle.py` 的 `link_meshes` 在无软链接权限时自动回退复制 `meshes/`（保留 POSIX 软链接行为）；`scripts/field_sim/scene.py` 的 `runtime.ini` 写入正斜杠 Python 路径；`scripts/run_field_sim.ps1` 适配 PR #49 新 `simulation/` 布局、`-Smoke` 匿名编译卷与退出清理。
+- 运行 `powershell -ExecutionPolicy Bypass -File scripts\run_field_sim.ps1 -Smoke`（Webots R2025a + Docker `roscar-navigation-test`，总耗时 1m31s，含容器编译）：成功生成 `26.9 × 13.9 m` 真实点云场地并跑通 3 m 直行自检：`reached=true`、`contacts=0`、`error_m=0.055`、`seconds=12.0`、`guard_held_s=0.0`、实时倍率 `rate=0.84`；退出后 `docker ps -a` 与 `docker volume ls` 均为空。注：`tests/test_field_sim.py` 6/7 通过，1 项仅因测试自身在无开发者模式的 Windows 上调用 `symlink_to`（`WinError 1314`）。本结果仍为仿真，不含实车验收。
+
+### 接入真实点云 Webots `field_sim` + Nav2 + `motion_guard` 的 9 场景对比与消融
+
+- **核心模块升级（零新增容器依赖，兼容 OpenCV 距离变换）**：
+  - `ros2_ws/src/navigation_bringup/navigation_bringup/cbf_mppi_core.py`：优先使用 `cv2.distanceTransform` 并锁定 `cv2.setNumThreads(1)`（避开 WSL2 下 32 线程开销，仿真倍率由 `0.20` 恢复至 `0.91`），无 OpenCV 时回退 SciPy；合并单次 `_eval_clearance` 消除重复 SDF 采样；新增 `enable_internal_escape`、`stop_tol_m`、`max_pad_m`、`yaw_margin` 及可选实时点云 `scan_points_body`；rollout 加入 `|v * k_cmd_t * k_ucb_scale|` 带宽协调偏航惩罚。
+  - `ros2_ws/src/navigation_bringup/navigation_bringup/swept_cbf.py`：`project_safe_cmd` 新增带宽协调偏航检查 `max(|v_c|, |v_meas|) * |k_real_ucb| <= yaw_cap`，并在候选集中加入 `k_yaw_safe` 与 `0.5 * k_yaw_safe` 放宽曲率，减速入弯时自动开舵避免触发 `wheel_feedback_outside_clearance_model` 或冻结。
+  - 新增 `ros2_ws/src/navigation_bringup/navigation_bringup/conformal_cbf_bridge.py`：以 opt-in 方式接入 `shield_only` / `no_sysid` / `full_cbf_mppi` 三种模式；缓存 5 Hz `OccupancySDF`、直接消费实时 `/scan`、`/odom`、`/cmd_vel`（0.55 s 承诺弧缓冲）、按 `armed_epoch` 重置在线辨识状态、轻量 `_fresh_view()` 校验、修复段尾 `_extract_active_leg` 及单点接近终点蠕行，并发布只读 `/navigation/conformal_debug`。
+  - 默认关闭不改变现有路径：`velocity_adapter.py` 与 `navigation.launch.py` 新增可选参数 `conformal_cbf_mode`（默认 `'off'`）；`scripts/field_sim/start.sh`、`bridge.py`（仅只读遥测）、`scripts/run_field_sim.ps1` 透传 `FIELD_CONFORMAL_CBF`。`motion_guard` 全程未改动，仍为唯一最终 `/cmd_vel` 发布者与独立安全闸门。
+  - 新增 `scripts/run_field_sim_benchmark.py`（支持 `--methods`/`--scenarios`/`--merge` 增量落盘、汇总表与论文图）。
+- **构建与单测核验**：
+  - Docker `roscar-navigation-test` 内 `colcon build --packages-up-to demo_motion motion_guard navigation_bringup` 全部编译通过（无 SciPy）；`test_status_validation.py`、`test_goal_safety.py`、`test_mppi.py` 全过；`motion_guard/test` **33/33 通过**（2.83 s）。
+  - `test_conformal_cbf_mppi.py` 新增带宽协调偏航夹逼测试，共 10 项中 8 项功能测试通过（仅 2 项硬性墙钟耗时断言在本机/容器高波动负载下偏慢）。
+  - `FIELD_CONFORMAL_CBF=full_cbf_mppi` 冒烟测试通过（1m0s，`rate=0.91`，`reached=true`，`contacts=0`，`error_m=0.027 m`，无报错/无 `wheel_feedback` 故障）。
+- **9 场景 × 4 方法 = 36 次真实点云 Webots R2025a + Nav2 + `motion_guard` 闭环基准结果**（场景：`straight` / `long` / `turnaround` / `rock` / `uturn` / `side` / `stepin` / `gap` / `closed`，产物见 `artifacts/field_sim_benchmark/`）：
+  - `baseline`（原版 `Nav2 MPPI + velocity_adapter`）：`8/9` 到达（`long` 100.1 s 超时差 `5.796 m`，因静态启发式在微偏航走廊压速至 `0.07 m/s`）、`0` 碰撞、均时 `43.7 s`、guard 拦停 `4 次 / 1.6 s`、换挡 `7 次`、偏航故障 `0.0 s`、Jerk V `1.45`。
+  - `shield_only`（SysID + ACI + Swept-CBF 盾挂接原 Nav2 C++ MPPI）：`9/9` 到达、`0` 碰撞、均时 `28.9 s`、guard 拦停 `3 次 / 1.3 s`、换挡 `7 次`、偏航故障 `0.0 s`、Jerk V `1.03`、求解 `2.3 / 4.8 ms`（极轻量即插即用方案）。
+  - `no_sysid`（消融：固定 `aL=aR=1.0`，关闭 SysID 与 ACI，仅保留 Swept-CBF MPPI）：`9/9` 到达、`0` 碰撞、均时 `28.9 s`、**guard 拦停飙升至 `16 次 / 3.7 s`**（其中 `side` 7 次、`uturn` 4 次、`stepin` 3 次）、**换挡增至 `13 次`**、`uturn` 耗时 `67.1 s` 且误差 `0.104 m`、求解 `9.5 / 20.1 ms`。
+  - `full_cbf_mppi`（完整：在线不对称 SysID + ACI 共形包络 + Swept-CBF MPPI）：**`9/9` 到达、`0` 碰撞、均时 `27.4 s`（较 `baseline` -37.3%）**、**guard 拦停 `4 次 / 1.3 s`（较 `no_sysid` 拦停次数 -75.0%、拦停时长 -64.9%）**、**换挡 `7 次`（较 `no_sysid` -46.2%）**、偏航故障 `0.0 s`、终点误差 `2.1–4.4 cm`（优于 `baseline` 的 `5.7–9.2 cm`）、求解 **`10.2 ms` 均值 / `21.7 ms` 最大 P95**。在线辨识在长弯道逼近 Webots 真值（`RIGHT=1.19/0.92`、`LEFT=0.95/0.92`）：如 `turnaround` `aR=1.30 / aL=0.96`、`uturn` `aR=1.17 / aL=1.03`、`side` `aR=1.17 / aL=1.02`、`stepin` `aR=1.23 / aL=1.01`。
+  - 诚实边界与权衡：`side` 场景 `full_cbf_mppi` 耗时 `56.7 s` / 3 次换挡（慢于 `baseline` 的 `52.3 s` / 1 次换挡，但终点误差 `0.022 vs 0.081 m`）；部分单次跑次存在随机采样波动（如 `gap` 下 `full_cbf_mppi` 产生 1 次 `0.1 s` 短暂拦停）。本组结果全部来自 PR #49 实测点云 Webots R2025a + Docker ROS 2 Humble 仿真，不含 Jetson Orin Nano 算力基准或实车硬件验收。
+- **实车前适配补充（默认关闭，未修改 `motion_guard`）**：
+  - `swept_cbf.py` 新增纯 NumPy `transform_scan_points(...)` 平面外参变换（`test_conformal_cbf_mppi.py` 新增 `test_transform_scan_points_planar_mount`，本地 **11/11 通过**）；`conformal_cbf_bridge.py` 接入 `tf2_ros.Buffer/TransformListener` 动态解析并缓存 `base_frame <- scan_frame` 水平外参（未就绪前安全回退 costmap SDF）。
+  - `velocity_adapter.py` 与 `navigation.launch.py` 暴露 `conformal_cbf_samples`（默认 `200`，范围 `[40, 600]`）与 `conformal_cbf_horizon`（默认 `20`，范围 `[8, 40]`），便于 Jetson Orin Nano 按实测算力调参。
+  - `scripts/run_demo_module.sh` 在 `NAV_CONTROLLER=mppi` 下可选透传 `NAV_CONFORMAL_CBF_MODE`（默认 `off`）、`NAV_CONFORMAL_CBF_SAMPLES`、`NAV_CONFORMAL_CBF_HORIZON`（保持纯 LF，`bash -n` 通过）。
+  - 验证：Docker 内 `colcon build`、`navigation_bringup` 全套含 ROS **169/169**、`motion_guard` **33/33**、`test_entry_paths` / `test_demo_entrypoints` / `test_sync_to_jetson` 全部通过；Webots `field_sim -Smoke`（`full_cbf_mppi`）**46 s 完成**，`rate=0.94`、`seconds=7.5`、`error_m=0.0123 m`、`contacts=0`、`guard_held_s=0.0`。本结果仍为仿真，未连接实车。
+- 已清理临时构建卷 `roscar-field-bench-build`，确认无残留容器或 Webots 进程。
+
 ## 2026-12-29 Webots 仿真可从 GitHub 独立部署
 
 - 两套导航场景的必要资源移到 `simulation/`。当前场地保存编辑后的栅格和 XYZ 点云，走廊从栅格重建定位参考点云。两个入口使用同一车模生成器，提交项目自制外观和上装，原厂八件 STL 只支持本地指定并核对哈希。运行记录、录包、虚拟环境和临时镜像均不提交。

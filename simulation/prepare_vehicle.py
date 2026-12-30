@@ -8,6 +8,7 @@ import hashlib
 import math
 import os
 from pathlib import Path
+import shutil
 from string import Template
 from tempfile import TemporaryDirectory
 
@@ -137,12 +138,18 @@ def prepare(output: Path | None = None) -> Path:
 
 def link_meshes(target: Path, model_dir: Path):
     """Replace stale absolute bench links with a relative link that moves with the checkout."""
-    source = os.path.relpath(model_dir / 'meshes', target.parent)
+    src_dir = model_dir / 'meshes'
+    source = os.path.relpath(src_dir, target.parent)
     if target.is_symlink():
         if os.readlink(target) == source:
             return
         target.unlink()
-    target.symlink_to(source, target_is_directory=True)
+    elif target.exists():
+        shutil.rmtree(target)
+    try:
+        target.symlink_to(source, target_is_directory=True)
+    except OSError:
+        shutil.copytree(src_dir, target)
 
 
 if __name__ == '__main__':

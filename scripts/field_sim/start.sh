@@ -31,5 +31,5 @@ ros2 launch $SIM/navigation.launch.py task:=goal lidar:=mid360 runtime_gateway:=
     mid360_config:=install/navigation_bringup/share/navigation_bringup/config/mid360_estimate.yaml \
     safety_config:=/tmp/safety.yaml min_turn_radius_m:=0.5 ackermann_maneuvers:=true directional_clearance:=true path_clearance:=true \
     goal_xy_tolerance_m:=0.08 check_progress:=true rectangular_footprint:=true nav_controller:=mppi \
-    nav_speed_mps:="${FIELD_SPEED:-0.50}" nav_reverse_mps:="${FIELD_REVERSE:-0.30}" resume_on_clear:=true blocked_wait_s:=120.0 &
+    nav_speed_mps:="${FIELD_SPEED:-0.50}" nav_reverse_mps:="${FIELD_REVERSE:-0.30}" conformal_cbf_mode:="${FIELD_CONFORMAL_CBF:-off}" resume_on_clear:=true blocked_wait_s:=120.0 &
 wait -n

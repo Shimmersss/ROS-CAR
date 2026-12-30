@@ -180,7 +180,8 @@ DEF GOAL Pose { translation 0 0 -5 children [ Shape { castShadows FALSE appearan
     controller.mkdir(parents=True, exist_ok=True)
     for name in ('field.py', 'page.html', 'trial.py'):
         shutil.copy2(Path(__file__).with_name(name), controller/name)
-    (controller/'runtime.ini').write_text(f'[python]\nCOMMAND = {sys.executable}\n')
+    py_exe = sys.executable.replace('\\', '/') if sys.platform == 'win32' else sys.executable
+    (controller/'runtime.ini').write_text(f'[python]\nCOMMAND = {py_exe}\n')
     (out/'vehicle.json').write_text(json.dumps(dict(profile, axle_x=AXLE_X, people=PEOPLE), indent=1))
     shutil.copy2(map_path, out/'map.yaml')
     shutil.copy2(map_path.with_name(cfg['image']), out/cfg['image'])
